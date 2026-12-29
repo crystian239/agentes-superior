@@ -142,6 +142,49 @@ sealed class RepositorioQuadro
         return ClasseQuadro.IsMatch(info.Classe);
     }
 
+    /// <summary>Casas livres à frente do quadro (lado voltado para a câmera), priorizando o centro.</summary>
+    public static List<(int X, int Y)> PosicoesFrente(Sala sala, Movel quadro)
+    {
+        if (quadro.Lado is not null) return [];
+        var casas = sala.Casas(quadro).ToList();
+        if (casas.Count == 0) return [];
+        int x0 = casas.Min(c => c.X), x1 = casas.Max(c => c.X);
+        int y0 = casas.Min(c => c.Y), y1 = casas.Max(c => c.Y);
+        int largura = x1 - x0 + 1, fundo = y1 - y0 + 1;
+        bool faceX = fundo > largura || fundo == largura && quadro.Dir == 2;
+        double centro = faceX ? (y0 + y1) / 2.0 : (x0 + x1) / 2.0;
+
+        var saida = new List<(int X, int Y)>();
+        for (int dist = 1; dist <= 2; dist++)
+        {
+            if (faceX)
+            {
+                int px = x1 + dist;
+                foreach (int py in Enumerable.Range(y0, fundo).OrderBy(v => Math.Abs(v - centro)).ThenByDescending(v => v))
+                    if (sala.Apoio(px, py)?.Base == "std") saida.Add((px, py));
+            }
+            else
+            {
+                int py = y1 + dist;
+                foreach (int px in Enumerable.Range(x0, largura).OrderBy(v => Math.Abs(v - centro)).ThenByDescending(v => v))
+                    if (sala.Apoio(px, py)?.Base == "std") saida.Add((px, py));
+            }
+        }
+        return saida;
+    }
+
+    /// <summary>Direção que coloca o avatar virado diretamente para o quadro.</summary>
+    public static int DirecaoParaQuadro(Sala sala, Movel quadro, (int X, int Y) casa)
+    {
+        var casas = sala.Casas(quadro).ToList();
+        if (casas.Count == 0) return (quadro.Dir + 4) % 8;
+        int x0 = casas.Min(c => c.X), x1 = casas.Max(c => c.X);
+        int y0 = casas.Min(c => c.Y), y1 = casas.Max(c => c.Y);
+        int dx = Math.Clamp(casa.X, x0, x1) - casa.X;
+        int dy = Math.Clamp(casa.Y, y0, y1) - casa.Y;
+        return (dx, dy) == (0, 0) ? (quadro.Dir + 4) % 8 : Sala.Direcao(dx, dy);
+    }
+
     public static string NomeColuna(ColunaKanban coluna) => coluna switch
     {
         ColunaKanban.AFazer => "A fazer",
@@ -536,7 +579,7 @@ sealed class RepositorioQuadro
             if (removidas > 0)
             {
                 foreach (int idRem in idsConcluidas) d.TarefasVistas.Remove(idRem);
-                RegistrarEvento(d, autor, $"Limpou {removidas} tarefa(s) concluída(s).");
+                RegistrarEvento(d, autor, $"Limpou {removidas} {(removidas == 1 ? "tarefa concluída" : "tarefas concluídas")}.");
                 SalvarInterno(salaId, d);
             }
         }
@@ -765,10 +808,11 @@ sealed class RepositorioQuadro
             }
         }
 
-        sb.AppendLine("Para ler, criar, comentar, mover ou concluir itens no quadro, inclua um bloco JSON (ele não aparece no chat):");
+        sb.AppendLine("Quando pedirem para criar, comentar, mover, concluir ou apagar itens no quadro, inclua o bloco JSON JÁ nesta resposta (ele é removido antes de aparecer no chat):");
         sb.AppendLine("[QUADRO]");
-        sb.AppendLine("[{\"op\":\"mover\",\"id\":1,\"coluna\":\"fazendo\"},{\"op\":\"concluir\",\"id\":1,\"comentario\":\"resumo do que foi feito\"}]");
+        sb.AppendLine("[{\"op\":\"criar_tarefa\",\"titulo\":\"Arrumar recepção\",\"coluna\":\"a_fazer\",\"prioridade\":\"media\"}]");
         sb.AppendLine("[/QUADRO]");
+        sb.AppendLine("Na fala visível ao usuário, confirme de forma curta e natural o que fez (ex.: \"Adicionei a tarefa 'Arrumar recepção' no quadro.\"). Nunca mencione o bloco [QUADRO], JSON, nem diga que esqueceu de enviar antes.");
         sb.AppendLine("Operações válidas: criar_tarefa (titulo, descricao, coluna, prioridade baixa|media|alta, responsavel, etiquetas), mover (id, coluna a_fazer|fazendo|revisao|concluido, responsavel, prioridade, titulo, descricao, comentario), concluir (id, comentario), comentar (id, texto), apagar_tarefa (id), criar_nota (titulo, texto, cor amarelo|azul|verde|rosa, para, fixada), editar_nota (id, titulo, texto, cor, para, fixada), apagar_nota (id).");
 
         return sb.ToString().TrimEnd();

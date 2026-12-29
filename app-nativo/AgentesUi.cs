@@ -49,7 +49,8 @@ public partial class Janela
         _ = AtualizarAssinaturasAsync();
     }
 
-    void CancelarTodosAgentes()
+    // Trocar de quarto não interrompe o que foi pedido em particular.
+    void CancelarTodosAgentes(bool trocandoDeQuarto = false)
     {
         InterromperIniciativa(pararTodos: true);
         filaBaloes.Clear();
@@ -58,11 +59,12 @@ public partial class Janela
             conversaAtivaCts.Cancel();
             conversaAtivaCts = null;
         }
-        foreach (var cts in agentesRodando.Values.ToList())
+        foreach (var (id, cts) in agentesRodando.ToList())
         {
+            if (trocandoDeQuarto && emPv.Contains(id)) continue;
             cts.Cancel();
+            agentesRodando.Remove(id);
         }
-        agentesRodando.Clear();
     }
 
     bool EhComandoAgenteDaSala(string texto)
@@ -87,8 +89,8 @@ public partial class Janela
         {
             string sessao = PrefixoAgenteLocal + ag.Id;
             string nomeProv = NomeProvedor(ag.Provedor);
-            string baseLema = string.IsNullOrWhiteSpace(ag.Modelo) ? nomeProv : $"{nomeProv} · {ag.Modelo}";
-            string lema = string.IsNullOrWhiteSpace(ag.Cargo) ? baseLema : $"{ag.Cargo.Trim()} · {baseLema}";
+            string baseLema = string.IsNullOrWhiteSpace(ag.Modelo) ? nomeProv : $"{nomeProv}, {ag.Modelo}";
+            string lema = string.IsNullOrWhiteSpace(ag.Cargo) ? baseLema : $"{ag.Cargo.Trim()}, {baseLema}";
             var existente = motor.Bonecos.FirstOrDefault(b => b.Sessao == sessao);
             if (existente is not null)
             {
@@ -184,8 +186,9 @@ public partial class Janela
 
     void DesenharPainelAgentes()
     {
+        AgentesMudaram();
         int naSala = motor?.Sala is not null && memoriaAgentes is not null ? memoriaAgentes.ListarDaSala(motor.Sala.Id).Count : 0;
-        AbrirIAs.Content = naSala > 0 ? $"Agentes ({naSala})" : "Agentes";
+        IconeBarra.Por(AbrirIAs, "Agentes", naSala);
         AtualizarIAs.Visibility = vendoProvedores ? Visibility.Visible : Visibility.Collapsed;
 
         AbaAgentesSala.Background = CorHex(vendoProvedores ? "#e9e6dc" : "#b4e48b");
@@ -207,16 +210,19 @@ public partial class Janela
             Child = new TextBlock { Text = selo, FontSize = 10 },
         };
         DockPanel.SetDock(badge, Dock.Right);
-        topo.Children.Add(badge);
+        if (selo.Length > 0) topo.Children.Add(badge);
         topo.Children.Add(new TextBlock { Text = nome, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         var corpo = new StackPanel { Children = { topo } };
         if (detalhe.Length > 0)
             corpo.Children.Add(new TextBlock { Text = detalhe, FontSize = 11, FontWeight = FontWeights.Normal, Foreground = CorHex("#56666c"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 2, 0, 0) });
         var cartao = new Button { Content = corpo, Background = Brushes.White, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new(10, 8, 10, 8), Margin = new(0, 0, 0, 8) };
-        System.Windows.Automation.AutomationProperties.SetName(cartao, $"{nome}, {selo}");
+        System.Windows.Automation.AutomationProperties.SetName(cartao, selo.Length > 0 ? $"{nome}, {selo}" : nome);
         cartao.Click += (_, _) => acao();
         return cartao;
     }
+
+    static string SemMarcas(string diario) =>
+        Regex.Replace(Regex.Replace(diario, @"^#{1,3} (\d{2}:\d{2}) — ", "$1, ", RegexOptions.Multiline), @"\*\*|^# .*\r?\n\s*", "", RegexOptions.Multiline);
 
     // Janela pequena de opções: escolher uma fecha a janela e só então executa.
     void Opcoes(string titulo, string texto, params (string Rotulo, string Cor, Action Acao)[] itens)
@@ -225,7 +231,7 @@ public partial class Janela
         var janela = new Window
         {
             Owner = this, Title = titulo, Width = 320, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = CorHex("#e9e6dc"), FontFamily = new FontFamily("Verdana"), FontSize = 12, Content = pilha, Resources = Resources,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = CorHex("#e9e6dc"), FontFamily = new FontFamily("Verdana"), FontSize = 12, Content = pilha,
         };
         if (texto.Length > 0) pilha.Children.Add(new TextBlock { Text = texto, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 10) });
         Action? escolhida = null;
@@ -242,7 +248,7 @@ public partial class Janela
     }
 
     bool Confirmar(string titulo, string texto) =>
-        MessageBox.Show(this, texto, titulo, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        Dialogo.Show(this, texto, titulo, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
     void DesenharAbaAgentesSala()
     {
@@ -258,7 +264,7 @@ public partial class Janela
         if (conversaAtivaCts is not null || decisaoAtiva is not null)
         {
             var parar = new Button { Content = "Parar agentes", Background = CorHex("#ffefac"), Margin = new(0, 0, 0, 8) };
-            parar.Click += (_, _) => { CancelarTodosAgentes(); DesenharPainelAgentes(); Avisar("Agentes parados."); };
+            parar.Click += (_, _) => { agendaVigia.PausarPorParada(); CancelarTodosAgentes(); DesenharPainelAgentes(); Avisar("Agentes parados."); };
             ListaIAs.Children.Add(parar);
         }
         if (agentes.Count == 0)
@@ -274,18 +280,23 @@ public partial class Janela
                 ? ("#9ad4ff", "Trabalhando…")
                 : ia?.Estado switch
                 {
-                    EstadoAssinatura.Pronto => ("#b4e48b", "Pronto"),
+                    EstadoAssinatura.Pronto => ("#b4e48b", ""),   // o normal não precisa de selo
                     EstadoAssinatura.SemLogin => ("#ffefac", ia.Expirado ? "Expirada" : "Sem login"),
                     EstadoAssinatura.NaoInstalado => ("#d8dede", "Sem CLI"),
                     _ => ("#d8dede", "Verificando"),
                 };
-            string nome = string.IsNullOrWhiteSpace(ag.Cargo) ? $"{ag.Nome} (@{ag.Apelido})" : $"{ag.Nome} (@{ag.Apelido}) · {ag.Cargo.Trim()}";
+            string nome = string.IsNullOrWhiteSpace(ag.Cargo) ? $"{ag.Nome} (@{ag.Apelido})" : $"{ag.Nome} (@{ag.Apelido}), {ag.Cargo.Trim()}";
             var alvo = ag;
             ListaIAs.Children.Add(Cartao(nome, cor, selo, DetalheAgente(ag), () => AbrirOpcoesAgente(alvo)));
         }
     }
 
-    string DetalheAgente(AgenteSala ag) => $"{NomeProvedor(ag.Provedor)} · {(string.IsNullOrWhiteSpace(ag.Modelo) ? "modelo padrão" : ag.Modelo)}";
+    string DetalheAgente(AgenteSala ag)
+    {
+        string nivel = ExecutorAgente.AceitaRaciocinio(ag.Provedor) && ag.Raciocinio.Length > 0 &&
+            ExecutorAgente.Raciocinios.FirstOrDefault(r => r.Valor == ag.Raciocinio).Nome is string nome ? $", raciocínio {nome.ToLowerInvariant()}" : "";
+        return $"{NomeProvedor(ag.Provedor)}, {(string.IsNullOrWhiteSpace(ag.Modelo) ? "modelo padrão" : ag.Modelo)}{nivel}";
+    }
 
     void AbrirOpcoesAgente(AgenteSala ag)
     {
@@ -322,18 +333,20 @@ public partial class Janela
 
     void DesenharAbaProvedores()
     {
-        foreach (var ia in assinaturas)
+        // Agrupados pela situação: o título diz o que o selo repetiria em cada cartão, e os não instalados ficam recolhidos.
+        static int Grupo(AssinaturaIA a) => a.Estado switch { EstadoAssinatura.Pronto => 0, EstadoAssinatura.SemLogin => 1, _ => 2 };
+        var fora = new StackPanel { Margin = new(0, 8, 0, 0) };
+        int grupo = -1;
+        foreach (var ia in assinaturas.OrderBy(Grupo))
         {
-            var (cor, selo) = ia.Estado switch
-            {
-                EstadoAssinatura.Pronto => ("#b4e48b", "Pronto"),
-                EstadoAssinatura.SemLogin => ("#ffefac", ia.Expirado ? "Expirada" : "Sem login"),
-                _ => ("#d8dede", "Não instalado"),
-            };
+            if (Grupo(ia) != grupo && Grupo(ia) < 2)
+                ListaIAs.Children.Add(new TextBlock { Text = Grupo(ia) == 0 ? "Prontos" : "Falta entrar", FontWeight = FontWeights.Bold, Margin = new(2, 0, 0, 6) });
+            grupo = Grupo(ia);
+            var (cor, selo) = ia.Expirado && grupo == 1 ? ("#ffefac", "Expirada") : ("", "");
             var alvo = ia;
-            string detalhe = string.Join(" · ", new[] { ia.Plano, ia.Conta }.Where(t => !string.IsNullOrWhiteSpace(t)));
+            string detalhe = string.Join(", ", new[] { ia.Plano, ia.Conta }.Where(t => !string.IsNullOrWhiteSpace(t)));
             bool conectar = ia.Instalado && !ia.Conectado;
-            var cartao = Cartao(ia.Nome, cor, selo, detalhe, async () =>
+            var cartao = Cartao(ia.Nome, cor.Length > 0 ? cor : "#d8dede", selo, detalhe, async () =>
             {
                 if (!conectar) { AbrirDialogoAgente(provedorInicial: alvo.Id); return; }
                 string verbo = alvo.Id is "ollama" or "lmstudio" ? "Iniciar" : "Conectar";
@@ -343,8 +356,10 @@ public partial class Janela
                 Avisar(ok ? $"{alvo.Nome} conectado." : $"{alvo.Nome} não conectou.");
             });
             cartao.ToolTip = string.Join('\n', new[] { ia.Resumo, ia.Origem, conectar ? "Clique para conectar" : "Clique para criar um agente" }.Where(t => !string.IsNullOrWhiteSpace(t)));
-            ListaIAs.Children.Add(cartao);
+            (grupo == 2 ? fora : ListaIAs).Children.Add(cartao);
         }
+        if (fora.Children.Count > 0)
+            ListaIAs.Children.Add(new Expander { Header = $"Não instalados ({fora.Children.Count})", Content = fora, Margin = new(0, 4, 0, 0) });
     }
 
     // ---------- Diálogo: Adicionar / Editar agente vinculado à sala
@@ -362,7 +377,6 @@ public partial class Janela
 
         var dlg = new Window
         {
-            Resources = Resources,
             Owner = this,
             Title = editar is null ? "Novo agente" : $"Editar {editar.Nome}",
             Width = 520,
@@ -406,43 +420,58 @@ public partial class Janela
         };
 
         pilha.Children.Add(new TextBlock { Text = "Provedor", FontWeight = FontWeights.Bold, Margin = new(0, 8, 0, 2) });
-        var provedorBox = new ComboBox { Padding = new(6, 5, 6, 5), BorderBrush = CorHex("#14232a"), BorderThickness = new(2) };
+        var provedorBox = Paleta.Fichas("Provedor");
+        string provEscolha = editar?.Provedor ?? provedorInicial ?? assinaturas.FirstOrDefault()?.Id ?? "claude";
         foreach (var ia in assinaturas)
         {
-            string status = ia.Estado switch
-            {
-                EstadoAssinatura.Pronto => "✓ Pronto",
-                EstadoAssinatura.SemLogin => "Sem login",
-                _ => "Não instalado",
-            };
-            provedorBox.Items.Add(new ComboBoxItem { Tag = ia.Id, Content = $"{ia.Nome}  [{status}]" });
+            bool instalado = ia.Estado is EstadoAssinatura.Pronto or EstadoAssinatura.SemLogin;
+            if (!instalado && ia.Id != provEscolha) continue;
+            string aviso = ia.Estado == EstadoAssinatura.Pronto ? "" : instalado ? " (sem login)" : " (não instalado)";
+            provedorBox.Items.Add(new ListBoxItem { Tag = ia.Id, Content = ia.Nome + aviso });
         }
-        string provEscolha = editar?.Provedor ?? provedorInicial ?? assinaturas.FirstOrDefault()?.Id ?? "claude";
-        provedorBox.SelectedItem = provedorBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == provEscolha) ?? provedorBox.Items.Cast<ComboBoxItem>().FirstOrDefault();
+        provedorBox.SelectedItem = provedorBox.Items.Cast<ListBoxItem>().FirstOrDefault(i => (string)i.Tag == provEscolha) ?? provedorBox.Items.Cast<ListBoxItem>().FirstOrDefault();
         pilha.Children.Add(provedorBox);
 
         pilha.Children.Add(new TextBlock { Text = "Modelo", FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 2) });
         var linhaModelo = new DockPanel();
-        var atualizarModBtn = new Button { Content = "↻", Padding = new(8, 4, 8, 4), FontSize = 11, Margin = new(6, 0, 0, 0), ToolTip = "Atualizar modelos" };
+        var atualizarModBtn = new Button { Content = Icone.Novo("Atualizar"), Padding = new(8, 4, 8, 4), FontSize = 11, Margin = new(6, 0, 0, 0), ToolTip = "Atualizar modelos" };
         System.Windows.Automation.AutomationProperties.SetName(atualizarModBtn, "Atualizar modelos");
         DockPanel.SetDock(atualizarModBtn, Dock.Right);
-        var modeloBox = new ComboBox { IsEditable = true, Padding = new(6, 4, 6, 4), BorderBrush = CorHex("#14232a"), BorderThickness = new(2) };
+        var modeloBox = new TextBox();
+        System.Windows.Automation.AutomationProperties.SetName(modeloBox, "Modelo");
+        var modelos = Paleta.Fichas("Modelos sugeridos");
+        modelos.MaxHeight = 96;
+        var sugestoesModelo = new Expander { Content = modelos, Margin = new(0, 6, 0, 0) };
+        modelos.SelectionChanged += (_, _) => { if (modelos.SelectedItem is string m) modeloBox.Text = m; };
+        modeloBox.TextChanged += (_, _) => modelos.SelectedIndex = modelos.Items.IndexOf(modeloBox.Text);
+        var raciocinioTitulo = new TextBlock { Text = "Raciocínio", FontWeight = FontWeights.Bold, Margin = new(0, 8, 0, 2) };
+        var raciocinio = Paleta.Fichas("Raciocínio");
+        foreach (var (valor, rotulo) in ExecutorAgente.Raciocinios) raciocinio.Items.Add(new ListBoxItem { Tag = valor, Content = rotulo });
+        raciocinio.SelectedItem = raciocinio.Items.Cast<ListBoxItem>().FirstOrDefault(i => (string)i.Tag == editar?.Raciocinio) ?? raciocinio.Items[0];
+        string Nivel() => raciocinio.Visibility == Visibility.Visible ? (raciocinio.SelectedItem as ListBoxItem)?.Tag as string ?? "" : "";
         linhaModelo.Children.Add(atualizarModBtn);
         linhaModelo.Children.Add(modeloBox);
         pilha.Children.Add(linhaModelo);
+        pilha.Children.Add(sugestoesModelo);
+        pilha.Children.Add(raciocinioTitulo);
+        pilha.Children.Add(raciocinio);
 
         void PreencherModelos(bool manterTexto)
         {
-            string? pid = (provedorBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            string? pid = (provedorBox.SelectedItem as ListBoxItem)?.Tag as string;
             var ia = assinaturas.FirstOrDefault(a => a.Id == pid);
             string textoAntes = modeloBox.Text;
-            modeloBox.Items.Clear();
+            modelos.Items.Clear();
             if (ia is not null)
-                foreach (var m in ia.ModelosSugeridos) modeloBox.Items.Add(m);
+                foreach (var m in ia.ModelosSugeridos) modelos.Items.Add(m);
 
             if (manterTexto) modeloBox.Text = textoAntes;
             else if (editar is not null && pid == editar.Provedor) modeloBox.Text = editar.Modelo;
             else modeloBox.Text = "";
+            modelos.SelectedIndex = modelos.Items.IndexOf(modeloBox.Text);
+            raciocinioTitulo.Visibility = raciocinio.Visibility = ExecutorAgente.AceitaRaciocinio(pid) ? Visibility.Visible : Visibility.Collapsed;
+            sugestoesModelo.Header = $"Modelos sugeridos ({modelos.Items.Count})";
+            sugestoesModelo.Visibility = modelos.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             modeloBox.ToolTip = ia is { ModelosSugeridos.Count: > 0, OrigemModelos: not null }
                 ? $"Vazio usa o padrão da CLI. Lista de: {ia.OrigemModelos}"
@@ -451,7 +480,7 @@ public partial class Janela
         provedorBox.SelectionChanged += (_, _) => PreencherModelos(manterTexto: false);
         atualizarModBtn.Click += async (_, _) =>
         {
-            string? pid = (provedorBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            string? pid = (provedorBox.SelectedItem as ListBoxItem)?.Tag as string;
             var iaAtual = assinaturas.FirstOrDefault(a => a.Id == pid);
             if (iaAtual is null) return;
             atualizarModBtn.IsEnabled = false;
@@ -467,7 +496,7 @@ public partial class Janela
             }
             finally
             {
-                atualizarModBtn.Content = "↻";
+                atualizarModBtn.Content = Icone.Novo("Atualizar");
                 atualizarModBtn.IsEnabled = true;
             }
         };
@@ -477,10 +506,16 @@ public partial class Janela
         string instrAtual = editar is not null ? memoriaAgentes.LerArquivo(editar.Id, "INSTRUCTIONS.md") : "";
 
         pilha.Children.Add(new TextBlock { Text = "Cargo", FontWeight = FontWeights.Bold, Margin = new(0, 8, 0, 2), TextWrapping = TextWrapping.Wrap });
-        var cargoBox = new ComboBox { IsEditable = true, Padding = new(6, 4, 6, 4), BorderBrush = CorHex("#14232a"), BorderThickness = new(2), Text = editar?.Cargo ?? "" };
+        var cargoBox = new TextBox { Text = editar?.Cargo ?? "" };
+        System.Windows.Automation.AutomationProperties.SetName(cargoBox, "Cargo");
+        var cargos = Paleta.Fichas("Cargos sugeridos");
+        cargos.SelectionChanged += (_, _) => { if (cargos.SelectedItem is string escolhido) cargoBox.Text = escolhido; };
+        cargoBox.TextChanged += (_, _) => cargos.SelectedIndex = cargos.Items.IndexOf(cargoBox.Text);
         foreach (var c in new[] { "Gerente", "Coordenador", "Desenvolvedor", "Designer", "Pesquisador", "Revisor", "Redator" })
-            cargoBox.Items.Add(c);
+            cargos.Items.Add(c);
+        cargos.SelectedIndex = cargos.Items.IndexOf(cargoBox.Text);
         pilha.Children.Add(cargoBox);
+        pilha.Children.Add(new Expander { Header = "Cargos sugeridos", Content = cargos, Margin = new(0, 6, 0, 0) });
 
         var soulBox = Campo("Personalidade", soulAtual, multi: true, altura: 58);
         var instrBox = Campo("Instruções", instrAtual, multi: true, altura: 68);
@@ -494,8 +529,8 @@ public partial class Janela
         dlg.Closed += (_, _) => vida.Cancel();
         async Task<bool> EscolherVisual()
         {
-            var agente = new AgenteSala { Nome = nomeBox.Text.Trim(), Cargo = cargoBox.Text.Trim(), Modelo = modeloBox.Text.Trim(),
-                Provedor = (provedorBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude" };
+            var agente = new AgenteSala { Nome = nomeBox.Text.Trim(), Cargo = cargoBox.Text.Trim(), Modelo = modeloBox.Text.Trim(), Raciocinio = Nivel(),
+                Provedor = (provedorBox.SelectedItem as ListBoxItem)?.Tag as string ?? "claude" };
             pilha.IsEnabled = salvar.IsEnabled = false;
             novo.Content = "Escolhendo…";
             try
@@ -509,20 +544,20 @@ public partial class Janela
             }
             catch (Exception e)
             {
-                if (!vida.IsCancellationRequested) MessageBox.Show(dlg, $"Não foi possível escolher o visual. {ErroDecisao(e)} Tente de novo ou escolha manualmente.", "Visual do agente");
+                if (!vida.IsCancellationRequested) Dialogo.Show(dlg, $"Não foi possível escolher o visual. {ErroDecisao(e)} Tente de novo ou escolha manualmente.", "Visual do agente");
                 return false;
             }
             finally { pilha.IsEnabled = salvar.IsEnabled = true; novo.Content = "Pedir à IA"; }
         }
         novo.Click += async (_, _) =>
         {
-            if (MessageBox.Show(dlg, "A IA vai escolher o visual usando a sua cota. Continuar?", "Visual", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes) await EscolherVisual();
+            if (Dialogo.Show(dlg, "A IA vai escolher o visual usando a sua cota. Continuar?", "Visual", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes) await EscolherVisual();
         };
         salvar.Click += (_, _) =>
         {
             string nome = nomeBox.Text.Trim();
-            if (nome.Length == 0) { MessageBox.Show(dlg, "Dê um nome ao agente.", "Faltou o nome"); return; }
-            string pid = (provedorBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
+            if (nome.Length == 0) { Dialogo.Show(dlg, "Dê um nome ao agente.", "Faltou o nome"); return; }
+            string pid = (provedorBox.SelectedItem as ListBoxItem)?.Tag as string ?? "claude";
             string ap = memoriaAgentes.GerarApelidoUnico(sala.Id, apelidoBox.Text.Length > 0 ? apelidoBox.Text : nome, editar?.Id);
             var ag = editar ?? new AgenteSala { SalaId = sala.Id, SalaNome = sala.Nome };
             bool mudouProvedor = editar is not null && editar.Provedor != pid;
@@ -532,6 +567,7 @@ public partial class Janela
             ag.SalaNome = sala.Nome;
             ag.Provedor = pid;
             ag.Modelo = modeloBox.Text.Trim();
+            ag.Raciocinio = Nivel();
             ag.Cargo = cargoBox.Text.Trim();
             ag.Figura = visual;
             if (mudouProvedor) ag.SessaoId = null;
@@ -567,7 +603,6 @@ public partial class Janela
         if (memoriaAgentes is null) return;
         var dlg = new Window
         {
-            Resources = Resources,
             Owner = this,
             Title = $"Memória de {ag.Nome}",
             Width = 600,
@@ -584,7 +619,7 @@ public partial class Janela
         var novaSessao = new Button { Content = "Nova conversa", Padding = new(10, 4, 10, 4) };
         novaSessao.Click += (_, _) =>
         {
-            if (MessageBox.Show(dlg, "Começar uma conversa nova? A memória continua.", "Nova conversa", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            if (Dialogo.Show(dlg, "Começar uma conversa nova? A memória continua.", "Nova conversa", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             memoriaAgentes.LimparSessao(ag.Id);
             ag.SessaoId = null;
             Avisar($"Conversa nova com {ag.Nome}.");
@@ -614,9 +649,10 @@ public partial class Janela
         var buscaBar = new DockPanel { Margin = new(0, 0, 0, 8) };
         var buscaBox = new TextBox { Padding = new(6, 4, 6, 4), BorderBrush = CorHex("#14232a"), BorderThickness = new(1), ToolTip = "Buscar" };
         System.Windows.Automation.AutomationProperties.SetName(buscaBox, "Buscar na memória");
-        var diasCombo = new ComboBox { Width = 140, Margin = new(6, 0, 0, 0) };
+        var diasCombo = Paleta.Fichas("Dia do histórico");
+        diasCombo.MaxHeight = 62; diasCombo.Margin = new(0, 6, 0, 0);
         foreach (var d in memoriaAgentes.ListarDiasHistorico(ag.Id)) diasCombo.Items.Add(d);
-        DockPanel.SetDock(diasCombo, Dock.Right);
+        DockPanel.SetDock(diasCombo, Dock.Bottom);
         buscaBar.Children.Add(diasCombo);
         buscaBar.Children.Add(buscaBox);
         DockPanel.SetDock(buscaBar, Dock.Top);
@@ -625,21 +661,21 @@ public partial class Janela
         diasCombo.SelectionChanged += (_, _) =>
         {
             if (diasCombo.SelectedItem is string dia)
-                histTexto.Text = memoriaAgentes.LerArquivo(ag.Id, $"memory/{dia}.md");
+                histTexto.Text = SemMarcas(memoriaAgentes.LerArquivo(ag.Id, $"memory/{dia}.md"));
         };
         buscaBox.TextChanged += (_, _) =>
         {
             string q = buscaBox.Text.Trim();
             if (q.Length == 0)
             {
-                if (diasCombo.SelectedItem is string dia) histTexto.Text = memoriaAgentes.LerArquivo(ag.Id, $"memory/{dia}.md");
+                if (diasCombo.SelectedItem is string dia) histTexto.Text = SemMarcas(memoriaAgentes.LerArquivo(ag.Id, $"memory/{dia}.md"));
                 else histTexto.Text = "Nenhum log diário ainda.";
                 return;
             }
             var achados = memoriaAgentes.BuscarMemorias(ag.Id, q, limite: 8);
             histTexto.Text = achados.Count == 0
                 ? "Nenhum trecho encontrado."
-                : string.Join("\n\n---\n\n", achados.Select(t => $"[{t.Arquivo}]\n{t.Texto}"));
+                : string.Join("\n\n---\n\n", achados.Select(t => $"[{t.Arquivo}]\n{SemMarcas(t.Texto)}"));
         };
         if (diasCombo.Items.Count > 0) diasCombo.SelectedIndex = 0;
         else histTexto.Text = "Nenhum log diário ainda.";
@@ -676,17 +712,22 @@ public partial class Janela
 
     void FalarNaConversa(string salaId, string nome, string texto, Boneco? quem, bool meu = false)
     {
-        BalaoLocal(nome, texto, quem, ehMeu: meu);
+        if (motor?.Sala?.Id == salaId) BalaoLocal(nome, texto, quem, ehMeu: meu);
         Anotar(salaId, nome, texto);
     }
 
     // Recado de trabalho do agente: a pessoa vê no histórico e os colegas leem enquanto ele não termina.
     void MostrarPasso(string salaId, string nome, string texto, Boneco? quem)
     {
-        // A linha de raciocínio: os três últimos passos, o atual embaixo.
-        if (quem is not null) quem.Recado = string.Join('\n', (quem.Recado?.Split('\n') ?? []).TakeLast(2).Append("• " + Regex.Replace(texto, @"\s+", " ").Trim()));
-        BalaoLocal(nome, texto, quem, "passo", ehMeu: false);
+        LinhaDeRaciocinio(quem, texto);
+        if (motor?.Sala?.Id == salaId) BalaoLocal(nome, texto, quem, "passo", ehMeu: false);
         Anotar(salaId, $"{nome} (trabalhando)", texto, passo: true);
+    }
+
+    // Os três últimos passos sobre a cabeça, o atual embaixo.
+    static void LinhaDeRaciocinio(Boneco? quem, string texto)
+    {
+        if (quem is not null) quem.Recado = string.Join('\n', (quem.Recado?.Split('\n') ?? []).TakeLast(2).Append("• " + Regex.Replace(texto, @"\s+", " ").Trim()));
     }
 
     void Anotar(string salaId, string nome, string texto, bool passo = false)
@@ -726,7 +767,8 @@ public partial class Janela
         HashSet<string> jaFalaram,
         List<string> esperando,
         CancellationToken ct,
-        bool visitado = false)
+        bool visitado = false,
+        bool noPv = false)   // pedido em particular: nada vai para o chat do quarto, e o agente não anda até você
     {
         if (motor?.Sala is null || memoriaAgentes is null || executorAgente is null) return null;
         if (ct.IsCancellationRequested) return null;
@@ -739,7 +781,7 @@ public partial class Janela
         var boneco = motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id);
         var alvoPerto = autorBoneco ?? eu;
         if (boneco is not null) { boneco.AcaoPendente = null; boneco.Levantar(); boneco.Caminho.Clear(); }
-        if (boneco is not null && !visitado) IrAoLado(boneco, alvoPerto);   // quem recebeu a visita espera no lugar
+        if (boneco is not null && !visitado && !noPv) IrAoLado(boneco, alvoPerto);   // quem recebeu a visita espera no lugar
         if (boneco is not null) { boneco.Lema = "Pensando…"; boneco.Estado = "Pensando"; }
 
         var ctsTurno = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -748,14 +790,34 @@ public partial class Janela
 
         var colegas = memoriaAgentes.ListarDaSala(ag.SalaId);
         var blocosQuadroAplicados = new HashSet<string>(StringComparer.Ordinal);
+        void Passo(string texto)
+        {
+            if (!noPv) { MostrarPasso(ag.SalaId, ag.Nome, texto, boneco); return; }
+            LinhaDeRaciocinio(boneco, texto);
+            passoPv[ag.Id] = texto;
+            DesenharConversas();
+        }
+        bool QuadroNaSalaDele() => motor?.Sala?.Id == ag.SalaId && SalaTemQuadro(motor.Sala);
+        bool atualizouQuadro = false;
+        Task? indoQuadro = null;
+        Task<bool>? indoPc = null;
         string? AplicarQuadro(string textoResposta)
         {
             if (quadroKanban is null) return null;
             var res = quadroKanban.AplicarBlocos(ag.SalaId, ag.Nome, textoResposta, colegas, blocosQuadroAplicados);
             if (res.Alterou)
             {
+                atualizouQuadro = true;
                 string resumo = "Quadro: " + string.Join("; ", res.Resumos.Take(3));
-                Dispatcher.Invoke(() => { if (!ctsTurno.IsCancellationRequested) MostrarPasso(ag.SalaId, ag.Nome, resumo, boneco); });
+                Dispatcher.Invoke(() =>
+                {
+                    if (!ctsTurno.IsCancellationRequested)
+                    {
+                        Passo(resumo);
+                        DesligarPcDoAgente(ag);
+                        indoQuadro ??= IrAteQuadroAsync(ag, "Atualizando o quadro", ctsTurno.Token);
+                    }
+                });
                 return resumo;
             }
             return null;
@@ -764,10 +826,15 @@ public partial class Janela
         {
             var chamados = MemoriaAgente.Mencionados(fala, colegas.Where(c => c.Id != ag.Id && !esperando.Contains(c.Id)));
             if (chamados.Count == 0 || orcamentoTurnos[0] < 0) return null;
-            // Um colega só: vai até ele e fala lá. "Vem cá" ou vários de uma vez: eles é que vêm.
+            // Um colega só: vai até ele e fala lá. Vários colegas: reúnem-se em volta da mesa ou do quadro.
             var visita = chamados.Count == 1 && !MemoriaAgente.ChamaParaPerto(fala) ? motor?.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + chamados[0].Id) : null;
-            if (boneco is not null && visita is not null)
+            if (chamados.Count >= 2 && motor?.Sala is Sala salaReuniao && salaReuniao.Id == ag.SalaId)
             {
+                await ReunirAgentesAsync(salaReuniao, [ag, .. chamados], ctsTurno.Token);
+            }
+            else if (boneco is not null && visita is not null)
+            {
+                DesligarPcDoAgente(ag);
                 boneco.Recado = null;
                 boneco.Estado = $"Indo até {visita.Nome}";
                 IrAoLado(boneco, visita);
@@ -784,13 +851,16 @@ public partial class Janela
                 if (orcamentoTurnos[0]-- <= 0) { respostas.Add("[Limite de trocas] Ninguém mais pode responder agora. Feche sozinho, sem @."); break; }
                 await Task.Delay(900, ctsTurno.Token);
                 var antes = DateTime.Now;
-                string? r = await ExecutarTurnoAgenteAsync(colega, ag.Nome, fala, boneco, orcamentoTurnos, jaFalaram, [.. esperando, ag.Id], ctsTurno.Token, visitado: visita is not null);
+                if (noPv) emPv.Add(colega.Id);   // quem ajuda num pedido particular também não para na troca de quarto
+                string? r;
+                try { r = await ExecutarTurnoAgenteAsync(colega, ag.Nome, fala, boneco, orcamentoTurnos, jaFalaram, [.. esperando, ag.Id], ctsTurno.Token, visitado: visita is not null); }
+                finally { if (noPv) emPv.Remove(colega.Id); }
                 // Quem chamou recebe também o caminho, para conferir sem refazer.
                 string marca = $"{colega.Nome} (como fez): ";
                 var caminho = conversaDosAgentes.Where(f => f.Passo && f.Em >= antes && f.SalaId == ag.SalaId && f.Fala.StartsWith(marca, StringComparison.Ordinal)).TakeLast(6).Select(f => $"- {f.Fala[marca.Length..]}").ToList();
                 bool colegaAtualizouQuadro = conversaDosAgentes.Any(f => f.Passo && f.Em >= antes && f.SalaId == ag.SalaId && (f.Fala.StartsWith($"{colega.Nome} (trabalhando): Quadro:", StringComparison.Ordinal) || f.Fala.StartsWith($"{colega.Nome} (como fez): Quadro:", StringComparison.Ordinal)));
                 string blocoQuadroAtualizado = colegaAtualizouQuadro && quadroKanban is not null
-                    ? $"\n{quadroKanban.FormatarParaPrompt(ag.SalaId, ag, SalaTemQuadro(motor?.Sala))}"
+                    ? $"\n{quadroKanban.FormatarParaPrompt(ag.SalaId, ag, QuadroNaSalaDele())}"
                     : "";
                 respostas.Add(string.IsNullOrWhiteSpace(r) ? $"[{colega.Nome} não respondeu]" : $"[{colega.Nome} disse]\n{r}{(caminho.Count == 0 ? "" : $"\n[Como {colega.Nome} fez, só para leitura]\n{string.Join('\n', caminho)}")}{blocoQuadroAtualizado}");
             }
@@ -803,25 +873,40 @@ public partial class Janela
         try
         {
             var conversa = ConversaDaSala(ag.SalaId);
-            if (conversa.Count > 0 && conversa[^1].StartsWith($"{autor}: ", StringComparison.Ordinal)) conversa.RemoveAt(conversa.Count - 1);   // é o próprio pedido
+            if (!noPv && conversa.Count > 0 && conversa[^1].StartsWith($"{autor}: ", StringComparison.Ordinal)) conversa.RemoveAt(conversa.Count - 1);   // é o próprio pedido
             string? acao = null;
             string resposta = await executorAgente.ExecutarAsync(ag, eu.Nome, autor, pedido, a => acao = a, passo =>
             {
                 if (boneco is null) return;
-                string estado = passo.Contains("Mexendo no quarto", StringComparison.OrdinalIgnoreCase)
-                    ? "Mexendo no quarto"
-                    : "Escrevendo";
-                Dispatcher.Invoke(() => boneco.Estado = estado);
+                bool mexendoQuarto = passo.Contains("Mexendo no quarto", StringComparison.OrdinalIgnoreCase);
+                Dispatcher.Invoke(() =>
+                {
+                    if (ctsTurno.IsCancellationRequested) return;
+                    if (mexendoQuarto) { boneco.Estado = "Mexendo no quarto"; return; }
+                    if (indoQuadro is not null) return;
+                    if (motor?.Sala is Sala s && s.Id == ag.SalaId)
+                    {
+                        if (EstaEmEstacaoTrabalho(s, boneco, out _)) { boneco.Estado = "Trabalhando no PC"; return; }
+                        if (indoPc is null && AcharEstacaoTrabalho(s, boneco, out _, ag.Id) is not null)
+                        {
+                            indoPc = IrParaComputadorAsync(ag, "Trabalhando no PC", ctsTurno.Token);
+                            return;
+                        }
+                    }
+                    boneco.Estado = "Escrevendo";
+                });
             }, ctsTurno.Token, bloco => ConstruirNoQuartoAsync(ag, bloco, ctsTurno.Token), colegas, ChamarColegasAsync, pedidoDeColega, conversa,
-            passo => Dispatcher.Invoke(() => { if (!ctsTurno.IsCancellationRequested) MostrarPasso(ag.SalaId, ag.Nome, passo, boneco); }),
-            lerQuadro: () => quadroKanban?.FormatarParaPrompt(ag.SalaId, ag, SalaTemQuadro(motor?.Sala)) ?? "",
+            passo => Dispatcher.Invoke(() => { if (!ctsTurno.IsCancellationRequested) Passo(passo); }),
+            lerQuadro: () => quadroKanban?.FormatarParaPrompt(ag.SalaId, ag, QuadroNaSalaDele()) ?? "",
             aoQuadro: AplicarQuadro);
 
             ctsTurno.Token.ThrowIfCancellationRequested();
             terminou = true;
             jaFalaram.Add(ag.Id);
-            if (boneco is not null) Encararem(boneco, alvoPerto);
-            if (resposta.Length > 0) FalarNaConversa(ag.SalaId, ag.Nome, resposta, boneco);
+            if (boneco is not null && !noPv && !atualizouQuadro) Encararem(boneco, alvoPerto);
+            if (resposta.Length > 0 && !noPv) FalarNaConversa(ag.SalaId, ag.Nome, resposta, boneco);
+            if (indoQuadro is not null) await indoQuadro;
+            else if (indoPc is not null) await indoPc;
             if (boneco is not null)
             {
                 boneco.AcaoPendente = acao;
@@ -835,7 +920,7 @@ public partial class Janela
         catch (Exception e)
         {
             if (!ctsTurno.IsCancellationRequested) Avisar($"{ag.Nome} não respondeu. {e.Message}");
-            return null;
+            return noPv && !ctsTurno.IsCancellationRequested ? $"Não consegui: {e.Message}" : null;
         }
         finally
         {
@@ -844,16 +929,49 @@ public partial class Janela
             ctsTurno.Dispose();
             if (boneco is not null && !agentesRodando.ContainsKey(ag.Id))
             {
+                DesligarPcDoAgente(ag);
                 boneco.Estado = boneco.Recado = null;
                 string prov = NomeProvedor(ag.Provedor);
-                string baseLema = string.IsNullOrWhiteSpace(ag.Modelo) ? prov : $"{prov} · {ag.Modelo}";
-                boneco.Lema = string.IsNullOrWhiteSpace(ag.Cargo) ? baseLema : $"{ag.Cargo.Trim()} · {baseLema}";
+                string baseLema = string.IsNullOrWhiteSpace(ag.Modelo) ? prov : $"{prov}, {ag.Modelo}";
+                boneco.Lema = string.IsNullOrWhiteSpace(ag.Cargo) ? baseLema : $"{ag.Cargo.Trim()}, {baseLema}";
             }
             DesenharPainelAgentes();
         }
     }
 
     // ---------- Execução via chat (@nome / :parar)
+
+    // Pedidos que não viram tarefa. Devolve false para seguir como pedido comum.
+    async Task<bool> ComandoDoAgenteAsync(AgenteSala ag, string pedido, bool sozinho)
+    {
+        if (memoriaAgentes is null) return false;
+        if (sozinho && pedido.ToLowerInvariant() is "decidir" or "organizar memória" or "organizar memoria")
+        {
+            if (motor?.Sala?.Id != ag.SalaId) Avisar($"Para isso, vá até o quarto de {ag.Nome}.");
+            else await ExecutarPedidoAvulsoAsync(ag, !pedido.Equals("decidir", StringComparison.OrdinalIgnoreCase));
+            return true;
+        }
+        if (pedido.Length == 0 || pedido.Equals("memoria", StringComparison.OrdinalIgnoreCase) || pedido.Equals("memória", StringComparison.OrdinalIgnoreCase))
+        {
+            AbrirDialogoMemoria(ag);
+            return true;
+        }
+        if (pedido.Equals("limpar", StringComparison.OrdinalIgnoreCase))
+        {
+            memoriaAgentes.LimparSessao(ag.Id);
+            ag.SessaoId = null;
+            Avisar($"Sessão de {ag.Nome} reiniciada (memória mantida).");
+            return true;
+        }
+        if (Regex.Match(pedido, @"^lembrar\s+(.+)$", RegexOptions.IgnoreCase) is { Success: true } memCmd)
+        {
+            bool novo = memoriaAgentes.AdicionarMemoriaLonga(ag.Id, memCmd.Groups[1].Value);
+            DesenharPainelAgentes();
+            Avisar(novo ? $"Memória de {ag.Nome} atualizada." : "Essa informação já estava salva.");
+            return true;
+        }
+        return false;
+    }
 
     async Task<bool> TentarChamarAgenteDaSalaAsync(string texto)
     {
@@ -862,6 +980,7 @@ public partial class Janela
         if (string.Equals(texto.Trim(), ":parar", StringComparison.OrdinalIgnoreCase))
         {
             Fala.Clear();
+            agendaVigia.PausarPorParada();
             CancelarTodosAgentes();
             DesenharPainelAgentes();
             Avisar("Agentes parados.");
@@ -910,34 +1029,7 @@ public partial class Janela
             Avisar("Escreva uma mensagem depois de @todos.");
             return true;
         }
-        if (!ehTodos)
-        {
-            var ag = chamados[0];
-            if (chamados.Count == 1 && pedido.ToLowerInvariant() is "decidir" or "organizar memória" or "organizar memoria")
-            {
-                await ExecutarPedidoAvulsoAsync(ag, !pedido.Equals("decidir", StringComparison.OrdinalIgnoreCase));
-                return true;
-            }
-            if (pedido.Length == 0 || pedido.Equals("memoria", StringComparison.OrdinalIgnoreCase) || pedido.Equals("memória", StringComparison.OrdinalIgnoreCase))
-            {
-                AbrirDialogoMemoria(ag);
-                return true;
-            }
-            if (pedido.Equals("limpar", StringComparison.OrdinalIgnoreCase))
-            {
-                memoriaAgentes.LimparSessao(ag.Id);
-                ag.SessaoId = null;
-                Avisar($"Sessão de {ag.Nome} reiniciada (memória mantida).");
-                return true;
-            }
-            if (Regex.Match(pedido, @"^lembrar\s+(.+)$", RegexOptions.IgnoreCase) is { Success: true } memCmd)
-            {
-                bool novo = memoriaAgentes.AdicionarMemoriaLonga(ag.Id, memCmd.Groups[1].Value);
-                DesenharPainelAgentes();
-                Avisar(novo ? $"Memória de {ag.Nome} atualizada." : "Essa informação já estava salva.");
-                return true;
-            }
-        }
+        if (!ehTodos && await ComandoDoAgenteAsync(chamados[0], pedido, chamados.Count == 1)) return true;
 
         if (chamados.FirstOrDefault(a => agentesRodando.ContainsKey(a.Id)) is AgenteSala ocupado)
         {

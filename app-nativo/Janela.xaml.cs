@@ -37,6 +37,7 @@ public partial class Janela : Window
     readonly Dictionary<string, Planta> plantas = [];
     readonly List<JsonElement> publicas = [];
     readonly Boneco eu = new("", VisualPadrao, (0, 0));
+    List<Pessoa> presentes = [];   // os outros no chat da sala: para quem dá para sussurrar
     HashSet<string> bloqueados = [];
     List<Quarto> quartos = [];
     const double TetoBalao = 56, SegundosOciosoBalao = 18, PassoSubidaOcioso = 28;
@@ -50,24 +51,38 @@ public partial class Janela : Window
         relogioBaloes.Tick += (_, _) => SubirBaloesOciosos();
         relogioBaloes.Start();
         Loaded += async (_, _) => { try { await Ligar(); } catch (Exception e) { Estado.Text = e.Message; } };
-        Closed += (_, _) => { relogioBaloes.Stop(); FecharQuadro(); CancelarTodosAgentes(); wired?.Dispose(); rede?.Sair(); servidor?.Dispose(); };
+        Closed += (_, _) => { relogioBaloes.Stop(); PararVigiaNoFechamento(); FecharQuadro(); CancelarTodosAgentes(); wired?.Dispose(); rede?.Sair(); servidor?.Dispose(); };
         Entrar.Click += async (_, _) => await Autenticar();
         Trocar.Click += (_, _) => MostrarFormulario(SoCriar.Visibility != Visibility.Visible);
+        foreach (var (botao, nome) in new[] { (AbrirQuartos, "Quartos"), (AbrirCatalogo, "Catálogo"), (AbrirInventario, "Inventário"), (AbrirHistorico, "Conversa"), (Acoes, "Ações"), (AbrirIAs, "Agentes"), (SairDaConta, "Sair") })
+            IconeBarra.Por(botao, nome);
         AbrirQuartos.Click += async (_, _) => { Alternar(Quartos); if (Quartos.IsVisible) { Busca.Focus(); await ListarQuartos(); } };
         AbrirHistorico.Click += (_, _) => { Alternar(Historico); Mensagens.ScrollToEnd(); };
         Busca.TextChanged += (_, _) => Filtrar();
         ListaQuartos.MouseLeftButtonUp += async (_, _) => await AbrirEscolhido();
         ListaQuartos.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await AbrirEscolhido(); };
         Acoes.Click += (_, _) => MostrarAcoes(Acoes);
-        SairDaConta.Click += async (_, _) => { if (!Confirmar("Sair", "Sair da conta?")) return; FecharQuadro(); SairDoWired(); CancelarTodosAgentes(); projetos.Clear(); ordens.Clear(); conversaDosAgentes.Clear(); await rede.Pedir("/conta", new { acao = "sair" }); rede.Sair(); rede.Token = null; motor.Sala = null; await PedirConta(); };
-        Modo.SelectionChanged += (_, _) => Destino.Visibility = ModoAtual == "sussurrar" ? Visibility.Visible : Visibility.Collapsed;
+        SairDaConta.Click += async (_, _) => { if (!Confirmar("Sair", "Sair da conta?")) return; agendaVigia.TrocarSala(null); FecharQuadro(); SairDoWired(); CancelarTodosAgentes(); ZerarAmigos(); projetos.Clear(); ordens.Clear(); conversaDosAgentes.Clear(); await rede.Pedir("/conta", new { acao = "sair" }); rede.Sair(); rede.Token = null; motor.Sala = null; await PedirConta(); };
         Fala.TextChanged += (_, _) =>
         {
-            Fala.MaxLength = Agente.IsMatch(Fala.Text) || ModoAtual != "sussurrar" && EhComandoAgenteDaSala(Fala.Text) ? 1014 : 120;
+            var lida = LerFala(Fala.Text, presentes);
+            Fala.MaxLength = Agente.IsMatch(Fala.Text) || lida.Modo != "sussurrar" && EhComandoAgenteDaSala(Fala.Text[lida.Prefixo..]) ? 1014 : lida.Prefixo + 120;
             eu.Estado = string.IsNullOrWhiteSpace(Fala.Text) ? null : "Escrevendo";
         };
         LigarMencoes();
-        Fala.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Falar(ModoAtual == "falar" && Keyboard.Modifiers == ModifierKeys.Shift ? "gritar" : ModoAtual); };
+        LigarAmigos();
+        LigarPerfil();
+        LinhaDaBarra.SizeChanged += (_, _) => CentralizarFala();
+        BarraEsquerda.SizeChanged += (_, _) => CentralizarFala();
+        BarraDireita.SizeChanged += (_, _) => CentralizarFala();
+        Fala.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Falar(Keyboard.Modifiers == ModifierKeys.Shift); };
+        // Apagar logo depois de ":sussurrar nome " tira o comando inteiro, como no Habbo.
+        Fala.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Back || Fala.SelectionLength > 0 || Fala.CaretIndex != Fala.Text.Length || !Fala.Text.EndsWith(' ')) return;
+            var lida = LerFala(Fala.Text, presentes);
+            if (lida.Prefixo == Fala.Text.Length) { Fala.Clear(); e.Handled = true; }
+        };
         Palco.MouseMove += (_, e) => Mexeu(Ponto(e));
         Palco.MouseLeave += (_, _) => { if (motor is not null && !Palco.IsMouseCaptured) motor.Mouse = null; };
         Palco.MouseLeftButtonDown += Apertou;
@@ -134,8 +149,10 @@ public partial class Janela : Window
     async Task Entrou(JsonElement estado)
     {
         eu.Nome = estado.Texto("nome") ?? "Visitante"; eu.Figura = estado.Texto("figura") is { Length: > 0 } f ? f : VisualPadrao; eu.Lema = estado.Texto("lema") ?? "";
+        CabecaEmAcoes();
         bloqueados = [.. estado.Lista("bloqueados").Where(b => b.ValueKind == JsonValueKind.String).Select(b => Simples(b.GetString()!))];
         Entrada.Visibility = Visibility.Collapsed; Barra.IsEnabled = true;
+        relogioAmigos.Start(); _ = AtualizarAmigos();
         contaDoWired = estado;
         await ListarQuartos();
         // shortcut: quartos novos ainda nascem só na versão web; trazer junto com o editor de salas.
@@ -151,7 +168,7 @@ public partial class Janela : Window
         var (_, conta) = await rede.Pedir("/conta");
         string? meu = conta.Campo("conta")?.Texto("id");
         var salas = r.Lista("salas").Where(s => s.Texto("id") is not null)
-            .Select(s => new Quarto(s.Texto("id")!, s.Texto("nome") ?? "Quarto", s.Texto("donoId") == meu ? "Seu quarto" : $"de {s.Texto("donoNome")}", s.Int("lotacao") > 0 ? $"👤 {s.Int("lotacao")}" : "", null));
+            .Select(s => new Quarto(s.Texto("id")!, s.Texto("nome") ?? "Quarto", s.Texto("donoId") == meu ? "Seu quarto" : $"de {s.Texto("donoNome")}", s.Int("lotacao") > 0 ? $"{s.Int("lotacao")}" : "", null));
         quartos = [.. salas.OrderBy(q => q.Dono != "Seu quarto"), .. publicas.Select(p => new Quarto(p.Texto("id")!, p.Texto("nome")!, "Espaço público", "", p))];
         Filtrar();
     }
@@ -209,11 +226,11 @@ public partial class Janela : Window
         sala.Id = q.Id;
         eu.Casa = sala.Porta; eu.Dir = 2;
         dono = q.Dono == "Seu quarto";
-        CancelarTodosAgentes(); SairDoWired();
+        CancelarTodosAgentes(trocandoDeQuarto: true); SairDoWired(); FecharPerfil();
         motor.Entrar(sala, eu); Selecionar(null); SincronizarAgentesNaSala(); DesenharPainelAgentes(); AtualizarJanelaQuadroParaSala();
         if (Loja.IsVisible) Alternar(null);
         NomeSala.Text = sala.Nome; Presenca.Text = "Conectando ao chat…";
-        Baloes.Children.Clear(); Mensagens.Document.Blocks.Clear(); Destino.ItemsSource = null;
+        Baloes.Children.Clear(); Mensagens.Document.Blocks.Clear(); presentes = [];
         rede.EntrarNoChat(sala.Id, () => eu);
         // Entra andando pela porta.
         motor.Andar(eu, sala.Porta.X + 1, sala.Porta.Y);
@@ -224,6 +241,8 @@ public partial class Janela : Window
 
     void Chegou(JsonElement m)
     {
+        if (m.Campo("dm") is JsonElement dm) { _ = RecebeuRecado(dm); return; }
+        if (m.Campo("amizade") is JsonElement am) { _ = RecebeuAmizade(am); return; }
         if (motor.Sala is null) return;
         if (m.Campo("pessoas") is not null) Sincronizar([.. m.Lista("pessoas")]);
         else if (m.Campo("avatar") is JsonElement a) ReceberBoneco(a);
@@ -246,7 +265,7 @@ public partial class Janela : Window
 
     async Task Atender(JsonElement c)
     {
-        bool aceitar = MessageBox.Show(this, $"{c.Texto("nome")} tocou a campainha. Deixar entrar?", "Campainha", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        bool aceitar = Dialogo.Show(this, $"{c.Texto("nome")} tocou a campainha. Deixar entrar?", "Campainha", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
         await rede.Pedir("/salas-acesso", new { acao = "campainha_responder", id = c.Texto("id"), aceitar });
     }
 
@@ -266,15 +285,16 @@ public partial class Janela : Window
                 Sessao = id, Lema = av.Texto("lema") ?? "", Danca = av.Int("danca"), NoChao = av.Int("noChao") != 0, Dormindo = av.Int("dormindo") != 0, Item = av.Int("handitem"),
             });
         }
-        Presenca.Text = $"{pessoas.Count} no chat · Você é {pessoas.FirstOrDefault(p => p.Texto("id") == rede.Id).Texto("nome") ?? eu.Nome}";
-        string? antes = (Destino.SelectedItem as Pessoa)?.Id; var lista = outros.Select(p => new Pessoa(p.Texto("id")!, p.Texto("nome") ?? "")).ToList();
-        Destino.ItemsSource = lista; Destino.SelectedItem = lista.FirstOrDefault(p => p.Id == antes);
+        Presenca.Text = $"{pessoas.Count} no chat, você é {pessoas.FirstOrDefault(p => p.Texto("id") == rede.Id).Texto("nome") ?? eu.Nome}";
+        presentes = [.. outros.Select(p => new Pessoa(p.Texto("id")!, p.Texto("nome") ?? ""))];
+        DesenharPerfil();
     }
 
     void ReceberBoneco(JsonElement e)
     {
         if (motor.Bonecos.FirstOrDefault(b => b.Sessao is not null && b.Sessao == e.Texto("id")) is not Boneco a) return;
         a.Nome = e.Texto("nome") ?? a.Nome; a.Figura = e.Texto("figura") ?? a.Figura; a.Lema = e.Texto("lema") ?? a.Lema;
+        if (a == vendo) DesenharPerfil();
         if (e.Num("dir") is double d && a.Base is "std") a.Dir = ((int)d % 8 + 8) % 8;
         a.Danca = e.Int("danca", a.Danca); a.NoChao = e.Int("noChao", a.NoChao ? 1 : 0) != 0; a.Dormindo = e.Int("dormindo", a.Dormindo ? 1 : 0) != 0;
         a.Item = e.Int("handitem", a.Item); a.Bebendo = e.Num("bebendo") ?? a.Bebendo;
@@ -325,7 +345,21 @@ public partial class Janela : Window
 
     // ---------- Conversa
 
-    string ModoAtual => (Modo.SelectedItem as ComboBoxItem)?.Tag as string ?? "falar";
+    // Como no Habbo, o jeito de falar vai escrito no começo da própria mensagem.
+    internal static (string Modo, Pessoa? Para, string Texto, int Prefixo) LerFala(string digitado, IReadOnlyList<Pessoa> presentes)
+    {
+        var comando = Regex.Match(digitado, @"^\s*:(sussurrar|whisper|gritar|shout)(\s+|$)", RegexOptions.IgnoreCase);
+        if (!comando.Success) return ("falar", null, digitado.Trim(), 0);
+        string resto = digitado[comando.Length..];
+        if (comando.Groups[1].Value.ToLowerInvariant() is "gritar" or "shout") return ("gritar", null, resto.Trim(), comando.Length);
+        // O nome no hotel pode ter espaço: vale o mais comprido de quem está na sala.
+        var quem = presentes.OrderByDescending(p => p.Nome.Length).FirstOrDefault(p =>
+            resto.StartsWith(p.Nome, StringComparison.OrdinalIgnoreCase) && (resto.Length == p.Nome.Length || resto[p.Nome.Length] == ' '));
+        if (quem is null) return ("sussurrar", null, resto.Trim(), comando.Length);
+        int prefixo = comando.Length + Math.Min(resto.Length, quem.Nome.Length + 1);
+        return ("sussurrar", quem, digitado[prefixo..].Trim(), prefixo);
+    }
+
     static string Simples(string t) => new([.. t.Trim().Normalize(NormalizationForm.FormD).Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark).Select(char.ToLowerInvariant)]);
 
     void Balao(JsonElement m)
@@ -421,9 +455,12 @@ public partial class Janela : Window
         }
     }
 
-    async Task Falar(string modo)
+    async Task Falar(bool grito)
     {
-        string texto = Fala.Text.Trim(); if (texto.Length == 0 || motor.Sala is null) return;
+        string digitado = Fala.Text;
+        var (modo, quem, texto, _) = LerFala(digitado, presentes);
+        if (grito && modo == "falar") modo = "gritar";
+        if (texto.Length == 0 || motor.Sala is null) return;
         // Um sussurro que cita @alguém não vira pedido público ao agente.
         if ((modo != "sussurrar" || texto.Equals(":parar", StringComparison.OrdinalIgnoreCase)) && await TentarChamarAgenteDaSalaAsync(texto)) return;
         if (Agente.Match(texto) is { Success: true } ordem) { await PedirAoAgente(ordem.Value[1..].ToLowerInvariant(), texto[ordem.Length..].Trim()); return; }
@@ -432,10 +469,12 @@ public partial class Janela : Window
         {
             Fala.Clear(); Agir(gesto, partes.Length == 2 ? int.Parse(partes[1]) : null); return;
         }
-        string? para = modo == "sussurrar" ? (Destino.SelectedItem as Pessoa)?.Id : null;
-        if (modo == "sussurrar" && para is null) { Avisar("Escolha alguém da sala para receber o sussurro."); return; }
+        if (modo == "sussurrar" && quem is null) { Avisar("Ninguém com esse nome está na sala. Use :sussurrar nome mensagem."); return; }
+        string? para = quem?.Id;
         if (rede.Chave is null) { Avisar("O chat está desconectado. Tente de novo em instantes."); return; }
-        Fala.Clear(); eu.Dormindo = false; eu.Fala = Math.Min(4, .6 + texto.Length * .06);
+        // O sussurro deixa o comando na caixa, para continuar a conversa.
+        string sobra = quem is null ? "" : $":sussurrar {quem.Nome} ";
+        Fala.Text = sobra; Fala.CaretIndex = sobra.Length; eu.Dormindo = false; eu.Fala = Math.Min(4, .6 + texto.Length * .06);
         if (Rostos.FirstOrDefault(r => r.Item1.IsMatch(texto)).Item2 is string rosto) { eu.Rosto = rosto; eu.RostoAte = motor.Tempo + 4; }
         if (para is null && await WiredOculta(texto)) return;
         if (rede.Chave is null) { Avisar("O chat está desconectado. Tente de novo em instantes."); return; }
@@ -443,7 +482,7 @@ public partial class Janela : Window
         if (para is not null) corpo["para"] = para;
         var (codigo, _) = await rede.Pedir("/chat", corpo);
         if (codigo == 204) return;
-        if (Fala.Text.Length == 0) Fala.Text = texto;
+        if (Fala.Text == sobra) Fala.Text = digitado;
         Avisar(codigo switch { 403 => "Você está silenciado nesta sala.", 429 => "Muitas mensagens. Aguarde alguns segundos.", 409 => "O destinatário saiu da sala.", _ => "Não foi possível enviar. Tente novamente." });
     }
 
@@ -471,6 +510,24 @@ public partial class Janela : Window
     }
 
     // ---------- Ações do boneco
+
+    // O botão de ações mostra a sua cabeça, como o menu "Eu" do Habbo.
+    void CabecaEmAcoes()
+    {
+        if (motor.Roupas.Compor(eu.Figura, 2, new Pose { Base = "std" }) is Imagem img)
+            IconeBarra.Por(Acoes, "Ações", desenho: new CroppedBitmap(img.ParaWpf(), new Int32Rect(60, 58, 40, 36)));
+        else Depois(.2, CabecaEmAcoes);
+    }
+
+    // A caixa de conversa fica no meio da janela; sem espaço para isso, o mais perto que couber.
+    void CentralizarFala()
+    {
+        double esquerda = BarraEsquerda.ActualWidth, direita = BarraDireita.ActualWidth, total = LinhaDaBarra.ActualWidth;
+        double livre = Math.Max(0, total - esquerda - direita);
+        Fala.Width = Math.Min(livre, Math.Clamp(total - 2 * Math.Max(esquerda, direita) - 16, 300, 380));
+        double ajuste = Math.Min(Math.Abs(direita - esquerda), livre - Fala.Width);
+        Fala.Margin = direita > esquerda ? new(ajuste, 0, 0, 0) : new(0, 0, ajuste, 0);
+    }
 
     void MostrarAcoes(UIElement perto)
     {
@@ -518,14 +575,14 @@ public partial class Janela : Window
     (double, double) Ponto(MouseEventArgs e) { var p = e.GetPosition(Palco); return (p.X * Escala, p.Y * Escala); }
     static bool SobrePainel(RoutedEventArgs e)
     {
-        for (var o = e.OriginalSource as DependencyObject; o is not null; o = o is Visual ? VisualTreeHelper.GetParent(o) : LogicalTreeHelper.GetParent(o)) if (o is Grid { Name: "JanelasWired" } or Border { Name: "Quartos" or "Historico" or "Loja" or "Ficha" or "PainelIAs" }) return true;
+        for (var o = e.OriginalSource as DependencyObject; o is not null; o = o is Visual ? VisualTreeHelper.GetParent(o) : LogicalTreeHelper.GetParent(o)) if (o is Grid { Name: "JanelasWired" } or Border { Name: "Quartos" or "Historico" or "Loja" or "Ficha" or "PainelIAs" or "PainelAmigos" or "PainelConversas" or "PainelPerfil" } or StackPanel { Name: "BalaoBoneco" }) return true;
         return false;
     }
 
     void Mexeu((double X, double Y) p)
     {
         if (motor?.Sala is null) return;
-        motor.Mouse = Quartos.IsMouseOver || Historico.IsMouseOver || Loja.IsMouseOver || Ficha.IsMouseOver || PainelIAs.IsMouseOver || JanelasWired.IsMouseOver ? null : p;
+        motor.Mouse = Quartos.IsMouseOver || Historico.IsMouseOver || Loja.IsMouseOver || Ficha.IsMouseOver || PainelIAs.IsMouseOver || PainelPerfil.IsMouseOver || BalaoBoneco.IsMouseOver || JanelasWired.IsMouseOver ? null : p;
         if (!Palco.IsMouseCaptured) return;
         if (Math.Abs(p.X - apertado.X) + Math.Abs(p.Y - apertado.Y) > 6 * Escala) arrastando = true;
         if (arrastando && !cameraTravada) { motor.CamX = camera.X - (p.X - apertado.X) / motor.Zoom; motor.CamY = camera.Y - (p.Y - apertado.Y) / motor.Zoom; motor.Mouse = null; }
@@ -554,22 +611,10 @@ public partial class Janela : Window
         MandarAoWired("clique", new() { ["id"] = alvo?.Movel?.Id, ["quem"] = alvo?.Boneco is Boneco clicado ? NoWired(clicado) : null, ["casa"] = alvo is null && naCasa is (int, int) vazia ? Casa(vazia) : null });
         if (alvo?.Boneco is Boneco b)
         {
-            if (b == eu) MostrarAcoes(Palco);
-            else if (b.Sessao?.StartsWith(PrefixoWired, StringComparison.Ordinal) == true) return;
-            else if (b.Sessao?.StartsWith(PrefixoAgenteLocal, StringComparison.Ordinal) == true)
-            {
-                var ag = memoriaAgentes?.ListarDaSala(motor.Sala.Id).FirstOrDefault(a => PrefixoAgenteLocal + a.Id == b.Sessao);
-                if (ag is not null)
-                {
-                    Fala.Text = $"@{ag.Apelido} ";
-                    Fala.CaretIndex = Fala.Text.Length;
-                    Fala.Focus();
-                    Avisar($"{ag.Nome} (@{ag.Apelido}) · {b.Lema}");
-                }
-            }
-            else { Modo.SelectedIndex = 2; Destino.SelectedItem = (Destino.ItemsSource as List<Pessoa>)?.FirstOrDefault(p => p.Id == b.Sessao); Fala.Focus(); if (b.Lema != "") Avisar($"{b.Nome}: {b.Lema}"); }
+            MostrarPerfil(b);
             return;
         }
+        FecharPerfil();
         // Clicar em cadeira, cama ou tapete também leva até a casa mais próxima do clique; se ela estiver ocupada, tenta a seguinte.
         if (alvo?.Movel is { Lado: null } m) _ = motor.LugaresPerto(m, x, y).Any(l => IrAte(l[0]));
         else if (alvo is null && naCasa is (int, int) casa) IrAte(casa);
@@ -609,7 +654,7 @@ public partial class Janela : Window
     // ---------- Tela
 
     readonly Stopwatch relogio = Stopwatch.StartNew(); double antes; Imagem? tela; WriteableBitmap? mapa;
-    readonly Dictionary<Boneco, Border> placas = [], estados = [];
+    readonly Dictionary<Boneco, Border> estados = [];
 
     void Quadro(object? _, EventArgs __)
     {
@@ -617,7 +662,7 @@ public partial class Janela : Window
         if (dt < 1 / 70.0) return;
         antes = agora;
         double escala = Escala; motor.Largura = (int)(Palco.ActualWidth * escala); motor.Altura = (int)(Palco.ActualHeight * escala);
-        if (motor.Sala is null || Palco.ActualWidth < 1) { Cena.Source = null; mapa = null; Nomes.Children.Clear(); placas.Clear(); estados.Clear(); return; }
+        if (motor.Sala is null || Palco.ActualWidth < 1) { Cena.Source = null; mapa = null; Nomes.Children.Clear(); estados.Clear(); return; }
         motor.Atualizar(dt);
 
         // A cena é montada sem ampliação e o Windows amplia o resultado, com um pixel de folga para a câmera andar suave.
@@ -630,7 +675,7 @@ public partial class Janela : Window
         Cena.Width = w * z / escala; Cena.Height = h * z / escala;
         RenderOptions.SetBitmapScalingMode(Cena, z >= 1 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
         Canvas.SetLeft(Cena, Math.Round((x0 - esq - motor.Tremor.X) * z) / escala); Canvas.SetTop(Cena, Math.Round((y0 - topo - motor.Tremor.Y) * z) / escala);
-        Nomear(); PulsoDoWired(agora);
+        Nomear(); PosicionarBalao(); PulsoDoWired(agora);
     }
 
     // Ponto da janela logo acima da cabeça.
@@ -644,19 +689,6 @@ public partial class Janela : Window
 
     void Nomear()
     {
-        foreach (var b in placas.Keys.Where(b => !motor.Bonecos.Contains(b)).ToList()) { Nomes.Children.Remove(placas[b]); placas.Remove(b); }
-        foreach (var b in motor.Bonecos.Where(b => b.Sessao is not null))
-        {
-            if (!placas.TryGetValue(b, out var p))
-            {
-                bool ehAgente = b.Sessao?.StartsWith(PrefixoAgenteLocal, StringComparison.Ordinal) == true;
-                var corPlaca = ehAgente ? Color.FromArgb(0xe2, 0x3b, 0x2d, 0x6e) : Color.FromArgb(0xd8, 0x1c, 0x5a, 0x63);
-                placas[b] = p = new() { Background = new SolidColorBrush(corPlaca), Padding = new(4, 0, 4, 1), Child = new TextBlock { Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeights.Bold } };
-                Nomes.Children.Add(p);
-            }
-            ((TextBlock)p.Child).Text = b.Nome;
-            var (x, y) = Cabeca(b); Canvas.SetLeft(p, Math.Round(x - p.ActualWidth / 2)); Canvas.SetTop(p, Math.Round(y - 14));
-        }
         foreach (var b in estados.Keys.Where(b => !motor.Bonecos.Contains(b) || string.IsNullOrEmpty(b.Estado)).ToList())
         {
             Nomes.Children.Remove(estados[b]);
@@ -686,7 +718,7 @@ public partial class Janela : Window
             double w = e.ActualWidth > 0 ? e.ActualWidth : e.DesiredSize.Width;
             double h = e.ActualHeight > 0 ? e.ActualHeight : e.DesiredSize.Height;
             var (x, y) = Cabeca(b);
-            double topo = b.Sessao is not null ? y - 14 - h - 2 : y - h - 2;
+            double topo = y - h - 2;
             Canvas.SetLeft(e, Math.Round(x - w / 2));
             Canvas.SetTop(e, Math.Round(topo));
         }
@@ -697,8 +729,8 @@ public partial class Janela : Window
     void Alternar(Border? painel)
     {
         bool abrir = painel is { IsVisible: false };
-        Quartos.Visibility = Historico.Visibility = Loja.Visibility = PainelIAs.Visibility = Visibility.Collapsed;
-        if (abrir) { painel!.Visibility = Visibility.Visible; UpdateLayout(); }
+        Quartos.Visibility = Historico.Visibility = Loja.Visibility = PainelIAs.Visibility = PainelAmigos.Visibility = Visibility.Collapsed;
+        if (abrir) { FecharPerfil(); painel!.Visibility = Visibility.Visible; UpdateLayout(); }
     }
 
     static void Depois(double segundos, Action faz)
@@ -717,7 +749,7 @@ public partial class Janela : Window
     string? Perguntar(string texto)
     {
         var campo = new PasswordBox { Margin = new(0, 8, 0, 12), Padding = new(6, 5, 6, 5) }; var ok = new Button { Content = "Entrar", IsDefault = true };
-        var d = new Window { Owner = this, Resources = Resources, Title = "Quarto com senha", Width = 320, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        var d = new Window { Owner = this, Title = "Quarto com senha", Width = 320, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new(16), Children = { new TextBlock { Text = texto, TextWrapping = TextWrapping.Wrap }, campo, ok } } };
         ok.Click += (_, _) => d.DialogResult = true; d.Loaded += (_, _) => campo.Focus();
         return d.ShowDialog() == true ? campo.Password : null;
