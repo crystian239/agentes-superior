@@ -55,15 +55,29 @@
 <div id="vitrine"><canvas aria-hidden="true"></canvas><h3></h3><p></p></div>
 
 <section id="roupas" class="janela painel" hidden aria-label="Roupas do avatar">
-  <header><h2>Visual</h2><button class="fechar" aria-label="Fechar">×</button></header>
-  <div class="espelho">
-    <canvas id="previa" width="80" height="120" aria-label="Prévia do avatar"></canvas>
-    <div><label>Nome <input id="nome" maxlength="18"></label>
-    <div class="acoes"><button id="virar">Virar</button><button id="genero"></button><button id="sortear">Sortear</button></div></div>
+  <header><h2>Estúdio de visual</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <div class="visual-filtros">
+    <nav id="tipos" aria-label="Tipo de peça"></nav>
+    <button id="genero"></button>
   </div>
-  <nav id="tipos" aria-label="Tipo de peça"></nav>
-  <div id="cores"></div>
-  <div id="pecas" class="grade"></div>
+  <div class="visual-corpo">
+    <div class="visual-pecas">
+      <h3 id="categoria-visual"></h3>
+      <nav id="subtipos" aria-label="Subcategorias de peças"></nav>
+      <p id="carregamento-visual" role="status" hidden></p>
+      <div id="pecas" class="grade" aria-label="Peças de visual"></div>
+      <div id="cores" aria-label="Cores da peça"></div>
+    </div>
+    <aside class="espelho" aria-label="Seu personagem">
+      <div class="visual-palco">
+        <canvas id="previa" width="80" height="120" aria-label="Prévia do avatar"></canvas>
+      </div>
+      <button id="virar" title="Girar personagem"><span aria-hidden="true">↻</span> Girar</button>
+      <label>Nome <input id="nome" maxlength="18"></label>
+      <button id="sortear">Sortear visual</button>
+    </aside>
+  </div>
+  <div class="visual-rodape"><small>Alterações salvas automaticamente</small><button class="fechar visual-concluir">Concluir</button></div>
 </section>
 
 <section id="salas" class="janela painel" hidden aria-label="Navegador de salas">

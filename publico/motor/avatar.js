@@ -120,6 +120,7 @@ export class Figurino {
 
         const espelhoCorpo = dir >= 4 && dir <= 6;
         for (const t of ORDEM[espelhoCorpo ? 6 - dir : dir]) {
+            if (pose.somenteCabeca && !CABECA.includes(t)) continue;
             const tipo = espelhoCorpo ? TROCA[t] ?? t : t, regiao = REGIAO[t], passo = pose.danca?.[REGIAO[tipo]];
             const d = ((regiao === 'head' ? pose.cabeca ?? dir : dir) + (passo?.dd ?? 0) + 8) % 8;
             const espelho = d >= 4 && d <= 6, dBase = espelho ? 6 - d : d;

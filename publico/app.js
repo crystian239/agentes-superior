@@ -290,6 +290,24 @@ function figurinha(src, titulo, onclick) {
     return b;
 }
 
+async function previaDaPeca(tipo, c, botao) {
+    const cor = paletaDe(tipo)[0].id, texto = [tipo, c.id, ...Array(canais(c)).fill(cor)].join('-');
+    await figurino.carregar(texto);
+    const imagem = figurino.compor(texto, 2, { base: 'std', somenteCabeca: tipo === 'hd' });
+    if (!imagem || !botao.isConnected) return;
+    const { width: w, height: h } = imagem, { data } = imagem.getContext('2d').getImageData(0, 0, w, h);
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        if (!data[(y * w + x) * 4 + 3]) continue;
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    }
+    if (x1 < x0) return;
+    const canvas = novo('canvas', { width: x1 - x0 + 1, height: y1 - y0 + 1 });
+    canvas.getContext('2d').drawImage(imagem, -x0, -y0);
+    botao.replaceChildren(novo('img', { src: canvas.toDataURL(), alt: '' }));
+}
+
 // ---------- Vitrine: o móvel em uma salinha com o piso e a parede da sala atual
 
 const vitrine = new Motor($('#vitrine canvas'), figurino, dancas, {});
@@ -434,6 +452,28 @@ $('#colocar').onclick = () => {
 // ---------- Visual
 
 const TIPOS = { hd: 'Rosto', hr: 'Cabelo', ha: 'Chapéu', he: 'Cabeça', ea: 'Óculos', fa: 'Máscara', ch: 'Camisa', cc: 'Casaco', cp: 'Estampa', ca: 'Colar', wa: 'Cinto', lg: 'Calça', sh: 'Sapato' };
+const GRUPOS_VISUAL = [
+    ['Rosto', ['   ####   ','  #oooo#  ',' #oooooo# ',' #o#oo#o# ',' #oooooo# ',' #oo##oo# ','  #oooo#  ','   #oo#   ','  ##oo##  ',' ##oooo## '], ['hd']],
+    ['Cabeça', ['    ###   ','  ##rrr#  ',' #rrrrrr# ',' #rrrrrr# ','#rrrrrrr# ','#rrrrrrr##',' #########','    #     ','          ','          '], ['hr', 'ha', 'he']],
+    ['Roupas', ['  ##  ##  ',' #rr##rr# ','#rrrrrrrr#','#rrrrrrrr#','###rrrr###','  #rrrr#  ','  #rrrr#  ','  #rrrr#  ','  #rrrr#  ','  ######  '], ['ch', 'cc', 'cp']],
+    ['Calças e sapatos', ['  ######  ','  #bbbb#  ','  #bbbb#  ','  #bbbb#  ','  #b##b#  ','  #b##b#  ','  #b##b#  ','  #b##b#  ','  #b##b#  ','  ##  ##  '], ['lg', 'sh']],
+    ['Acessórios', ['    ##    ','    #g#   ','   #gg#   ','###gggg###',' #gggggg# ','  #gggg#  ','  #gggg#  ',' #gg##gg# ',' #g#  #g# ',' ##    ## '], ['ea', 'fa', 'ca', 'wa']],
+];
+function iconeVisual(pixels) {
+    const canvas = novo('canvas', { width: 10, height: 10, ariaHidden: 'true' }), ctx = canvas.getContext('2d');
+    const cores = { '#': '#253640', o: '#f6c78b', r: '#d96850', b: '#5e9cbc', g: '#eac057' };
+    pixels.forEach((linha, y) => [...linha].forEach((p, x) => {
+        if (cores[p]) { ctx.fillStyle = cores[p]; ctx.fillRect(x, y, 1, 1); }
+    }));
+    return canvas;
+}
+
+function atualizarCarregamentoVisual() {
+    const grade = $('#pecas'), pendentes = grade.querySelectorAll('[aria-busy=true]').length;
+    const aviso = $('#carregamento-visual'), total = grade.querySelectorAll('button[data-peca]').length;
+    aviso.hidden = !pendentes;
+    aviso.textContent = `Carregando peças… ${total - pendentes}/${total}`;
+}
 const OBRIGATORIAS = ['hd', 'ch', 'lg'];
 let aba = 'hd', genero = 'M', viradaPrevia = 2;
 const lerPecas = () => new Map(figurino.analisar(estado.figura).map(p => [p.tipo, p]));
@@ -456,12 +496,36 @@ const canais = c => Math.max(0, ...(c?.partes ?? []).map(p => p.cor));
 
 function listarRoupas() {
     $('#nome').value = estado.nome; $('#genero').textContent = genero === 'M' ? 'Peças masculinas' : 'Peças femininas';
-    $('#tipos').replaceChildren(...Object.entries(TIPOS).map(([t, n]) => {
-        const b = novo('button', { textContent: n, onclick: () => { aba = t; listarRoupas(); } });
+    const grupo = GRUPOS_VISUAL.find(([, , tipos]) => tipos.includes(aba));
+    $('#categoria-visual').textContent = grupo[0];
+    $('#tipos').replaceChildren(...GRUPOS_VISUAL.map(([nome, pixels, tipos]) => {
+        const b = novo('button', { title: nome, ariaLabel: nome, onclick: () => { if (!tipos.includes(aba)) aba = tipos[0]; listarRoupas(); } },
+            iconeVisual(pixels), novo('small', { textContent: nome }));
+        b.setAttribute('aria-pressed', tipos.includes(aba)); return b;
+    }));
+    const subtipos = $('#subtipos');
+    subtipos.hidden = grupo[2].length === 1;
+    subtipos.replaceChildren(...grupo[2].map(t => {
+        const b = novo('button', { textContent: TIPOS[t], onclick: () => { aba = t; listarRoupas(); } });
         b.setAttribute('aria-pressed', t === aba); return b;
     }));
     preencher($('#pecas'), [...(OBRIGATORIAS.includes(aba) ? [] : [null]), ...doTipo(aba)], c => {
-        const b = c ? figurinha(`/assets/previas/${c.id}.png`, `${TIPOS[aba]} ${c.id}`) : novo('button', { textContent: 'Sem' });
+        const tipo = aba, titulo = c && `${TIPOS[tipo]} ${c.id}`;
+        const b = !c ? novo('button', { textContent: 'Sem' }) : tipo === 'hd'
+            ? novo('button', { textContent: titulo, title: titulo, ariaLabel: titulo })
+            : figurinha(`/assets/previas/${c.id}.png`, titulo);
+        if (c) {
+            b.dataset.peca = c.id;
+            b.setAttribute('aria-busy', 'true');
+            const concluir = () => { b.removeAttribute('aria-busy'); atualizarCarregamentoVisual(); };
+            const gerar = () => previaDaPeca(tipo, c, b).finally(concluir);
+            if (tipo === 'hd') gerar();
+            else {
+                b.firstChild.onload = concluir;
+                b.firstChild.onerror = () => { b.textContent = titulo; gerar(); };
+                if (b.firstChild.complete && b.firstChild.naturalWidth) concluir();
+            }
+        }
         b.setAttribute('aria-pressed', (lerPecas().get(aba)?.id ?? null) === (c?.id ?? null));
         b.onclick = () => {
             const p = lerPecas(), antes = p.get(aba)?.cores ?? [], padrao = paletaDe(aba)[0].id;
@@ -471,7 +535,7 @@ function listarRoupas() {
         };
         return b;
     });
-    listarCores(); desenharPrevia();
+    atualizarCarregamentoVisual(); listarCores(); desenharPrevia();
 }
 function listarCores() {
     const p = lerPecas().get(aba), n = p ? canais(figurino.conjunto(aba, p.id)) : 0;
