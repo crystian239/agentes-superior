@@ -381,10 +381,14 @@ public partial class Janela : Window
             : $"{nome}: ";
         var (fundo, tinta) = modo switch { "gritar" => ("#ffefac", "#1b2a30"), "sussurrar" => ("#efe5ff", "#543278"), "wired" => ("#fff2ca", "#1b2a30"), "passo" => ("#eef1f2", "#4a5a60"), _ => ("#ffffff", "#1b2a30") };
         Brush B(string cor) => (Brush)new BrushConverter().ConvertFromString(cor)!;
+        var nomesPessoas = presentes.Select(p => p.Nome).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        bool mencionaEu = !meu && modo != "passo" && MencionaEu(texto, eu.Nome);
+        string fundoDestaque = mencionaEu && modo is "falar" or "gritar" ? "#fff3c4" : fundo;
 
         // O histórico guarda sempre o texto inteiro em uma única entrada.
-        var linha = new Paragraph { Margin = new(0, 0, 0, 6), Foreground = B(tinta), Background = B(fundo) };
-        linha.Inlines.Add(new Run($"{DateTime.Now:HH:mm} ") { Foreground = B("#56666c"), FontSize = 10 }); linha.Inlines.Add(new Bold(new Run(titulo))); linha.Inlines.Add(new Run(texto));
+        var linha = new Paragraph { Margin = new(0, 0, 0, 6), Foreground = B(tinta), Background = B(fundoDestaque) };
+        linha.Inlines.Add(new Run($"{DateTime.Now:HH:mm} ") { Foreground = B("#56666c"), FontSize = 10 }); linha.Inlines.Add(new Bold(new Run(titulo)));
+        AdicionarComMencoes(linha.Inlines, texto, eu.Nome, nomesPessoas);
         bool noFim = Mensagens.VerticalOffset + Mensagens.ViewportHeight >= Mensagens.ExtentHeight - 8;
         Mensagens.Document.Blocks.Add(linha);
         if (Mensagens.Document.Blocks.Count > 100) Mensagens.Document.Blocks.Remove(Mensagens.Document.Blocks.FirstBlock);
@@ -403,7 +407,7 @@ public partial class Janela : Window
         {
             if (motor?.Sala is null) return;
             if (quem is not null) quem.Fala = Math.Max(quem.Fala, Math.Min(4, .6 + parte.Length * .02));
-            MostrarUmBalao(titulo, parte, quem, modo, fundo, tinta);
+            MostrarUmBalao(titulo, parte, quem, modo, fundoDestaque, tinta, mencionaEu, nomesPessoas);
         }
     }
 
@@ -418,14 +422,15 @@ public partial class Janela : Window
         Depois(balao.Segundos, ProximoBalao);
     }
 
-    void MostrarUmBalao(string titulo, string trecho, Boneco? quem, string modo, string fundo, string tinta)
+    void MostrarUmBalao(string titulo, string trecho, Boneco? quem, string modo, string fundo, string tinta, bool mencionaEu = false, IReadOnlyCollection<string>? nomesPessoas = null)
     {
         Brush B(string cor) => (Brush)new BrushConverter().ConvertFromString(cor)!;
         ultimoBalaoEm = DateTime.UtcNow;
 
         var t = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 260, Foreground = B(tinta), FontWeight = modo == "gritar" ? FontWeights.Bold : FontWeights.Normal, FontStyle = modo == "sussurrar" ? FontStyles.Italic : FontStyles.Normal };
-        t.Inlines.Add(new Bold(new Run(titulo))); t.Inlines.Add(new Run(trecho));
-        var b = new Border { Background = B(fundo), BorderBrush = B("#14232a"), BorderThickness = new(modo == "gritar" ? 3 : 2), CornerRadius = new(10), Padding = new(10, 3, 10, 3), Child = t };
+        t.Inlines.Add(new Bold(new Run(titulo)));
+        AdicionarComMencoes(t.Inlines, trecho, eu.Nome, nomesPessoas);
+        var b = new Border { Background = B(fundo), BorderBrush = B(mencionaEu ? "#c88a00" : "#14232a"), BorderThickness = new(modo == "gritar" || mencionaEu ? 3 : 2), CornerRadius = new(10), Padding = new(10, 3, 10, 3), Child = t };
         Baloes.Children.Add(b); b.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 
         Canvas.SetLeft(b, 14);

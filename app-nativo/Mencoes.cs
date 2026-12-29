@@ -2,7 +2,9 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace HotelAurora;
 
@@ -73,5 +75,87 @@ partial class Janela
             else return;
             e.Handled = true;
         };
+    }
+
+    internal readonly record struct ParteMencao(string Texto, bool EhMencao, bool EhParaMim);
+
+    static readonly Regex RegexMencaoSimples = new(@"\G@([\p{L}\p{N}_-]+)");
+
+    /// <summary>Separa o texto em trechos comuns e menções (@nome, @apelido, @todos).</summary>
+    internal static List<ParteMencao> SepararMencoes(string texto, string? meuNome, IReadOnlyCollection<string>? nomesPessoas = null)
+    {
+        var partes = new List<ParteMencao>();
+        if (string.IsNullOrEmpty(texto)) return partes;
+
+        var nomes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(meuNome)) nomes.Add(meuNome.Trim());
+        if (nomesPessoas is not null)
+            nomes.AddRange(nomesPessoas.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()));
+        nomes = [.. nomes.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length)];
+
+        string meuSimples = string.IsNullOrWhiteSpace(meuNome) ? "" : Simples(meuNome);
+        string meuApelido = string.IsNullOrWhiteSpace(meuNome) ? "" : MemoriaAgente.NormalizarApelido(meuNome);
+        int inicioComum = 0, i = 0;
+
+        while (i < texto.Length)
+        {
+            if (texto[i] == '@' && (i == 0 || !EhCharAntesInvalido(texto[i - 1])))
+            {
+                int fimMencao = -1;
+                string? alvo = null;
+
+                foreach (string nome in nomes)
+                {
+                    if (i + 1 + nome.Length <= texto.Length &&
+                        string.Compare(texto, i + 1, nome, 0, nome.Length, StringComparison.OrdinalIgnoreCase) == 0 &&
+                        (i + 1 + nome.Length == texto.Length || !EhCharDePalavra(texto[i + 1 + nome.Length])))
+                    {
+                        alvo = texto.Substring(i + 1, nome.Length);
+                        fimMencao = i + 1 + nome.Length;
+                        break;
+                    }
+                }
+
+                if (alvo is null && RegexMencaoSimples.Match(texto, i) is { Success: true } m)
+                {
+                    alvo = m.Groups[1].Value;
+                    fimMencao = i + m.Length;
+                }
+
+                if (alvo is not null)
+                {
+                    if (i > inicioComum) partes.Add(new ParteMencao(texto[inicioComum..i], false, false));
+                    string alvoSimples = Simples(alvo);
+                    bool paraMim = alvoSimples == "todos" ||
+                        (meuSimples.Length > 0 && (alvoSimples == meuSimples || MemoriaAgente.NormalizarApelido(alvo) == meuApelido));
+                    partes.Add(new ParteMencao(texto[i..fimMencao], true, paraMim));
+                    i = fimMencao;
+                    inicioComum = i;
+                    continue;
+                }
+            }
+            i++;
+        }
+
+        if (inicioComum < texto.Length) partes.Add(new ParteMencao(texto[inicioComum..], false, false));
+        return partes;
+
+        static bool EhCharDePalavra(char c) => char.IsLetterOrDigit(c) || c == '_';
+        static bool EhCharAntesInvalido(char c) => char.IsLetterOrDigit(c) || c is '_' or '@' or '.';
+    }
+
+    internal static bool MencionaEu(string texto, string? meuNome) =>
+        SepararMencoes(texto, meuNome).Any(p => p.EhMencao && p.EhParaMim);
+
+    internal static void AdicionarComMencoes(InlineCollection inlines, string texto, string? meuNome, IReadOnlyCollection<string>? nomesPessoas = null)
+    {
+        var br = new BrushConverter();
+        Brush B(string cor) => (Brush)br.ConvertFromString(cor)!;
+        foreach (var parte in SepararMencoes(texto, meuNome, nomesPessoas))
+        {
+            if (!parte.EhMencao) inlines.Add(new Run(parte.Texto));
+            else if (parte.EhParaMim) inlines.Add(new Bold(new Run(parte.Texto)) { Foreground = B("#7a4400"), Background = B("#ffe082") });
+            else inlines.Add(new Bold(new Run(parte.Texto)) { Foreground = B("#1b5e7a"), Background = B("#dff2f8") });
+        }
     }
 }
