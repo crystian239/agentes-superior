@@ -107,26 +107,59 @@ export function lerFigura(figuredata, figuremap) {
     return { cores, tipos, partes, revisoes };
 }
 
-// As danças são XML embutido (tag 87) em um SWF.
-function lerDanca(swf) {
+// Blocos de um SWF: [tipo, conteúdo].
+function* blocosDoSwf(swf) {
     const b = swf.toString('latin1', 0, 3) === 'CWS' ? zlib.inflateSync(swf.subarray(8)) : swf.subarray(8);
     for (let p = Math.ceil((5 + (b[0] >> 3) * 4) / 8) + 4; p < b.length;) {
         const cab = b.readUInt16LE(p); p += 2;
         let n = cab & 63;
         if (n === 63) { n = b.readUInt32LE(p); p += 4; }
-        const xml = cab >> 6 === 87 ? b.toString('utf8', p + 6, p + n) : '';
+        yield [cab >> 6, b.subarray(p, p + n)];
+        p += n;
+    }
+}
+
+// As danças são XML embutido (tag 87) em um SWF.
+function lerDanca(swf) {
+    for (const [tipo, d] of blocosDoSwf(swf)) {
+        const xml = tipo === 87 ? d.toString('utf8', 6) : '';
         if (xml.includes('<animation')) return [...xml.matchAll(/<frame>(.*?)<\/frame>/gs)].map(q =>
             Object.fromEntries([...q[1].matchAll(/<bodypart ([^>]*)>/g)].map(m => {
                 const a = atributos(m[1]);
                 return [a.id, { acao: a.action, quadro: +a.frame || 0, dx: +a.dx || 0, dy: +a.dy || 0, dd: +a.dd || 0 }];
             })));
-        p += n;
     }
     throw new Error('SWF de dança sem animação');
 }
 
+// Quadros de um efeito de avatar feito de uma camada só: pixels RGBA em base64 e posição em relação à origem do boneco.
+export function lerEfeito(swf) {
+    const imagens = {}, nomes = {}, quadros = [];
+    let manifesto = '';
+    for (const [tipo, d] of blocosDoSwf(swf)) {
+        if (tipo === 36) {
+            const p = zlib.inflateSync(d.subarray(7));   // ARGB já multiplicado pelo alfa
+            for (let i = 0; i < p.length; i += 4) {
+                const [a, ...cor] = p.subarray(i, i + 4);
+                p.set([...cor.map(c => a && Math.min(255, Math.round(c * 255 / a))), a], i);
+            }
+            imagens[d.readUInt16LE(0)] = { w: d.readUInt16LE(3), h: d.readUInt16LE(5), rgba: p.toString('base64') };
+        } else if (tipo === 76) {
+            for (let n = d.readUInt16LE(0), p = 2; n > 0; n--) {
+                const fim = d.indexOf(0, p + 2);
+                nomes[d.toString('utf8', p + 2, fim)] = d.readUInt16LE(p); p = fim + 1;
+            }
+        } else if (tipo === 87 && d.includes('<manifest')) manifesto = d.toString('utf8', 6);
+    }
+    const lib = manifesto.match(/<library id="([^"]+)"/)?.[1];
+    for (const [, nome, n, x, y] of manifesto.matchAll(/<asset name="(h_\w+_(\d+))"[^>]*>\s*<param key="offset" value="(-?\d+),(-?\d+)"/g))
+        quadros[n] = { ...imagens[nomes[`${lib}_${nome}`]], x: -x, y: -y };
+    if (!quadros.length || quadros.some(q => !q.rgba)) throw new Error('SWF de efeito sem quadros');
+    return quadros;
+}
+
 let moveis, figura;
-const FORMATO = 2;   // aumente quando lerMoveis ou lerFigura mudar, para refazer os dados já salvos
+const FORMATO = 3;   // aumente quando um leitor mudar ou entrar um arquivo novo, para refazer os dados já salvos
 const urls = new Map();   // caminho dentro de cache/ -> URL de origem; só o que está aqui pode ser baixado
 
 async function atualizarDados() {
@@ -143,6 +176,9 @@ async function atualizarDados() {
             const dancas = [];
             for (let i = 1; i <= 4; i++) dancas.push(lerDanca(await ler(`Dance${i}.swf`)));
             gravar(path.join(DADOS, 'dancas.json'), JSON.stringify(dancas));
+            const efeitos = {};
+            for (const n of ['Twinkle', 'BlueTwinkle']) efeitos[n] = lerEfeito(await ler(`${n}.swf`));
+            gravar(path.join(DADOS, 'efeitos.json'), JSON.stringify(efeitos));
             gravar(marca, versao);
         }
     } catch (e) {
@@ -215,7 +251,7 @@ async function atender(req, res) {
     try {
         let arquivo;
         if (caminho.startsWith('/assets/')) arquivo = await obter(caminho.slice(8));
-        else if (/^\/dados\/(moveis|figura|dancas)\.json$/.test(caminho)) arquivo = path.join(DADOS, path.basename(caminho));
+        else if (/^\/dados\/(moveis|figura|dancas|efeitos)\.json$/.test(caminho)) arquivo = path.join(DADOS, path.basename(caminho));
         else {
             arquivo = path.join(PUBLICO, caminho === '/' ? 'index.html' : caminho);
             if (!arquivo.startsWith(PUBLICO + path.sep)) throw Object.assign(new Error('Fora da pasta'), { status: 404 });

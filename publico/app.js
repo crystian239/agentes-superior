@@ -2,7 +2,7 @@ import { Motor, Avatar, noMundo } from './motor/motor.js';
 import { Figurino, TELA } from './motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa } from './motor/sala.js';
 import { Mobi } from './motor/mobi.js';
-import { camposWired, efeitosWired } from './motor/wired.js';
+import { camposWired, ehWired, pedeHabbo, semHabbo, alvosDe, acionar } from './motor/wired.js';
 import { guardar, tirar } from './motor/inventario.js';
 import { simples, acharSalas } from './motor/navegador.js';
 import { ehTeleporte, entradaDe, acharPar, formarPares } from './motor/teleporte.js';
@@ -54,7 +54,7 @@ try {
     estado.atual = Math.min(estado.atual, estado.salas.length - 1);
     formarPares(estado.salas, estado.inventario, catalogo, novoPar);
     // Quem fechou a página no meio de uma viagem deixou a porta aberta.
-    for (const s of estado.salas) for (const m of s.moveis) if (catalogo.get(m.classe).cat === 'teleport') m.estado = 0;
+    for (const s of estado.salas) for (const m of s.moveis) if (ehWired(m) || catalogo.get(m.classe).cat === 'teleport') m.estado = 0;
 } catch { estado = inicial(); }
 
 function novoPar() { return estado.pares = (estado.pares ?? 0) + 1; }
@@ -89,11 +89,13 @@ const motor = new Motor($('#cena'), figurino, dancas, {
         motor.assentar(); salvar();
     },
 });
+// Sem a cópia dos efeitos o hotel funciona igual, só que sem o brilho.
+json('/dados/efeitos.json').then(e => motor.guardarEfeitos(e)).catch(e => console.warn(e.message));
 window.motor = motor;   // para inspecionar pelo console
 
 // "chegada" é o teleporte de onde o boneco sai; sem ela, ele entra pela porta.
 function entrar(i, chegada) {
-    $('#mensagens-wired').replaceChildren();
+    fecharWired();
     estado.atual = i;
     const dados = estado.salas[i], s = new Sala(dados, catalogo);
     dados.visitas = (dados.visitas ?? 0) + 1; dados.ultima = Date.now();
@@ -134,121 +136,136 @@ function mostrarMovel(m) {
 }
 
 function usar(m) {
-    if (m.classe.startsWith('wf_')) return configurarWired(m);
+    if (ehWired(m)) return configurarWired(m);
+    if (motor.marcados) return;
     if (catalogo.get(m.classe).cat === 'teleport') return teleportar(m);
     if (motor.usar(m)) { motor.assentar(); salvar(); }
     disparar({ usado: m });
 }
+
+// ---------- WIRED
 
 let relogios = new WeakMap();
 setInterval(() => {
     if (!motor.sala) return;
     const repetir = new Set(), agora = performance.now();
     for (const m of motor.sala.dados.moveis) {
-        if (m.classe !== 'wf_trg_periodically' || !(m.wired?.segundos >= 1)) continue;
+        if (!semHabbo(m)) continue;
         const prazo = relogios.get(m);
         if (prazo > agora) continue;
         if (prazo != null) repetir.add(m);
-        relogios.set(m, agora + m.wired.segundos * 1000);
+        // Conta a partir do prazo, para não atrasar, menos quando a aba ficou parada.
+        relogios.set(m, (prazo > agora - 1000 ? prazo : agora) + (m.wired?.segundos || 5) * 1000);
     }
     if (repetir.size) disparar({ repetir });
-}, 200);
+}, 100);
 
-async function disparar(evento) {
-    const sala = motor.sala, { moveis } = sala.dados;
-    for (const efeito of efeitosWired(moveis, evento, sala.apoio(...eu.casa)?.movel)) {
-        if (efeito.classe === 'wf_act_show_message') {
-            const caixa = novo('div', {}, novo('strong', { textContent: 'WIRED · Só para você' }), efeito.texto);
-            $('#mensagens-wired').append(caixa);
-            setTimeout(() => caixa.remove(), 6000);
+// O estado das caixas não muda o desenho, só toca a animação de ativada.
+const piscar = m => mudar(m, m.estado ? 0 : 1);
+
+function disparar(evento) {
+    const sala = motor.sala, { moveis } = sala.dados, { gatilhos, efeitos } = acionar(moveis, evento, sala.em(...eu.casa), estado.nome);
+    gatilhos.forEach(piscar);
+    for (const m of efeitos) setTimeout(() => motor.sala === sala && moveis.includes(m) && executar(m, sala), (m.wired.atraso ?? 0) * 1000);
+}
+
+async function executar(m, sala) {
+    const { moveis } = sala.dados, alvos = alvosDe(m, moveis);
+    piscar(m);
+    if (m.classe === 'wf_act_show_message') { if (m.wired.texto) balao(m.wired.texto, true); return; }
+    if (m.classe === 'wf_act_teleport_to') return teleportarWired(sala, alvos, m.wired.rapido);
+    for (const alvo of alvos) {
+        if (sala.info(alvo).cat === 'teleport') continue;
+        if (!motor.visual(alvo.classe)) {
+            try { await Mobi.abrir(alvo.classe); } catch { continue; }
+            if (motor.sala !== sala) return;
         }
-        if (efeito.classe === 'wf_act_teleport_to' && !viajando) teleportarWired(sala, efeito);
-        if (efeito.classe === 'wf_act_toggle_state') {
-            for (const alvo of efeito.alvos) {
-                if (!motor.visual(alvo.classe)) {
-                    try { await Mobi.abrir(alvo.classe); } catch { continue; }
-                    if (motor.sala !== sala) return;
-                }
-                if (moveis.includes(alvo) && motor.usar(alvo)) salvar();
-            }
-        }
+        if (moveis.includes(alvo) && motor.usar(alvo)) { motor.assentar(); salvar(); }
     }
 }
 
-async function teleportarWired(sala, { alvos, rapido }) {
-    const duracao = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : rapido ? 160 : 420;
-    viajando = true;
-    pedidoDeViagem++;
-    eu.parar();
+async function teleportarWired(sala, alvos, rapido) {
+    if (viajando || !alvos.length) return;
+    const alvo = alvos[Math.floor(Math.random() * alvos.length)], agora = motor.tempo;
+    viajando = true; pedidoDeViagem++; eu.parar();
+    // O brilho começa antes de o boneco mudar de lugar e termina um segundo depois.
+    const antes = rapido ? .1 : .5;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) eu.efeito = { nome: rapido ? 'BlueTwinkle' : 'Twinkle', desde: agora, ate: agora + antes + 1 };
+    let saiu, entrou;
     try {
-        if (duracao) {
-            eu.brilho = { inicio: performance.now(), duracao, rapido };
-            await espera(duracao);
-        }
-        if (motor.sala !== sala) return;
-        const destinos = alvos.filter(a => sala.dados.moveis.includes(a) && sala.lugares(a).length);
-        if (!destinos.length) return avisar('WIRED: selecione um destino livre onde seja possível pisar ou sentar.');
-        const alvo = destinos[Math.floor(Math.random() * destinos.length)];
-        eu.de = null;
-        eu.casa = sala.lugares(alvo)[0][0];
+        await espera(antes * 1000);
+        if (motor.sala !== sala || !sala.dados.moveis.includes(alvo)) return;
+        // Se não dá para ficar no mobi, vale uma casa ao lado dele.
+        const casa = sala.lugares(alvo)[0]?.[0] ?? [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => [alvo.x + x, alvo.y + y]).find(c => sala.apoio(...c));
+        if (!casa) return;
+        saiu = sala.apoio(...eu.casa)?.movel;
+        eu.casa = casa;
         motor.assentar();
+        entrou = sala.apoio(...casa)?.movel;
         const [x, y] = motor.paraTela(...noMundo(eu.x, eu.y, eu.z));
         if (x < 40 || y < 100 || x > motor.largura - 40 || y > motor.altura - 20) enquadrar();
-        if (duracao) {
-            eu.brilho = { inicio: performance.now(), duracao, rapido, chegada: true };
-            await espera(duracao);
-        }
-    } finally {
-        delete eu.brilho;
-        viajando = false;
-    }
+    } finally { viajando = false; }
+    if (saiu !== entrou) disparar({ saiu, entrou });
 }
 
+const MAX_MOBIS = 5;
+
+function fecharWired() { $('#wired').hidden = true; motor.marcados = null; }
+
+// Uma janela por peça, com os textos do Habbo; os mobis são escolhidos com cliques na sala.
 function configurarWired(m) {
-    const sala = motor.sala, janela = $('#wired'), form = janela.querySelector('form');
-    const pilha = sala.em(m.x, m.y).filter(a => a.classe.startsWith('wf_'));
-    const lista = novo('select', { ariaLabel: 'Peça da pilha' });
-    pilha.forEach((a, i) => lista.add(new Option((i + 1) + '. ' + sala.info(a).nome, i, false, a === m)));
-    const opcoes = novo('div'), salvarBotao = novo('button', { textContent: 'Salvar', type: 'submit' });
-    form.replaceChildren(novo('h2', { textContent: 'Configurar pilha WIRED' }), lista, opcoes,
-        novo('section', {}, novo('button', { type: 'button', textContent: 'Fechar', onclick: () => janela.close() }), salvarBotao));
-    lista.onchange = () => {
-        const p = pilha[lista.selectedIndex], tipo = camposWired.get(p.classe), cfg = p.wired ?? {};
-        opcoes.replaceChildren(novo('p', { textContent: sala.info(p).desc }));
-        salvarBotao.disabled = !tipo;
-        if (!tipo) return opcoes.append('Esta peça ainda não tem suporte.');
-        const alvos = new Map();
-        if (tipo === 'alvos' || tipo === 'destino') {
-            if (tipo === 'destino') opcoes.append(novo('label', {}, novo('input', { type: 'checkbox', name: 'rapido', checked: !!cfg.rapido }), ' Teletransporte rápido'));
-            opcoes.append(tipo === 'destino' ? 'Escolha até 5 destinos. Um deles será sorteado.' : 'Selecione de 1 a 5 mobis');
-            for (const a of sala.dados.moveis) {
-                if (a.classe.startsWith('wf_') || a.lado || sala.info(a).cat === 'teleport') continue;
-                if (tipo === 'destino' && !sala.lugares(a).length) continue;
-                const check = novo('input', { type: 'checkbox', name: 'alvo', checked: !!a.idWired && cfg.ids?.includes(a.idWired) });
-                alvos.set(check, a);
-                opcoes.append(novo('label', {}, check, sala.info(a).nome + ' (' + [a.x, a.y, a.z].join(', ') + ')'));
-            }
-            if (!alvos.size) { opcoes.append(novo('p', { textContent: 'Coloque primeiro um mobi compatível na sala.' })); salvarBotao.disabled = true; }
-        } else if (tipo === 'entrada') opcoes.append('Ativar ao entrar na sala.');
-        else if (tipo === 'segundos') opcoes.append(novo('label', {}, 'Intervalo em segundos ', novo('input', { type: 'number', name: 'segundos', min: 1, max: 3600, required: true, value: cfg.segundos ?? 5 })));
-        else opcoes.append(novo('label', {}, tipo + ' ', novo('input', { name: 'texto', required: true, maxLength: 200, pattern: '.*\\S.*', value: cfg.texto ?? '' })));
-        form.onsubmit = e => {
-            e.preventDefault();
-            if (salvarBotao.disabled) return;
-            const selecionados = [...alvos].filter(([c]) => c.checked).map(([, a]) => a);
-            if (alvos.size && (!selecionados.length || selecionados.length > 5)) {
-                const c = alvos.keys().next().value;
-                c.setCustomValidity('Escolha de 1 a 5 mobis.'); c.reportValidity(); c.setCustomValidity(''); return;
-            }
-            const dados = new FormData(form);
-            p.wired = { ids: selecionados.map(a => a.idWired ??= crypto.randomUUID()) };
-            if (tipo === 'destino') p.wired.rapido = dados.has('rapido');
-            if (dados.has('texto')) p.wired.texto = dados.get('texto').trim();
-            if (dados.has('segundos')) p.wired.segundos = Number(dados.get('segundos'));
-            relogios.delete(p); salvar(); janela.close();
-        };
+    const sala = motor.sala, { moveis } = sala.dados, { nome, desc } = sala.info(m), cfg = m.wired ?? {}, form = $('#wired form');
+    const tipo = camposWired.get(m.classe), mobis = tipo === 'mobis' || tipo === 'destino', escolhidos = new Set(alvosDe(m, moveis));
+    const bloco = (titulo, ...itens) => novo('fieldset', {}, novo('legend', { textContent: titulo }), ...itens);
+    const opcao = (type, name, value, texto, checked) => novo('label', {}, novo('input', { type, name, value, checked }), ` ${texto}`);
+    const regua = (name, min, max, valor, titulo) => {
+        const r = novo('input', { type: 'range', name, min, max, step: .5, value: valor, ariaLabel: titulo('') }), b = bloco('', r);
+        (r.oninput = () => { b.firstChild.textContent = titulo(r.value); })();
+        return b;
     };
-    lista.onchange(); janela.showModal();
+    const campos = {
+        quem: () => {
+            const campo = novo('input', { name: 'nome', maxLength: 18, value: cfg.quem || '', ariaLabel: 'Nome do Habbo' });
+            const b = bloco('Selecione o nome do ativador:', opcao('radio', 'quem', '', 'Qualquer Habbo', !cfg.quem), opcao('radio', 'quem', '1', 'Especificar Habbo', !!cfg.quem), campo);
+            (b.onchange = () => { campo.hidden = !b.querySelector('[value="1"]').checked; })();
+            return [b];
+        },
+        fala: () => [bloco('O que é dito:', novo('input', { name: 'texto', maxLength: 100, value: cfg.texto ?? '', ariaLabel: 'O que é dito' })),
+            bloco('Escolha o tipo:', opcao('radio', 'exata', '', 'Contém palavra-chave', !cfg.exata), opcao('radio', 'exata', '1', 'Combinação exata', !!cfg.exata))],
+        tempo: () => [regua('segundos', .5, 30, cfg.segundos || 5, v => `Temporizador: ${v} segundos`)],
+        mensagem: () => [bloco('Mensagem:', novo('input', { name: 'texto', maxLength: 100, value: cfg.texto ?? '', ariaLabel: 'Mensagem' }))],
+        destino: () => [bloco('Opções de Tele:', opcao('checkbox', 'rapido', '1', 'Teletransporte rápido', !!cfg.rapido))],
+    }[tipo]?.() ?? [];
+    if (!tipo) campos.push(novo('p', { textContent: 'Este mobi Wired não pode ser configurado neste cliente ainda.' }));
+    if (tipo && m.classe.startsWith('wf_act_')) campos.push(regua('atraso', 0, 10, cfg.atraso ?? 0, v => `Efeito de atraso de ${v} segundos`));
+
+    const pilha = sala.em(m.x, m.y), nomes = f => pilha.filter(f).map(a => sala.info(a).nome).join(', ');
+    if (semHabbo(m) && pilha.some(pedeHabbo)) campos.push(bloco('Aviso: Efeitos incompatíveis', `Este Ativador não especifica um Habbo. Você juntou este Ativador com Efeitos (${nomes(pedeHabbo)}) que precisam de alguém para ativá-lo.`));
+    if (pedeHabbo(m) && pilha.some(semHabbo)) campos.push(bloco('Aviso: Ativadores incompatíveis', `Este Efeito precisa de um Habbo para ativá-lo. (${nomes(semHabbo)})`));
+    if (mobis) {
+        const b = bloco('', 'Você deve selecionar um ou mais mobis para esta ação. Você pode selecionar ou cancelar a seleção de mobis no seu quarto clicando neles.');
+        const contar = () => { b.firstChild.textContent = `Selecionar Mobi [${escolhidos.size}/${MAX_MOBIS}]`; };
+        motor.eventos.marcar = a => {
+            if (ehWired(a) || a.lado) return;
+            if (!escolhidos.delete(a) && escolhidos.size < MAX_MOBIS) escolhidos.add(a);
+            contar();
+        };
+        contar(); campos.push(b);
+    } else motor.eventos.marcar = null;
+
+    form.replaceChildren(novo('div', {}, novo('img', { src: icone(m.classe), alt: '' }), novo('strong', { textContent: nome })), novo('p', { textContent: desc }), ...campos,
+        novo('div', { className: 'acoes' }, novo('button', { textContent: 'Pronto', disabled: !tipo }), novo('button', { type: 'button', textContent: 'Cancelar', onclick: fecharWired })));
+    form.onsubmit = e => {
+        e.preventDefault();
+        const d = Object.fromEntries(new FormData(form));
+        m.wired = {
+            ids: [...escolhidos].map(a => a.idWired ??= crypto.randomUUID()), texto: d.texto?.trim(), exata: !!d.exata, quem: d.quem && d.nome.trim(),
+            segundos: d.segundos && +d.segundos, atraso: d.atraso && +d.atraso, rapido: !!d.rapido,
+        };
+        relogios.delete(m); salvar(); fecharWired();
+    };
+    abrirPainel(null); motor.selecionar(null);
+    motor.marcados = escolhidos; $('#wired').hidden = false;
 }
 
 // ---------- Teleportes: 0 é fechado, 1 aberto e 2 em viagem
@@ -305,7 +322,6 @@ const acoes = {
 $$('[data-acao]').forEach(b => { b.onclick = () => motor.selecionado && acoes[b.dataset.acao](motor.selecionado); });
 
 addEventListener('keydown', e => {
-    if ($('#wired').open) return;
     if (e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
     const m = motor.selecionado;
     if (e.key === 'Escape') { motor.cancelar(); motor.selecionar(null); abrirPainel(null); }
@@ -317,6 +333,7 @@ addEventListener('keydown', e => {
 // ---------- Painéis
 
 function abrirPainel(id) {
+    fecharWired();
     $$('.painel').forEach(p => { p.hidden = p.id !== id; });
     $$('[data-painel]').forEach(b => b.setAttribute('aria-expanded', b.dataset.painel === id));
     vitrine.sala = null; exposto = null;
@@ -655,15 +672,20 @@ $('#fala').onsubmit = e => {
     disparar({ fala: texto });
     const r = ROSTOS.find(([re]) => re.test(texto));
     if (r) { eu.rosto = r[1]; eu.rostoAte = motor.tempo + 4; }
+    balao(texto);
+};
+
+// O balão do WIRED não traz o nome de ninguém e só quem ativou vê.
+function balao(texto, wired) {
     const [wx, wy] = noMundo(eu.x, eu.y, eu.z), [x, y] = motor.paraTela(wx, wy - 108);
-    const b = novo('div', {}, novo('strong', { textContent: `${estado.nome}: ` }), texto);
+    const b = novo('div', { className: wired ? 'wired' : '' }, wired ? '' : novo('strong', { textContent: `${estado.nome}: ` }), texto);
     $('#baloes').append(b);
     const meia = b.offsetWidth / 2, alt = b.offsetHeight + 3;
     b.style.left = `${Math.max(meia + 4, Math.min(innerWidth - meia - 4, x))}px`;
     b.style.top = `${Math.max(alt, y)}px`;
     [...$('#baloes').children].filter(o => o !== b).forEach(o => { o.style.top = `${parseFloat(o.style.top) - alt}px`; });
     setTimeout(() => { b.style.opacity = 0; setTimeout(() => b.remove(), 400); }, 6000);
-};
+}
 const marcarDanca = () => { $('#dancar').textContent = eu.danca ? `Dança ${eu.danca}` : 'Dançar'; $('#dancar').setAttribute('aria-pressed', !!eu.danca); };
 $('#acenar').onclick = () => { eu.aceno = 2; };
 $('#dancar').onclick = () => {

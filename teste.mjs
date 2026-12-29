@@ -1,13 +1,14 @@
 // node teste.mjs
 import assert from 'node:assert/strict';
-import { efeitosWired } from './publico/motor/wired.js';
+import zlib from 'node:zlib';
+import { acionar } from './publico/motor/wired.js';
 import { quadroGiro, profSentado } from './publico/motor/motor.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './publico/motor/sala.js';
 import { quadroDaCamada } from './publico/motor/mobi.js';
 import { guardar, tirar } from './publico/motor/inventario.js';
 import { acharSalas } from './publico/motor/navegador.js';
 import { ehTeleporte, entradaDe, acharPar, formarPares } from './publico/motor/teleporte.js';
-import { lerMoveis, lerFigura, arquivoLocal } from './servidor.mjs';
+import { lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
 
 assert.deepEqual(quadroGiro(4, 2, 0), { dir: 2, dx: 0, dy: 0 });
 // Camadas reais, de costas: plasto (almofada -3, encosto 133) e os dois lugares do polyfon (almofadas 0 e 1005, encostos 600 e 1201).
@@ -121,21 +122,35 @@ const f = lerFigura('<palette id="1"><color id="14" index="0" club="0" selectabl
 assert.equal(f.partes['hd:2'], 'corpo'); assert.equal(f.tipos.hd.conjuntos[0].partes[0].cor, 1);
 assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), arquivoLocal('roupas/shirt_F_x.nitro', '/1/a').toLowerCase());
 {
-    const piso = { classe: 'tapete', idWired: 'piso' }, luz = { classe: 'luz', idWired: 'luz' };
-    const caixa = (classe, ids) => ({ classe, x: 2, y: 3, wired: { ids } });
-    const passo = caixa('wf_trg_walks_on_furni', ['piso']);
-    const fala = caixa('wf_trg_says_something', []);
-    fala.wired.texto = 'Luz';
-    const condicao = caixa('wf_cnd_trggrer_on_frn', ['piso']);
-    const efeito = caixa('wf_act_toggle_state', ['luz']);
-    const itens = [piso, luz, passo, fala, condicao, efeito];
-    assert.deepEqual(efeitosWired(itens, { entrou: piso }, piso)[0].alvos, [luz]);
-    assert.equal(efeitosWired(itens, { fala: 'LUZ' }, piso).length, 1);
-    assert.equal(efeitosWired(itens, { fala: 'LUZ' }, null).length, 0);
-    assert.equal(efeitosWired(itens, { saiu: piso }, piso).length, 0);
-    luz.x = 8;
-    assert.deepEqual(efeitosWired(itens, { entrou: piso }, piso)[0].alvos, [luz]);
-    efeito.x++;
-    assert.equal(efeitosWired(itens, { entrou: piso }, piso).length, 0);
+    const piso = { classe: 'tapete', idWired: 'piso' }, luz = { classe: 'luz', idWired: 'luz', x: 8 };
+    const caixa = (classe, wired) => ({ classe, x: 2, y: 3, wired });
+    const passo = caixa('wf_trg_walks_on_furni', { ids: ['piso'] }), fala = caixa('wf_trg_says_something', { texto: 'Luz' }), tempo = caixa('wf_trg_periodically', {});
+    const condicao = caixa('wf_cnd_trggrer_on_frn', { ids: ['piso'] }), efeito = caixa('wf_act_toggle_state', { ids: ['luz'] }), recado = caixa('wf_act_show_message', { texto: 'oi' });
+    const itens = [piso, luz, passo, fala, tempo, condicao, efeito, recado];
+    const efeitos = (evento, sob = [piso]) => acionar(itens, evento, sob, 'Ana').efeitos;
+    assert.deepEqual(efeitos({ entrou: piso }), [efeito, recado]);
+    assert.equal(efeitos({ fala: 'acende a LUZ aí' }).length, 2);
+    fala.wired.exata = true;
+    assert.equal(efeitos({ fala: 'acende a LUZ aí' }).length, 0);
+    assert.equal(efeitos({ fala: 'LUZ' }).length, 2);
+    assert.equal(efeitos({ fala: 'LUZ' }, []).length, 0);
+    assert.equal(efeitos({ saiu: piso }).length, 0);
+    // O temporizador não traz ninguém: a condição sobre o Habbo falha e, sem ela, só passa o efeito que não pede um.
+    assert.equal(efeitos({ repetir: new Set([tempo]) }).length, 0);
+    condicao.x++;
+    assert.deepEqual(efeitos({ repetir: new Set([tempo]) }), [efeito]);
+    const entra = caixa('wf_trg_enter_room', { quem: 'ana' });
+    itens.push(entra);
+    assert.deepEqual(acionar(itens, { entrada: true }, [], 'Ana').gatilhos, [entra]);
+    assert.equal(acionar(itens, { entrada: true }, [], 'Bia').gatilhos.length, 0);
+}
+{
+    // SWF mínimo com um pixel vermelho meio transparente, o nome dele e a posição.
+    const u16 = (...n) => Buffer.concat(n.map(v => { const b = Buffer.alloc(2); b.writeUInt16LE(v); return b; }));
+    const bloco = (tipo, d) => { const n = Buffer.alloc(4); n.writeUInt32LE(d.length); return Buffer.concat([u16(tipo << 6 | 63), n, d]); };
+    const imagem = Buffer.concat([u16(1), Buffer.from([5]), u16(1, 1), zlib.deflateSync(Buffer.from([128, 128, 0, 0]))]);
+    const manifesto = '<manifest><library id="Fx"/><asset name="h_std_fx_0"><param key="offset" value="-13,34"/></asset></manifest>';
+    const swf = Buffer.concat([Buffer.from('FWS\0\0\0\0\0'), Buffer.alloc(5), bloco(36, imagem), bloco(87, Buffer.concat([Buffer.alloc(6), Buffer.from(manifesto)])), bloco(76, Buffer.concat([u16(1, 1), Buffer.from('Fx_h_std_fx_0\0')]))]);
+    assert.deepEqual(lerEfeito(swf), [{ w: 1, h: 1, rgba: Buffer.from([255, 0, 0, 128]).toString('base64'), x: 13, y: -34 }]);
 }
 console.log('ok');

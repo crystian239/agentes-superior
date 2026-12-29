@@ -1,11 +1,5 @@
 :root { --fundo: #000; --chapa: #e9e6dc; --chapa2: #d4cfc0; --tinta: #1b2a30; --linha: #14232a; --teal: #2f7f86; --mostarda: #f0b429; --fraco: #56666c; }
 * { box-sizing: border-box; }
-#wired { width: min(440px, 95vw); background: var(--chapa); color: var(--tinta); border: 3px solid var(--linha); border-radius: 10px; }
-#wired::backdrop { background: #0007; }
-#wired form, #wired form > div { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
-#wired form > div { max-height: 48vh; overflow: auto; padding: 8px; background: white; }
-#wired input, #wired select { max-width: 100%; }
-#wired section { display: flex; justify-content: space-between; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: var(--fundo); color: var(--tinta); font: 13px/1.4 Verdana, "DejaVu Sans", sans-serif; }
 #cena { position: fixed; inset: 0 0 56px; width: 100%; height: calc(100% - 56px); touch-action: none; cursor: pointer; }
@@ -17,7 +11,7 @@ button:hover { background: #fff; } button:active { border-bottom-width: 2px; mar
 button[aria-pressed=true], button[aria-expanded=true] { background: var(--mostarda); }
 button:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 3px solid var(--mostarda); outline-offset: 1px; }
-input:not([type=color], [type=checkbox]), select { background: #fff; border: 2px solid var(--linha); border-radius: 5px; padding: 5px 8px; min-width: 0; }
+input:not([type=color], [type=checkbox], [type=radio], [type=range]), select { background: #fff; border: 2px solid var(--linha); border-radius: 5px; padding: 5px 8px; min-width: 0; }
 
 #titulo { position: fixed; top: 14px; left: 18px; color: #fff; pointer-events: none; text-shadow: 0 1px 0 #000; }
 #titulo strong { display: block; font-size: 17px; } #titulo small { display: block; color: #a9c0c4; font-size: 12px; } #titulo button { margin-top: 6px; padding: 2px 8px; font-size: 11px; color: var(--tinta); pointer-events: auto; }
@@ -30,7 +24,7 @@ footer button { white-space: nowrap; flex: none; }
 
 .janela { position: fixed; background: var(--chapa); border: 2px solid var(--linha); border-radius: 9px; box-shadow: 0 4px 0 #0006; }
 .painel { top: 14px; right: 14px; bottom: 72px; width: min(372px, calc(100vw - 28px)); display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; overflow: hidden; }
-.painel > header { display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; padding: 8px 12px; background: var(--teal); color: #fff; border-radius: 6px 6px 0 0; }
+.painel > header, #wired > header { display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; padding: 8px 12px; background: var(--teal); color: #fff; border-radius: 6px 6px 0 0; }
 .fechar { color: var(--tinta); padding: 0 8px; }
 .grade { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); grid-auto-rows: 62px; gap: 5px; align-content: start; padding: 3px; }
 .grade button { padding: 2px; border-width: 2px; background: var(--chapa2); display: grid; place-items: center; overflow: hidden; font-size: 9px; font-weight: normal; line-height: 1.15; overflow-wrap: anywhere; }
@@ -92,14 +86,14 @@ footer button { white-space: nowrap; flex: none; }
 #excluir { align-self: start; color: #a11; }
 
 #baloes { position: fixed; inset: 0 0 56px; overflow: hidden; pointer-events: none; }
-#mensagens-wired { position: fixed; bottom: 68px; left: 50%; translate: -50%; width: min(340px, 88vw); display: grid; gap: 5px; pointer-events: none; }
-#mensagens-wired div { background: #fff9db; border: 2px solid var(--linha); border-radius: 10px; box-shadow: 0 3px #0005; padding: 7px 12px; overflow-wrap: anywhere; }
-#mensagens-wired strong { display: block; font-size: 11px; color: #205c64; }
-@media (prefers-reduced-motion: no-preference) {
-    #mensagens-wired div { animation: mensagemWired 6s ease-out forwards; }
-    @keyframes mensagemWired { 0% { opacity: 0; transform: translateY(10px); } 4%, 93% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; } }
-}
 #baloes div { position: absolute; translate: -50% -100%; background: #fff; border: 2px solid var(--linha); border-radius: 10px; padding: 3px 10px; max-width: min(320px, 80vw); width: max-content; overflow-wrap: anywhere; transition: top .15s, opacity .4s; }
-@media (max-width: 700px) { .painel { bottom: 40%; } #catalogo, #inventario, #salas, #ficha { bottom: 72px; } #catalogo { flex-direction: column-reverse; max-height: none; } #compra { gap: 6px; padding: 6px 8px; font-size: 12px; } #compra input { width: 58px; } #caderno { flex: 1 1 0; } #indice { width: auto; flex: 0 0 30%; margin: 0 0 9px; border-left: 2px solid #000; border-radius: 10px; } #caderno #vitrine canvas { height: 110px; } #movel { width: auto; left: 14px; } footer { gap: 5px; padding: 0 6px; } footer button { padding: 5px 7px; font-size: 12px; } }
+#baloes .wired { padding-left: 34px; background: linear-gradient(90deg, #fdb933 27px, #fff 27px); }
+#baloes .wired::before { content: "!"; position: absolute; left: 5px; top: 50%; translate: 0 -50%; width: 17px; height: 17px; border-radius: 50%; background: #0a8a3a; color: #fff; font: bold 13px/17px Verdana, sans-serif; text-align: center; }
+#wired { top: 96px; left: 18px; width: 270px; max-height: calc(100% - 172px); overflow: auto; padding: 0 12px 12px; }
+#wired form, #wired fieldset { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } #wired form { margin-top: 10px; font-size: 12px; }
+#wired form > div:first-child { display: flex; align-items: center; gap: 8px; }
+#wired fieldset { margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid #000; } #wired legend { float: left; padding: 0; font-weight: bold; }
+#wired .acoes button { flex: 1; } #wired .acoes button:first-child { background: #3f9a35; color: #fff; }
+@media (max-width: 700px) { #wired { inset: auto 14px 72px; width: auto; max-height: 45%; } .painel { bottom: 40%; } #catalogo, #inventario, #salas, #ficha { bottom: 72px; } #catalogo { flex-direction: column-reverse; max-height: none; } #compra { gap: 6px; padding: 6px 8px; font-size: 12px; } #compra input { width: 58px; } #caderno { flex: 1 1 0; } #indice { width: auto; flex: 0 0 30%; margin: 0 0 9px; border-left: 2px solid #000; border-radius: 10px; } #caderno #vitrine canvas { height: 110px; } #movel { width: auto; left: 14px; } footer { gap: 5px; padding: 0 6px; } footer button { padding: 5px 7px; font-size: 12px; } }
 @media (max-height: 640px) { #caderno #vitrine canvas { height: 100px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

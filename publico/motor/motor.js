@@ -65,27 +65,16 @@ export function quadroGiro(dir, anterior, segundos) {
     };
 }
 
-function desenharBrilho(ctx, p, { inicio, duracao, rapido, chegada }) {
-    const t = Math.min(1, (performance.now() - inicio) / duracao);
-    const intensidade = chegada ? 1 - t : t;
-    ctx.save();
-    ctx.globalAlpha = 1 - intensidade ** 3;
-    ctx.drawImage(p.imagem, p.x, p.y);
-    ctx.globalAlpha = Math.min(1, intensidade * 4);
-    for (let i = 0; i < 24; i++) {
-        const fase = (i * .381966 + t) % 1;
-        const r = Math.round(6 * Math.sin(Math.PI * fase));
-        if (!r) continue;
-        const x = p.x + TELA.x + 32 + (i * 37 % 55) - 27;
-        const y = p.y + TELA.y - (i * 23 % 88) - Math.round(12 * fase);
-        ctx.fillStyle = rapido ? '#46caff' : '#ffcf46';
-        ctx.fillRect(x - r, y - 1, 2 * r + 1, 3);
-        ctx.fillRect(x - 1, y - r, 3, 2 * r + 1);
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(x - r + 1, y, 2 * r - 1, 1);
-        ctx.fillRect(x, y - r + 1, 1, 2 * r - 1);
+// Mobi escolhido em uma peça WIRED: contorno branco e corpo cinza, como no Habbo.
+const realces = new WeakMap();
+function realce(imagem) {
+    if (!realces.has(imagem)) {
+        const { width: w, height: h } = imagem, c = tela(w, h), d = imagem.getContext('2d').getImageData(0, 0, w, h);
+        for (let i = 0; i < d.data.length; i += 4) d.data.fill(d.data[i] || d.data[i + 1] || d.data[i + 2] ? 153 : 255, i, i + 3);
+        c.getContext('2d').putImageData(d, 0, 0);
+        realces.set(imagem, c);
     }
-    ctx.restore();
+    return realces.get(imagem);
 }
 
 export class Motor {
@@ -95,6 +84,8 @@ export class Motor {
         this.sala = null; this.avatares = []; this.tempo = 0;
         this.camera = { x: 0, y: 0, zoom: 1 };
         this.mouse = null; this.colocando = null; this.selecionado = null; this.desenhados = [];
+        this.efeitos = {};      // nome -> quadros prontos
+        this.marcados = null;   // mobis escolhidos na janela do WIRED, ou null com ela fechada
         this.visuais = new Map();   // classe -> Mobi pronto, ou null enquanto carrega ou se falhou
         this.#entrada();
         new ResizeObserver(() => this.#redimensionar()).observe(canvas);
@@ -291,6 +282,14 @@ export class Motor {
 
     // ---------- Desenho
 
+    guardarEfeitos(dados) {
+        for (const [nome, quadros] of Object.entries(dados)) this.efeitos[nome] = quadros.map(({ w, h, x, y, rgba }) => {
+            const imagem = tela(w, h), pixels = Uint8ClampedArray.from(atob(rgba), c => c.charCodeAt(0));
+            imagem.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0);
+            return { imagem, w, h, x, y };
+        });
+    }
+
     visual(classe) {
         if (!this.visuais.has(classe)) {
             this.visuais.set(classe, null);
@@ -321,7 +320,8 @@ export class Motor {
             const l = v.limites(v.direcao(m.dir)), [cx, cy] = this.#pontoParede(m);
             x = Math.round(cx - l.x - l.w / 2); y = Math.round(cy - l.y - l.h / 2); prof = -1e6 + (m.ordem ?? 0) * 100;
         } else { [x, y] = noMundo(m.x, m.y, m.z); prof = profundidade(m.x, m.y, m.z); }
-        return camadas.map(c => ({ ...c, ...extra, alfa: c.alfa * (extra?.alfa ?? 1), x: x + c.x + dx, y: y + c.y + dy, prof: prof + c.z * PROF_CAMADA, furado: furado && c.furado, movel: m }));
+        const marcado = this.marcados?.has(m);
+        return camadas.map(c => ({ ...c, ...(marcado && !c.soma && !c.sombra && { imagem: realce(c.imagem) }), ...extra, alfa: c.alfa * (extra?.alfa ?? 1), x: x + c.x + dx, y: y + c.y + dy, prof: prof + c.z * PROF_CAMADA, furado: furado && c.furado, movel: m }));
     }
 
     #pontoParede({ lado, linha, pos, alt }) {
@@ -349,6 +349,8 @@ export class Motor {
                 prof = cama + PROF_DEITADO + lado * PROF_CASA;
             }
             lista.push({ imagem, w: TELA.w, h: TELA.h, x: Math.round(x) - TELA.x - 32, y: Math.round(y) - TELA.y, alfa: 1, prof, avatar: a });
+            const e = a.efeito, q = e && this.tempo < e.ate && this.efeitos[e.nome]?.[Math.floor((this.tempo - e.desde) * QPS / 2)];
+            if (q) lista.push({ ...q, x: Math.round(x) - 32 + q.x, y: Math.round(y) + q.y, alfa: 1, soma: true, furado: true, prof: prof + .1 });
         }
         const g = this.colocando;
         if (g?.alvo) lista.push(...this.#pecas({ ...g.item, ...g.alvo, estado: g.item.estado ?? 0 }, { alfa: g.alvo.valido ? .7 : .3, fantasma: true }));
@@ -358,8 +360,7 @@ export class Motor {
         const pintar = p => {
             ctx.globalAlpha = p.alfa;
             ctx.globalCompositeOperation = p.soma ? 'lighter' : 'source-over';
-            if (p.avatar?.brilho) desenharBrilho(ctx, p, p.avatar.brilho);
-            else ctx.drawImage(p.imagem, p.x, p.y);
+            ctx.drawImage(p.imagem, p.x, p.y);
         };
         let i = 0;
         for (; i < lista.length && lista[i].prof < -5e5; i++) pintar(lista[i]);
@@ -543,6 +544,7 @@ export class Motor {
             return;
         }
         const p = this.alvoEm(px, py), m = p?.movel;
+        if (m && this.marcados) { this.eventos.marcar?.(m); return; }
         this.selecionar(m ?? null);
         if (p?.avatar) return;
         // Clicar em cadeira, cama ou tapete também leva o avatar até a casa mais próxima do clique.

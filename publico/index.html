@@ -8,10 +8,8 @@
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
-<dialog id="wired" aria-label="Configurar pilha WIRED"><form></form></dialog>
 <canvas id="cena" aria-label="Sala isométrica: clique no chão para andar"></canvas>
-<div id="baloes" aria-hidden="true"></div>
-<div id="mensagens-wired" role="log" aria-label="Mensagens privadas do WIRED"></div>
+<div id="baloes" role="log" aria-label="Conversa"></div>
 <header id="titulo"><strong></strong><small></small><button id="configurar">Configurar sala</button></header>
 <p id="aviso" role="status"></p>
 
@@ -21,6 +19,11 @@
     <button data-acao="usar">Usar</button><button data-acao="girar">Girar</button>
     <button data-acao="mover">Mover</button><button data-acao="guardar">Recolher</button>
   </div>
+</section>
+
+<section id="wired" class="janela" hidden aria-label="Mobis Wired">
+  <header><h2>Mobis Wired</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <form></form>
 </section>
 
 <section id="catalogo" class="painel" hidden aria-label="Catálogo de móveis">

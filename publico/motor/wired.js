@@ -1,57 +1,59 @@
+// Peças que funcionam e o que a janela de cada uma pede. Todo efeito pede também o atraso.
 export const camposWired = new Map([
-    ['wf_trg_enter_room', 'entrada'],
-    ['wf_trg_says_something', 'Frase exata'],
-    ['wf_trg_periodically', 'segundos'],
-    ['wf_trg_state_changed', 'alvos'],
-    ['wf_trg_walks_on_furni', 'alvos'],
-    ['wf_trg_walks_off_furni', 'alvos'],
-    ['wf_cnd_trggrer_on_frn', 'alvos'],
-    ['wf_cnd_not_trggrer_on', 'alvos'],
-    ['wf_cnd_furnis_hv_avtrs', 'alvos'],
-    ['wf_cnd_not_hv_avtrs', 'alvos'],
-    ['wf_act_toggle_state', 'alvos'],
+    ['wf_trg_enter_room', 'quem'],
+    ['wf_trg_says_something', 'fala'],
+    ['wf_trg_periodically', 'tempo'],
+    ['wf_trg_state_changed', 'mobis'],
+    ['wf_trg_walks_on_furni', 'mobis'],
+    ['wf_trg_walks_off_furni', 'mobis'],
+    ['wf_cnd_trggrer_on_frn', 'mobis'],
+    ['wf_cnd_not_trggrer_on', 'mobis'],
+    ['wf_cnd_furnis_hv_avtrs', 'mobis'],
+    ['wf_cnd_not_hv_avtrs', 'mobis'],
+    ['wf_act_toggle_state', 'mobis'],
     ['wf_act_teleport_to', 'destino'],
-    ['wf_act_show_message', 'Mensagem'],
+    ['wf_act_show_message', 'mensagem'],
 ]);
 
-export function efeitosWired(moveis, evento, sobre) {
-    const pilhas = new Map(), efeitos = [];
-    for (const m of moveis) {
-        if (!m.classe.startsWith('wf_')) continue;
-        const chave = m.x + ',' + m.y;
-        if (!pilhas.has(chave)) pilhas.set(chave, []);
-        pilhas.get(chave).push(m);
-    }
-    const inclui = (m, alvo) => alvo?.idWired && m.wired?.ids?.includes(alvo.idWired);
+export const ehWired = m => m.classe.startsWith('wf_');
+// Efeitos que agem sobre alguém e gatilho que dispara sem ninguém: juntos não fazem nada, como no Habbo.
+export const pedeHabbo = m => m.classe === 'wf_act_teleport_to' || m.classe === 'wf_act_show_message';
+export const semHabbo = m => m.classe === 'wf_trg_periodically';
+
+export const alvosDe = (m, moveis) => moveis.filter(a => a.idWired && m.wired?.ids?.includes(a.idWired));
+
+// Gatilhos e efeitos que um evento aciona. "sob" são os mobis na casa do boneco e "nome" é o dele.
+export function acionar(moveis, evento, sob, nome) {
+    const habbo = !evento.repetir, igual = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const inclui = (m, alvo) => !!alvo && alvosDe(m, [alvo]).length > 0;
     function ativou(m) {
-        if (!m.wired) return false;
+        const { quem, texto, exata } = m.wired ?? {};
         switch (m.classe) {
-            case 'wf_trg_enter_room': return evento.entrada;
-            case 'wf_trg_says_something': return evento.fala && evento.fala.toLowerCase() === m.wired.texto?.toLowerCase();
-            case 'wf_trg_periodically': return evento.repetir?.has(m);
+            case 'wf_trg_enter_room': return !!evento.entrada && (!quem || igual(quem, nome));
+            case 'wf_trg_says_something': return !!evento.fala && !!texto && (exata ? igual(evento.fala, texto) : evento.fala.toLowerCase().includes(texto.toLowerCase()));
+            case 'wf_trg_periodically': return !!evento.repetir?.has(m);
             case 'wf_trg_state_changed': return inclui(m, evento.usado);
             case 'wf_trg_walks_on_furni': return inclui(m, evento.entrou);
             case 'wf_trg_walks_off_furni': return inclui(m, evento.saiu);
         }
+        return false;
     }
     function permite(m) {
-        if (!m.classe.startsWith('wf_cnd_')) return true;
-        const ids = m.wired?.ids;
-        if (!ids?.length || !ids.every(id => moveis.some(a => a.idWired === id))) return false;
+        const alvos = alvosDe(m, moveis);
         switch (m.classe) {
-            case 'wf_cnd_trggrer_on_frn': return inclui(m, sobre);
-            case 'wf_cnd_furnis_hv_avtrs': return ids.every(id => id === sobre?.idWired);
-            case 'wf_cnd_not_trggrer_on':
-            case 'wf_cnd_not_hv_avtrs': return !inclui(m, sobre);
-            default: return false;
+            case 'wf_cnd_trggrer_on_frn': return habbo && alvos.some(a => sob.includes(a));
+            case 'wf_cnd_not_trggrer_on': return habbo && !alvos.some(a => sob.includes(a));
+            case 'wf_cnd_furnis_hv_avtrs': return alvos.every(a => sob.includes(a));
+            case 'wf_cnd_not_hv_avtrs': return !alvos.some(a => sob.includes(a));
         }
+        return !m.classe.startsWith('wf_cnd_');
     }
+    const pilhas = Map.groupBy(moveis.filter(ehWired), m => `${m.x},${m.y}`), saida = { gatilhos: [], efeitos: [] };
     for (const pilha of pilhas.values()) {
-        if (!pilha.some(ativou) || !pilha.every(permite)) continue;
-        for (const m of pilha) {
-            if (!m.wired || !m.classe.startsWith('wf_act_') || !camposWired.has(m.classe)) continue;
-            efeitos.push({ classe: m.classe, rapido: m.wired.rapido, texto: m.wired.texto, alvos: moveis.filter(a => inclui(m, a)) });
-        }
+        const gatilhos = pilha.filter(ativou);
+        if (!gatilhos.length) continue;
+        saida.gatilhos.push(...gatilhos);
+        if (pilha.every(permite)) saida.efeitos.push(...pilha.filter(m => m.wired && m.classe.startsWith('wf_act_') && camposWired.has(m.classe) && (habbo || !pedeHabbo(m))));
     }
-    return efeitos;
+    return saida;
 }
