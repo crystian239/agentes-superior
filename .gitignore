@@ -4,3 +4,8 @@ node_modules/
 .env.*
 !.env.example
 *.log
+*.exe
+app-nativo/bin/
+app-nativo/obj/
+*_wpftmp.csproj
+app-nativo/dados.json

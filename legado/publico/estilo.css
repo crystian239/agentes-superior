@@ -149,7 +149,7 @@ footer button { white-space: nowrap; flex: none; }
 #comandos kbd { background: #fff; border: 1px solid #b8b2a3; border-radius: 3px; padding: 1px 4px; }
 #mensagens { flex: 1; min-height: 0; overflow-y: auto; background: #fff; border: 2px solid var(--linha); border-radius: 6px; overflow-wrap: anywhere; }
 #mensagens:empty::before { content: "Ainda não há mensagens nesta sala."; display: block; padding: 14px; color: var(--fraco); }
-#mensagens p { padding: 5px 8px; border-bottom: 1px solid #e2e5e5; } #mensagens time { color: var(--fraco); font-size: 10px; margin-right: 5px; }
+#mensagens p { white-space: pre-line; padding: 5px 8px; border-bottom: 1px solid #e2e5e5; } #mensagens time { color: var(--fraco); font-size: 10px; margin-right: 5px; }
 #mensagens button { color: #12616a; background: none; border: 0; margin: 0 4px 0 0; padding: 0; text-decoration: underline; overflow-wrap: anywhere; }
 #mensagens .wired { background: #fff2ca; }
 #baloes { position: fixed; inset: 0 0 var(--rodape); overflow: hidden; pointer-events: none; }

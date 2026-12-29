@@ -2,10 +2,12 @@
   "name": "habbo-agentes",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22.9" },
   "scripts": {
-    "dev": "node --watch-path=servidor.mjs servidor.mjs",
+    "dev": "node --env-file-if-exists=.env --watch-path=servidor.mjs servidor.mjs",
     "hospedar": "node --env-file=.env servidor.mjs",
+    "exe": "node app-nativo/gerar-dados.mjs && dotnet publish app-nativo -c Release -v q -nologo",
+    "app-teste": "node app-nativo/teste-wired.mjs && node app-nativo/gerar-dados.mjs app-nativo/obj/casos.json && dotnet app-nativo/bin/Release/net10.0-windows/win-x64/HotelAurora.dll --conferir app-nativo/obj/casos.json cache/dados/moveis.json",
     "baixar-tudo": "node servidor.mjs --baixar-tudo",
     "test": "node teste.mjs"
   }

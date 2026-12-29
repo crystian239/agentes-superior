@@ -14,6 +14,8 @@ const ATALHOS = {
     ':floor': 'Planta', ':planta': 'Planta',
 };
 
+const AGENTE = /^:(claude|codex|antigravity|muse)(?=\s|$)/i;
+
 export function comando(texto) {
     const t = simples(texto.trim());
     if (Object.hasOwn(ATALHOS, t)) return [ATALHOS[t]];
@@ -25,7 +27,7 @@ export function comando(texto) {
     return [placa ? 'Placa' : 'Dançar', +valor];
 }
 
-export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel, agir, recolherTudo, getSalaAtual, getToken, onPessoas, onAvatar, onSalaEvento, onWiredSync, onTroca, onCampainha, onInteracao, onDm, onAmizade, onModeracao, onPresente, onFalaLocal }) {
+export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel, agir, recolherTudo, getSalaAtual, getToken, onPessoas, onAvatar, onSalaEvento, onContaMudou, onWiredSync, onTroca, onCampainha, onInteracao, onDm, onAmizade, onModeracao, onPresente, onFalaLocal }) {
     const $ = s => document.querySelector(s), campo = $('#fala input'), modo = $('#modo'), destino = $('#destino');
     const mensagens = $('#mensagens'), baloes = $('#baloes'), historicos = new WeakMap();
     let conexao, chave, id, historico;
@@ -65,7 +67,7 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         const [wx, wy] = falante ? noMundo(falante.x, falante.y, falante.z) : [0, 0];
         const [x, y] = falante || recado ? motor.paraTela(wx, wy - ((falante?.gesto || falante?.dormindo) ? 130 : 108)) : [motor.largura / 2, motor.altura * .35];
         const largCls = cfg.largura === 'estreita' ? ' balao-estreito' : cfg.largura === 'larga' ? ' balao-largo' : '';
-        const b = novo('div', { className: `${modo}${alc.distante ? ' distante' : ''}${largCls}` }, recado ? '' : novo('strong', {}, titulo), exibido);
+        const b = novo('div', { className: `${modo}${alc.distante ? ' distante' : ''}${largCls}` }, recado ? '' : novo('strong', {}, titulo), exibido.length > 160 ? `${exibido.slice(0, 160)}… (continua no histórico)` : exibido);
         if (corInfo.cor) b.style.color = corInfo.cor;
         baloes.append(b);
         const meia = b.offsetWidth / 2, alt = b.offsetHeight + 3;
@@ -105,6 +107,7 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
             else if (m.pessoas) lista(m.pessoas);
             else if (m.avatar) onAvatar?.(m.avatar);
             else if (m.salaEvento) onSalaEvento?.(m.salaEvento);
+            else if (m.contaMudou) onContaMudou?.(m.contaMudou);
             else if (m.wiredSync) onWiredSync?.(m.wiredSync);
             else if (m.troca) onTroca?.(m.troca);
             else if (m.campainha) onCampainha?.(m.campainha);
@@ -118,9 +121,26 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         conexao.onerror = () => { chave = null; lista([]); };
     }
 
+    // Pedido ao agente: ele procura a cadeira livre mais próxima de você; sem cadeira, fica de pé ao lado.
+    async function pedirAoAgente(tipo, texto) {
+        if (!chave) return avisar('O chat está desconectado. Tente de novo em instantes.');
+        const [ex, ey] = eu.casa, vagas = [];
+        for (let x = ex - 6; x <= ex + 6; x++) for (let y = ey - 6; y <= ey + 6; y++) {
+            const base = motor.sala.apoio(x, y)?.base;
+            if (['sit', 'std'].includes(base) && !motor.ocupada(x, y)) vagas.push({ casa: [x, y], custo: Math.hypot(x - ex, y - ey) + (base === 'sit' ? 0 : 50) });
+        }
+        const lugar = vagas.sort((a, b) => a.custo - b.custo)[0]?.casa;
+        const r = await pedir('/agente', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chave, tipo, texto, lugar }) }).catch(() => null);
+        if (r?.ok) { if (campo.value.startsWith(':')) campo.value = ''; return; }
+        avisar((await r?.json().catch(() => null))?.erro || 'O pedido não chegou ao agente. Tente de novo.');
+    }
+    campo.oninput = () => { campo.maxLength = AGENTE.test(campo.value) ? 1014 : 120; };
+
     async function falar(tipo) {
         const texto = campo.value.trim();
         if (!texto) return;
+        const ordem = texto.match(AGENTE);
+        if (ordem) return pedirAoAgente(ordem[1].toLowerCase(), texto.slice(ordem[0].length).trim());
         const acao = comando(texto);
         if (acao) {
             campo.value = '';

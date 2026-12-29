@@ -25,8 +25,9 @@ import { ligarRede } from './rede.js';
 import { ligarChat } from './chat.js';
 import { ligarWired, ehRelogio } from './wired.js';
 import { guardar, tirar } from './motor/inventario.js';
+import { arrumarCatalogo, ehVendido, montarIndice } from './motor/loja.js';
 import { simples, acharSalas } from './motor/navegador.js';
-import { ehTeleporte, entradaDe, acharPar, formarPares } from './motor/teleporte.js';
+import { entradaDe, acharPar, formarPares } from './motor/teleporte.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const novo = (tag, props = {}, ...filhos) => { const e = Object.assign(document.createElement(tag), props); e.append(...filhos); return e; };
@@ -35,10 +36,7 @@ const json = async u => { const r = await fetch(u); if (!r.ok) throw new Error(`
 let relogioAviso;
 const [moveis, figura, dancas] = await Promise.all(['moveis', 'figura', 'dancas'].map(n => json(`/dados/${n}.json`)))
     .catch(e => { avisar('Não consegui carregar os dados. O servidor está rodando?', 1e6); throw e; });
-for (const m of moveis) m.cat = ehTeleporte(m) ? 'teleport' : m.cat === 'teleport' ? 'other' : m.cat;
-// A muralha de fogo, a porta de vidro e as pirâmides do WIRED são portões: fechadas, ninguém passa.
-for (const m of moveis) if (/^wf_(firegate|glassdoor|pyramid|proto_pyramid)$/.test(m.classe)) { m.cat = 'gate'; m.pisa = 0; }
-const catalogo = new Map(moveis.map(m => [m.classe, m]));
+const catalogo = arrumarCatalogo(moveis);
 const figurino = new Figurino(figura);
 
 function avisar(texto, ms = 3000) {
@@ -154,6 +152,7 @@ try {
     formarPares(estado.salas, estado.inventario, catalogo, novoPar);
 } catch { estado = inicial(); }
 
+const maiorPar = () => Math.max(0, ...estado.salas.flatMap(s => s.moveis.map(m => m.par ?? 0)), ...Object.values(estado.inventario).flatMap(i => i.pares ?? []));
 function novoPar() { return estado.pares = (estado.pares ?? 0) + 1; }
 const devolver = m => guardar(estado.inventario, m.classe, 1, m.par == null ? [] : [m.par]);
 
@@ -268,6 +267,22 @@ function entrar(i, chegada) {
     mostrarTitulo(); if (!dados.publica) salvar();
     wired.entrou();
     jogos.avancar('explorador', 1);
+}
+
+// Um agente mudou a sala inteira de uma vez. Os móveis que já estavam aqui continuam os mesmos objetos: o WIRED guarda o tempo de cada um.
+function reformar(nova) {
+    const dados = salaAtualObj;
+    if (!dados || dados.id !== nova.id) return;
+    const velhos = new Map(dados.moveis.map(m => [m.idMobi, m])), outraPlanta = JSON.stringify(dados.planta) !== JSON.stringify(nova.planta);
+    const moveis = nova.moveis.filter(m => catalogo.has(m.classe)).map(m => Object.assign(velhos.get(m.idMobi) ?? {}, m));
+    const { nome, desc, planta, piso, parede } = nova;
+    Object.assign(dados, { nome, desc, planta, piso, parede, moveis });
+    motor.sala = new Sala(dados, catalogo);
+    for (const a of motor.avatares) if (motor.sala.base(...a.casa) === null) { a.casa = [...motor.sala.porta]; a.de = null; a.caminho = []; }
+    motor.cancelar(); motor.selecionar(null);
+    for (const m of moveis) motor.visual(m.classe);
+    motor.pintarSala(); motor.assentar(); mostrarTitulo();
+    if (outraPlanta) enquadrar();
 }
 
 async function solicitarEntrada(s) {
@@ -660,31 +675,9 @@ const marcar = (grade, b) => [...grade.children].forEach(o => o.setAttribute('ar
 
 // ---------- Catálogo
 
-const TIPOS_DE_MOVEL = { chair: 'Cadeiras e sofás', table: 'Mesas', bed: 'Camas', rug: 'Tapetes', lighting: 'Iluminação', shelf: 'Estantes', divider: 'Divisórias', gate: 'Portões', wall_decoration: 'Enfeites de parede', window: 'Janelas', floor: 'Pisos', vending_machine: 'Máquinas', food: 'Comida', games: 'Jogos', music: 'Música', pets: 'Animais', trophy: 'Troféus', teleport: 'Teleportes', credit: 'Moedas', present: 'Presentes', roller: 'Esteiras' };
-const TIPOS_DE_WIRED = { wired_trigger: 'Gatilhos', wired_effect: 'Efeitos', wired_condition: 'Condições', wired_add_on: 'Complementos', wired: 'Peças' };
-const FESTAS = { easter: 'Páscoa', habboween: 'Habboween', xmas: 'Natal', valentine: 'Dia dos Namorados', newyear: 'Ano Novo', summer: 'Verão' };
-const FESTA = new RegExp(`^(${Object.keys(FESTAS).join('|')})_?(\\d+)?_?(.*)$`);
-const GRUPOS = [['Habbo Club', /^(habbo_club_gifts|old_hc_gifts|club_shop)$/], ['Festas', FESTA], ['Raros', /^(rare|bonusrare|diamond|collectibles)$/], ['Builders Club', /^buildersclub/], ['NFT', /^nft/]];
-const LINHAS = { habbo_club_gifts: 'Presentes do HC', old_hc_gifts: 'Presentes antigos do HC', club_shop: 'Loja do HC', rare: 'Raros', bonusrare: 'Raros bônus', diamond: 'Diamantes', collectibles: 'Colecionáveis', trophies: 'Troféus', plants: 'Plantas', rugs: 'Tapetes', windows: 'Janelas', kitchen: 'Cozinha', garden: 'Jardim', school: 'Escola', credit_furni: 'Moedas', gifts: 'Lembranças', presents: 'Presentes', plushie: 'Pelúcias', '': 'Sem linha' };
-function nomeDaLinha(linha) {
-    const f = linha.match(FESTA);
-    const nome = f ? [FESTAS[f[1]], f[2]?.padStart(4, '20'), f[3]].filter(Boolean).join(' ') : LINHAS[linha] ?? linha;
-    return (nome[0].toUpperCase() + nome.slice(1)).replaceAll('_', ' ');
-}
 moveis.forEach(m => { m.chave = simples(`${m.nome} ${m.classe}`); });
 
-// Piso, papel de parede e paisagem são escolhidos em "Decorar esta sala".
-const aVenda = moveis.filter(m => !['wallpaper', 'floor_pattern', 'landscape'].includes(m.cat));
-const indice = (() => {
-    const porTipo = tipos => Object.entries(tipos).map(([cat, nome]) => ({ nome, itens: aVenda.filter(m => m.cat === cat) })).filter(p => p.itens.length);
-    const linhas = new Map();
-    for (const m of aVenda) { const l = m.linha ?? ''; if (!linhas.has(l)) linhas.set(l, []); linhas.get(l).push(m); }
-    const paginas = [...linhas].map(([linha, itens]) => ({ nome: nomeDaLinha(linha), itens, grupo: GRUPOS.find(([, re]) => re.test(linha))?.[0] ?? 'Móveis por linha' }))
-        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-    const doGrupo = g => paginas.filter(p => p.grupo === g);
-    const wired = [{ nome: 'Peças funcionais', itens: aVenda.filter(m => pecaDe(m.classe)) }, ...porTipo(TIPOS_DE_WIRED)];
-    return [['Móveis por tipo', porTipo(TIPOS_DE_MOVEL)], ['Móveis por linha', doGrupo('Móveis por linha')], ...GRUPOS.map(([g]) => [g, doGrupo(g)]), ['Wired', wired]].filter(([, p]) => p.length);
-})();
+const aVenda = moveis.filter(ehVendido), indice = montarIndice(aVenda);
 
 let paginaAtual = null, escolhido = null;
 $('#paginas').append(...indice.map(([grupo, paginas], i) => {
@@ -1214,8 +1207,16 @@ const chat = ligarChat({
     getToken: () => conta?.token || '',
     onPessoas: sincronizarVisitantes,
     onAvatar: ev => rede?.receberAvatar(ev),
-    onSalaEvento: ev => rede?.receberSalaEvento(ev),
+    onSalaEvento: ev => ev.reforma ? reformar(ev.sala) : rede?.receberSalaEvento(ev),
     onWiredSync: ev => wired.receberSyncRede(ev),
+    // Mudou no app nativo. A sala aberta aqui já recebe cada mudança por onSalaEvento.
+    onContaMudou: ({ inventario, sala }) => {
+        const minha = sala && estado.salas.find(s => s.id === sala.id && s !== salaAtualObj);
+        if (minha) Object.assign(minha, sala);
+        if (!inventario) return;
+        estado.inventario = inventario; estado.pares = maiorPar(); contarNovos();
+        if (!$('#inventario').hidden) listarInventario();
+    },
     onTroca: ev => economia.receberTroca(ev),
     onCampainha: p => { mostrarCampainha(p); social.notificar('campainha', `${p.nome} tocou a campainha.`); },
     onInteracao: ev => { receberInteracao(ev); if (ev.paraId === chat.id) social.notificar('social', `${ev.deNome}: ${ev.tipo}`); },
@@ -1249,7 +1250,7 @@ conta = ligarConta({
         const salas = minhas.length ? minhas : inicial().salas.map(s => ({ ...s, id: crypto.randomUUID() }));
         Object.assign(estado, daConta, { salas, atual: 0 });
         estado.salas.forEach(arrumarSala);
-        estado.pares = Math.max(0, ...estado.salas.flatMap(s => s.moveis.map(m => m.par ?? 0)), ...Object.values(estado.inventario).flatMap(i => i.pares ?? []));
+        estado.pares = maiorPar();
         eu.nome = estado.nome; eu.figura = estado.figura; eu.lema = estado.lema || '';
         document.body.classList.remove('sem-conta'); $('#vista-hotel').hidden = true; abrirPainel(null);
         await figurino.carregar(eu.figura);

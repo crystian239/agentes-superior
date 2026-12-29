@@ -3,8 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { COTA_BC_INICIAL } from './publico/motor/economia.js';
-import { normalizarNome } from './publico/motor/social.js';
+import { COTA_BC_INICIAL } from './app-nativo/regras/motor/economia.js';
+import { guardar, tirar } from './app-nativo/regras/motor/inventario.js';
+import { normalizarNome } from './app-nativo/regras/motor/social.js';
 
 const DURACAO_SESSAO_MS = 30 * 864e5;
 const FIGURA_PADRAO = 'hd-180-10.hr-100-45.ch-255-92.lg-280-82.sh-305-62';
@@ -435,6 +436,63 @@ export function abrirBanco(caminho = ':memory:') {
         return { donoId: reg.donoId, dados };
     }
 
+    // O que o WIRED do app nativo muda: só estes campos, móvel por móvel, para não desfazer o que outra pessoa ou um agente acabou de mexer.
+    const CAMPOS_WIRED = ['estado', 'x', 'y', 'z', 'dir', 'wired', 'idWired', 'vars', 'tempo', 'duracao', 'bau', 'uiCfg', 'contractCfg', 'rotulo', 'rotuloFixo', 'recordes', 'premiado'];
+    const CAMPOS_WIRED_SALA = ['varsHabbo', 'varsSala', 'bots', 'mascotes'];
+    function gravarWired(contaId, salaId, moveis, doQuarto) {
+        const reg = obterSala(salaId);
+        if (reg?.donoId !== contaId) return null;
+        const mesclar = (alvo, novo, campos) => { for (const k of campos) if (novo?.[k] === null) delete alvo[k]; else if (novo?.[k] !== undefined) alvo[k] = novo[k]; };
+        const porId = new Map((reg.dados.moveis ?? []).map(m => [m.idMobi, m]));
+        for (const { id, campos } of moveis) if (id && porId.has(id)) mesclar(porId.get(id), campos, CAMPOS_WIRED);
+        mesclar(reg.dados, doQuarto, CAMPOS_WIRED_SALA);
+        salvarSala(reg.donoId, reg.donoNome, reg.dados);
+        return reg.dados;
+    }
+
+    // ---------- Inventário mexido pelo servidor (app nativo): o que sai de um lugar entra no outro na mesma gravação
+
+    function mexerInventario(contaId, mudar) {
+        sqlite.exec('BEGIN IMMEDIATE');
+        try {
+            const inventario = parse(qContaId.get(contaId)?.inventario_json, {}), r = mudar(inventario);
+            if (r) sqlite.prepare('UPDATE contas SET inventario_json = ? WHERE id = ?').run(JSON.stringify(inventario), contaId);
+            sqlite.exec('COMMIT');
+            return r ? { ...r, inventario } : null;
+        } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+    }
+
+    // Põe na sala, guarda um móvel ou recolhe todos; null se o móvel não estava onde deveria.
+    const moverComInventario = (contaId, salaId, op, corpo) => mexerInventario(contaId, inventario => {
+        const moveis = obterSala(salaId)?.dados.moveis ?? [], devolver = m => { if (!m.temporario) guardar(inventario, m.classe, 1, m.par == null ? [] : [m.par]); };
+        let movel;
+        if (op === 'colocar') {
+            const tirado = tirar(inventario, String(corpo.movel?.classe));
+            if (!tirado) return null;
+            movel = { ...corpo.movel, idMobi: crypto.randomUUID(), ...(tirado.par != null && { par: tirado.par }) };
+        } else if (op === 'guardar') {
+            movel = moveis[acharMovel(moveis, { movelId: corpo.movelId })];
+            if (!movel) return null;
+            devolver(movel);
+        } else moveis.forEach(devolver);
+        return { ...aplicarOperacaoSala(salaId, op, { ...corpo, movel }), movel };
+    });
+
+    // Compra: cobra e entrega juntos. Teleporte vem em par, com um número que nenhum outro da conta usa.
+    const entregarCompra = (contaId, carteira, classe, qtd, tele) => mexerInventario(contaId, inventario => {
+        if (tele) {
+            const usados = [...carregarEstadoConta(contaId).salas.flatMap(s => (s.moveis ?? []).map(m => m.par ?? 0)), ...Object.values(inventario).flatMap(i => i.pares ?? [])];
+            let par = usados.reduce((a, b) => Math.max(a, b), 0);
+            for (let i = 0; i < qtd; i++) { par++; guardar(inventario, classe, 2, [par, par]); }
+        } else guardar(inventario, classe, qtd);
+        salvarCarteira(contaId, carteira);
+        return {};
+    });
+
+    const premiar = (contaId, classe) => mexerInventario(contaId, inventario => { guardar(inventario, classe, 1); return {}; });
+
+    const verInventario = contaId => mexerInventario(contaId, inventario => { for (const i of Object.values(inventario)) i.novos = 0; return {}; }).inventario;
+
     const listarMercado = () => sqlite.prepare('SELECT id, classe, nome, vendedor, vendedor_id AS vendedorId, preco, criada FROM mercado ORDER BY criada DESC').all();
     const inserirOferta = o => sqlite.prepare('INSERT OR REPLACE INTO mercado (id, classe, nome, vendedor, vendedor_id, preco, criada) VALUES (?, ?, ?, ?, ?, ?, ?)').run(o.id, o.classe, o.nome, o.vendedor, o.vendedorId, o.preco, o.criada);
     const removerOferta = id => sqlite.prepare('DELETE FROM mercado WHERE id = ?').run(String(id));
@@ -451,6 +509,7 @@ export function abrirBanco(caminho = ':memory:') {
         criarConta, autenticar, obterSessao, encerrarSessao, contaPorNome,
         carregarEstadoConta, salvarEstadoConta, migrarEstadoLocal,
         obterCarteira, salvarCarteira,
+        moverComInventario, entregarCompra, premiar, verInventario, gravarWired,
         listarSalas, obterSala, salvarSala, excluirSala, aplicarOperacaoSala,
         listarMercado, inserirOferta, removerOferta,
         lerWiredVar, gravarWiredVar,

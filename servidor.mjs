@@ -1,4 +1,4 @@
-// Servidor do motor: entrega a pasta publico/ e os assets do HabboAssets, com cópia permanente em cache/.
+// Servidor do hotel: contas, salas e assets do HabboAssets, com cópia permanente em cache/. Também entrega legado/publico/, a versão web.
 //   node servidor.mjs                 abre em http://127.0.0.1:3000
 //   node servidor.mjs --baixar-tudo   copia o catálogo inteiro para cache/ e sai (pode interromper e repetir)
 import http from 'node:http';
@@ -6,9 +6,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { aplicarModeracao, criarDenuncia, estaBanido, estaSilenciado, limiteFlood, normalizarNome, removerModeracao } from './publico/motor/social.js';
-import { BONUS_HC_DIARIO, PRECO_BC, PRECO_HC, comprarItem, resgatarCredito, taxaMercado, tetoPrecoMercado } from './publico/motor/economia.js';
+import { aplicarModeracao, criarDenuncia, estaBanido, estaSilenciado, limiteFlood, normalizarNome, removerModeracao } from './app-nativo/regras/motor/social.js';
+import { BONUS_HC_DIARIO, PRECO_BC, PRECO_HC, comprarItem, precoDe, resgatarCredito, taxaMercado, tetoPrecoMercado } from './app-nativo/regras/motor/economia.js';
 import { abrirBanco } from './banco.mjs';
+import { criarMuse } from './muse.mjs';
+import { criarAgente, nomeDoAgente } from './agentes.mjs';
+import { construir } from './construir.mjs';
+import { arrumarCatalogo } from './app-nativo/regras/motor/loja.js';
+import { lerNitro } from './app-nativo/regras/motor/nitro.js';
 
 let db = abrirBanco(':memory:');
 export function definirBanco(novo) {
@@ -23,7 +28,7 @@ export function definirBanco(novo) {
 }
 
 const RAIZ = import.meta.dirname;
-const PUBLICO = path.join(RAIZ, 'publico');
+const PUBLICO = path.join(RAIZ, 'legado', 'publico');
 const CACHE = path.join(RAIZ, 'cache');
 const DADOS = path.join(CACHE, 'dados');
 const API = 'https://www.habboassets.com/api/v2';
@@ -173,7 +178,7 @@ export function lerEfeito(swf) {
     return quadros;
 }
 
-let moveis, figura;
+let moveis, figura, catalogo;
 const FORMATO = 3;   // aumente quando um leitor mudar ou entrar um arquivo novo, para refazer os dados já salvos
 const urls = new Map();   // caminho dentro de cache/ -> URL de origem; só o que está aqui pode ser baixado
 
@@ -202,6 +207,7 @@ async function atualizarDados() {
     }
     moveis = JSON.parse(fs.readFileSync(path.join(DADOS, 'moveis.json'), 'utf8'));
     figura = JSON.parse(fs.readFileSync(path.join(DADOS, 'figura.json'), 'utf8'));
+    catalogo = arrumarCatalogo(structuredClone(moveis));
     urls.clear();
     // Os nomes vêm da internet e viram caminho no disco.
     const registrar = (pasta, nome, url) => { if (/^[\w\-. ]+$/.test(nome)) urls.set(`${pasta}/${nome}`, url); };
@@ -239,6 +245,24 @@ async function obter(chave) {
         .then(d => { gravar(arquivo, d); return arquivo; })
         .finally(() => emCurso.delete(arquivo)));
     return emCurso.get(arquivo);
+}
+
+// Direções e estados que o desenho de um móvel tem; nulo se ele não tem desenho. A mesma leitura de app-nativo/regras/motor/mobi.js.
+const desenhos = new Map();
+async function desenhoDe(classe) {
+    const base = classe.split('*')[0];
+    if (desenhos.has(base)) return desenhos.get(base);
+    let lido = null;
+    try {
+        const arquivos = await lerNitro(new Uint8Array(await fs.promises.readFile(await obter(`furni/${base}.nitro`))).buffer);
+        const v = JSON.parse(Buffer.from(arquivos[Object.keys(arquivos).find(n => n.endsWith('.json'))])).visualizations.find(v => v.size === 64);
+        if (v) lido = {
+            dirs: Object.keys(v.directions ?? { 0: {} }).map(Number).sort((a, b) => a - b),
+            estados: [...new Set([0, ...Object.keys(v.animations ?? {}).map(Number).filter(i => i < 100 && v.animations[i].transitionTo == null)])].sort((a, b) => a - b),
+        };
+    } catch (e) { if (e.status !== 404) { console.warn(`${base}: ${e.message}`); return null; } }
+    desenhos.set(base, lido);
+    return lido;
 }
 
 async function baixarTudo() {
@@ -291,7 +315,7 @@ const idPeloNome = nome => {
     return [...conexoes.values()].find(c => normalizarNome(c.nome) === chave)?.contaId ?? db.contaPorNome(nome)?.id;
 };
 function enviarPara(contaId, dados) {
-    const abas = [...conexoes.values()].filter(c => c.contaId === contaId);
+    const abas = [...conexoes.values()].filter(c => c.contaId === contaId && !c.semCaixa);
     for (const c of abas) enviar(c, dados);
     return abas.length;
 }
@@ -329,7 +353,9 @@ export async function chat(req, res) {
             dir: Number.isFinite(dirParam) ? ((Math.round(dirParam) % 8) + 8) % 8 : 2,
             base: 'std', danca: 0, noChao: false, dormindo: false, handitem: 0, efeitoId: 0,
         };
-        const c = { res, id, chave, sala, nome: apelido, contaId: dela.id, recentes: [], avatar };
+        const c = { res, id, chave, sala, nome: apelido, contaId: dela.id, recentes: [], avatar,
+            // O app nativo ainda não guarda presentes, recados e trocas: para eles, quem está só no app conta como fora do hotel.
+            semCaixa: p.get('app') === '1' };
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
         conexoes.set(chave, c);
         res.on('close', () => { conexoes.delete(chave); atualizarLista(sala); });
@@ -360,6 +386,76 @@ export async function chat(req, res) {
     const pos = typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? { x, y } : {};
     for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome, ...pos });
     return fim(204);
+}
+
+// ---------- Agentes de IA: avatares sem pessoa por trás, que trabalham com as assinaturas do dono.
+
+const agentes = new Map();   // `sala:tipo` -> conexão sem pessoa por trás
+const motores = {
+    ...Object.fromEntries(['claude', 'codex', 'antigravity'].map(tipo => [tipo, criarAgente(tipo, { pasta: path.join(CACHE, 'trabalho') })])),
+    muse: criarMuse({ url: process.env.MUSE_URL || 'https://muse.ai/', pasta: path.join(CACHE, 'muse-navegador') }),
+};
+export const definirMotor = (tipo, novo) => { motores[tipo] = novo; };
+const ROUPAS = {
+    claude: 'hd-180-10.hr-100-45.ch-255-66.lg-280-110.sh-305-62', codex: 'hd-180-1.hr-828-61.ch-255-91.lg-280-64.sh-305-62',
+    antigravity: 'hd-180-2.hr-110-39.ch-255-82.lg-280-82.sh-305-62', muse: 'hd-180-10.hr-831-37.ch-255-71.lg-280-110.sh-305-62',
+};
+const recortar = (t, n) => t.length > n ? `${t.slice(0, n - 1)}…` : t;
+
+export async function agente(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    // As assinaturas são de uso individual e os agentes mexem no computador dela: só o dono dá ordens, os amigos assistem.
+    const dono = process.env.AGENTES_DONO?.trim().toLowerCase();
+    if (!dono || dela.usuario !== dono) return jsonResp(res, 403, { erro: dono ? 'Só o dono dos agentes pode dar ordens a eles.' : 'Falta pôr o seu usuário em AGENTES_DONO, no arquivo .env.' });
+    const corpo = await lerJson(req, res, 8192);
+    if (!corpo) return;
+    const c = conexoes.get(corpo.chave), texto = String(corpo.texto ?? '').replace(/\s+/g, ' ').trim();
+    if (!c || c.contaId !== dela.id) return jsonResp(res, 401);
+    const { tipo } = corpo;
+    if (!Object.hasOwn(motores, tipo)) return jsonResp(res, 400, { erro: 'Não conheço esse agente.' });
+    if (!texto || texto.length > 1000) return jsonResp(res, 400, { erro: 'Escreva o pedido depois do nome do agente (até 1000 letras).' });
+    const { sala } = c, lugarDele = `${sala}:${tipo}`, nome = nomeDoAgente(tipo) ?? 'Muse', motor = motores[tipo];
+    let a = agentes.get(lugarDele);
+    if (texto.toLowerCase() === 'sair') {
+        if (a) { agentes.delete(lugarDele); conexoes.delete(a.chave); atualizarLista(sala); motor.sair(sala); }
+        return jsonResp(res, 204);
+    }
+    if (a?.ocupado) return jsonResp(res, 409, { erro: `${nome} ainda está trabalhando nesta sala.` });
+    if (!a) {
+        a = { res: { write() {} }, id: crypto.randomUUID(), chave: crypto.randomUUID(), sala, nome, contaId: null, recentes: [],
+            avatar: { figura: ROUPAS[tipo], lema: 'Agente de IA', dir: 2 } };
+        agentes.set(lugarDele, a); conexoes.set(a.chave, a);
+        atualizarLista(sala);
+    }
+    a.ocupado = true;
+    const todos = dados => { if (agentes.get(lugarDele) === a) for (const p of presentes(sala)) enviar(p, dados); };
+    const falar = t => todos({ modo: 'falar', texto: t, de: a.id, nome: a.nome });
+    const mexer = extra => { const { destino, gesto, ...fica } = extra; Object.assign(a.avatar, fica); todos({ avatar: { id: a.id, ...extra } }); };
+    todos({ modo: 'falar', texto: `${nome}, ${texto}`, de: c.id, nome: c.nome });
+    const lugar = corpo.lugar;
+    if (Array.isArray(lugar) && lugar.length === 2 && lugar.every(Number.isInteger)) mexer({ destino: lugar, x: lugar[0], y: lugar[1] });
+    mexer({ lema: recortar(`Trabalhando: ${texto}`, 38) });
+    jsonResp(res, 202);
+
+    let ultimo = 0;
+    try {
+        const resposta = await motor.pedir(sala, texto, passo => {
+            if (passo.login) return falar('Preciso que o dono entre na conta do Muse, na janela que abriu no computador do hotel.');
+            if (Date.now() - ultimo < 2500) return;
+            ultimo = Date.now();
+            falar(recortar(passo.texto.split('\n').at(-1), 120));
+        });
+        falar(recortar(resposta, 4000));
+        mexer({ gesto: 'Acenar' });
+    } catch (e) {
+        falar(`Não consegui: ${e.message}`);
+    } finally {
+        a.ocupado = false;
+        mexer({ lema: 'Agente de IA' });
+    }
 }
 
 const wiredVars = new Map();
@@ -556,6 +652,11 @@ export async function amizade(req, res) {
 
 const resumoCarteira = c => ({ creditos: c.creditos, duckets: c.duckets, diamantes: c.diamantes, hcAte: c.hcAte, bcAte: c.bcAte, bcUsados: c.bcUsados, bcLimite: c.bcLimite, vendas: c.vendas, totalItens: Object.values(c.itens).reduce((s, n) => s + n, 0) });
 
+// O app nativo mudou algo desta conta: a versão web aberta em outro lugar atualiza a cópia dela, para não salvar a antiga por cima.
+function avisarConta(contaId, dados) {
+    for (const c of conexoes.values()) if (c.contaId === contaId && !c.semCaixa) enviar(c, { contaMudou: dados });
+}
+
 export async function economia(req, res) {
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
     const dela = contaOu401(req, res);
@@ -565,6 +666,15 @@ export async function economia(req, res) {
     const corpo = await lerJson(req, res, 2048);
     if (!corpo) return;
     const { acao } = corpo, donoId = dela.id, c = db.obterCarteira(donoId), agora = Date.now();
+    if (acao === 'inventario') return jsonResp(res, 200, { carteira: resumoCarteira(c), inventario: db.verInventario(donoId) });
+    if (acao === 'preco') return jsonResp(res, 200, precoDe(corpo));
+    // Prêmio de uma caixa WIRED no app nativo: um móvel, direto no inventário.
+    if (acao === 'premio') {
+        if (typeof corpo.classe !== 'string' || !obra.catalogo?.has(corpo.classe)) return jsonResp(res, 400);
+        const { inventario } = db.premiar(donoId, corpo.classe);
+        avisarConta(donoId, { inventario });
+        return jsonResp(res, 200, { inventario });
+    }
     if (acao === 'sincronizar') return jsonResp(res, 200, { carteira: resumoCarteira(c), mercado: [...mercado] });
     if (acao === 'comprar') {
         const info = { classe: String(corpo.classe || ''), cat: String(corpo.cat || ''), linha: String(corpo.linha || '') };
@@ -574,6 +684,11 @@ export async function economia(req, res) {
         const r = comprarItem(c, info, qtd, { usarBc, ehHc: c.hcAte > agora });
         if (!r.ok) return jsonResp(res, 409, { erro: r.erro, carteira: resumoCarteira(c) });
         if (!usarBc) c.itens[info.classe] = (c.itens[info.classe] ?? 0) + qtd;
+        if (corpo.entregar === true) {
+            const { inventario } = db.entregarCompra(donoId, c, info.classe, qtd, info.cat === 'teleport');
+            avisarConta(donoId, { inventario });
+            return jsonResp(res, 200, { ...r, carteira: resumoCarteira(c), inventario });
+        }
         db.salvarCarteira(donoId, c);
         return jsonResp(res, 200, { ...r, carteira: resumoCarteira(c) });
     }
@@ -642,7 +757,7 @@ export async function economia(req, res) {
         const { para, classe, mensagem = '' } = corpo;
         if (!para || !classe) return jsonResp(res, 400);
         // Só uma aba recebe: cada aba que recebe guarda o móvel no inventário.
-        const id = idPeloNome(para), aba = [...conexoes.values()].find(x => x.contaId === id);
+        const id = idPeloNome(para), aba = [...conexoes.values()].find(x => x.contaId === id && !x.semCaixa);
         if (!aba) return jsonResp(res, 404, { erro: `${para} não está no hotel agora.` });
         enviar(aba, { presente: { de: dela.nome, para, classe, mensagem: String(mensagem).slice(0, 120) } });
         return jsonResp(res, 204);
@@ -761,6 +876,15 @@ export async function salasRede(req, res) {
         if (!r.ok) return jsonResp(res, 404);
         return jsonResp(res, 204);
     }
+    if (acao === 'wired') {
+        const lista = corpo.moveis ?? [];
+        if (typeof corpo.sala !== 'string' || !Array.isArray(lista) || !lista.every(m => m?.campos && typeof m.campos === 'object')) return jsonResp(res, 400);
+        const dados = db.gravarWired(dela.id, corpo.sala, lista, corpo.dados);
+        if (!dados) return jsonResp(res, 403, { erro: 'Apenas o dono pode editar esta sala.' });
+        const { varsHabbo, varsSala, bots, mascotes, moveis } = dados;
+        avisarConta(dela.id, { sala: { id: corpo.sala, moveis, varsHabbo, varsSala, bots, mascotes } });
+        return jsonResp(res, 200, { ok: true });
+    }
     if (acao === 'movel') {
         const c = corpo.chave && conexoes.get(corpo.chave);
         if (!c) return jsonResp(res, 401);
@@ -768,7 +892,14 @@ export async function salasRede(req, res) {
         if (!op) return jsonResp(res, 400);
         const reg = db.obterSala(c.sala);
         if (reg && OPS_DONO_SALA.has(op) && c.contaId !== reg.donoId) return jsonResp(res, 403, { erro: 'Apenas o dono pode editar esta sala.' });
-        if (reg) db.aplicarOperacaoSala(c.sala, op, corpo);
+        let feito = null;
+        if (corpo.inventario === true) {
+            if (!reg || !['colocar', 'guardar', 'recolher_tudo'].includes(op)) return jsonResp(res, 400);
+            feito = db.moverComInventario(c.contaId, c.sala, op, corpo);
+            if (!feito) return jsonResp(res, 409, { erro: op === 'colocar' ? 'Esse móvel não está mais no seu inventário.' : 'Esse móvel não está mais na sala.' });
+            corpo.movel = feito.movel;
+        } else if (reg) feito = db.aplicarOperacaoSala(c.sala, op, corpo);
+        if (c.semCaixa && feito) avisarConta(reg.donoId, { inventario: feito.inventario, sala: { id: c.sala, moveis: feito.dados.moveis } });
         const evt = {
             op, deId: c.id, deNome: c.nome,
             ...(corpo.movel && { movel: corpo.movel }),
@@ -785,9 +916,31 @@ export async function salasRede(req, res) {
             ...(Array.isArray(corpo.moveis) && { moveis: corpo.moveis }),
         };
         for (const outro of presentes(c.sala)) if (outro !== c) enviar(outro, { salaEvento: evt });
-        return jsonResp(res, 200, { ok: true });
+        return jsonResp(res, 200, { ok: true, inventario: feito?.inventario, movel: feito?.movel });
     }
     return jsonResp(res, 400);
+}
+
+// Os agentes de IA do app nativo constroem por aqui, com a conta de quem os cadastrou e só nos quartos dela.
+export let obra = { get catalogo() { return catalogo; }, desenho: desenhoDe };
+export const definirObra = nova => { obra = nova; };
+export async function construcao(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    const corpo = await lerJson(req, res, 500_000);
+    if (!corpo) return;
+    const { sala, resposta, aosPoucos, obra: andamento } = corpo;
+    if (typeof sala !== 'string' || resposta != null && typeof resposta !== 'string' || andamento && ![andamento.acoes, andamento.linhas, andamento.apelidos].every(Array.isArray)) return jsonResp(res, 400);
+    const ocupada = (x, y) => presentes(sala).some(c => c.avatar?.x === x && c.avatar?.y === y);
+    const { eventos = [], reforma, inventario, ...r } = await construir({ db, catalogo: obra.catalogo, desenho: obra.desenho, ocupada }, dela, sala, resposta, { aosPoucos, obra: andamento });
+    if (reforma || eventos.length) {
+        const { senha, ...semSenha } = db.obterSala(sala).dados, { id, nome, desc, planta, piso, parede, moveis } = semSenha;
+        for (const salaEvento of reforma ? [{ op: 'atualizada', reforma: true, sala: semSenha }] : eventos) for (const c of presentes(sala)) enviar(c, { salaEvento });
+        avisarConta(dela.id, { inventario, sala: { id, nome, desc, planta, piso, parede, moveis } });
+    }
+    return jsonResp(res, 200, r);
 }
 
 export async function presenca(req, res) {
@@ -840,7 +993,7 @@ export async function trocaRede(req, res) {
     if (!c) return jsonResp(res, 401);
     const { acao } = corpo;
     if (acao === 'iniciar') {
-        const alvo = [...conexoes.values()].find(x => x.contaId !== c.contaId && (x.id === corpo.paraId || (corpo.paraNome && normalizarNome(x.nome) === normalizarNome(corpo.paraNome))));
+        const alvo = [...conexoes.values()].find(x => x.contaId && !x.semCaixa && x.contaId !== c.contaId && (x.id === corpo.paraId || (corpo.paraNome && normalizarNome(x.nome) === normalizarNome(corpo.paraNome))));
         if (!alvo) return jsonResp(res, 404, { erro: 'Usuário não encontrado online.' });
         const t = {
             id: `trd-${crypto.randomUUID()}`, sala: c.sala, concluida: false, cancelada: false,
@@ -933,6 +1086,7 @@ async function atender(req, res) {
     try { caminho = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
     try {
         if (caminho === '/chat') return await chat(req, res);
+        if (caminho === '/agente') return await agente(req, res);
         if (caminho === '/wired-var') return await wiredVar(req, res);
         if (caminho === '/salas-estado') return salasEstado(req, res);
         if (caminho === '/salas-acesso') return await salasAcesso(req, res);
@@ -944,6 +1098,7 @@ async function atender(req, res) {
         if (caminho === '/eventos') return await eventosSala(req, res);
         if (caminho === '/conta') return await conta(req, res);
         if (caminho === '/salas') return await salasRede(req, res);
+        if (caminho === '/construir') return await construcao(req, res);
         if (caminho === '/presenca') return await presenca(req, res);
         if (caminho === '/troca') return await trocaRede(req, res);
         let arquivo;
@@ -972,6 +1127,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (process.argv.includes('--baixar-tudo')) await baixarTudo();
     else {
         const porta = +process.env.PORT || 3000, host = process.env.HOST || '127.0.0.1';
+        // Aberto pelo HotelAurora.exe: quando a janela fecha, o servidor sai junto (e os agentes com ele).
+        if (process.env.HOTEL_JANELA) process.stdin.on('error', () => process.exit()).on('close', () => process.exit()).resume();
         // Pela internet, conexão parada costuma cair: um sinal vazio mantém o chat aberto.
         setInterval(() => { for (const c of conexoes.values()) c.res.write(':\n\n'); }, 25_000);
         http.createServer(atender)
