@@ -93,6 +93,8 @@ footer button { white-space: nowrap; flex: none; }
 #wired form, #wired fieldset { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } #wired form { margin-top: 10px; font-size: 12px; }
 #wired form > div:first-child { display: flex; align-items: center; gap: 8px; }
 #wired fieldset { margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid #000; } #wired legend { float: left; padding: 0; font-weight: bold; }
+#wired .lado { display: flex; gap: 6px; } #wired .lado input { flex: 1; min-width: 0; } #wired details { display: grid; gap: 8px; border-top: 1px solid #000; padding-top: 8px; } #wired summary { cursor: pointer; font-weight: bold; } #wired pre { margin: 0; white-space: pre-wrap; }
+#wired .vizinhos { display: grid; grid-template-columns: repeat(5, 22px); rotate: 45deg; margin: 22px auto; } #wired .centro { accent-color: #c0281c; outline: 2px solid #c0281c; }
 #wired .acoes button { flex: 1; } #wired .acoes button:first-child { background: #3f9a35; color: #fff; }
 @media (max-width: 700px) { #wired { inset: auto 14px 72px; width: auto; max-height: 45%; } .painel { bottom: 40%; } #catalogo, #inventario, #salas, #ficha { bottom: 72px; } #catalogo { flex-direction: column-reverse; max-height: none; } #compra { gap: 6px; padding: 6px 8px; font-size: 12px; } #compra input { width: 58px; } #caderno { flex: 1 1 0; } #indice { width: auto; flex: 0 0 30%; margin: 0 0 9px; border-left: 2px solid #000; border-radius: 10px; } #caderno #vitrine canvas { height: 110px; } #movel { width: auto; left: 14px; } footer { gap: 5px; padding: 0 6px; } footer button { padding: 5px 7px; font-size: 12px; } }
 @media (max-height: 640px) { #caderno #vitrine canvas { height: 100px; } }

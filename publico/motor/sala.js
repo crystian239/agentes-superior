@@ -47,13 +47,15 @@ export class Sala {
         return l;
     }
 
-    // Móveis sobre a casa, de baixo para cima.
+    // Móveis sobre a casa, de baixo para cima. "menos" é um móvel ou uma lista deles.
     em(x, y, menos) {
-        return this.chao().filter(m => m !== menos && this.casas(this.info(m), m.x, m.y, m.dir).some(c => c[0] === x && c[1] === y))
+        const fora = [menos].flat();
+        return this.chao().filter(m => !fora.includes(m) && this.casas(this.info(m), m.x, m.y, m.dir).some(c => c[0] === x && c[1] === y))
             .sort((a, b) => a.z - b.z || this.topo(a) - this.topo(b));
     }
 
     topo(m) { return m.z + this.info(m).altura; }
+    emCima(m) { return !m.lado && this.casas(this.info(m), m.x, m.y, m.dir).some(c => this.em(...c).at(-1) !== m); }
     aberto(m) { return ['gate', 'teleport'].includes(this.info(m).cat) && m.estado === 1; }
 
     // Como um avatar fica nesta casa, ou null se não pode ficar.

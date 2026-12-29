@@ -1,7 +1,7 @@
 // node teste.mjs
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { acionar } from './publico/motor/wired.js';
+import { CLASSES, acionar, ehWired, mobisDe, operar, pecaDe, planejar, preencherTexto } from './publico/motor/wired.js';
 import { quadroGiro, profSentado } from './publico/motor/motor.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './publico/motor/sala.js';
 import { quadroDaCamada } from './publico/motor/mobi.js';
@@ -122,27 +122,89 @@ const f = lerFigura('<palette id="1"><color id="14" index="0" club="0" selectabl
 assert.equal(f.partes['hd:2'], 'corpo'); assert.equal(f.tipos.hd.conjuntos[0].partes[0].cor, 1);
 assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), arquivoLocal('roupas/shirt_F_x.nitro', '/1/a').toLowerCase());
 {
-    const piso = { classe: 'tapete', idWired: 'piso' }, luz = { classe: 'luz', idWired: 'luz', x: 8 };
-    const caixa = (classe, wired) => ({ classe, x: 2, y: 3, wired });
-    const passo = caixa('wf_trg_walks_on_furni', { ids: ['piso'] }), fala = caixa('wf_trg_says_something', { texto: 'Luz' }), tempo = caixa('wf_trg_periodically', {});
-    const condicao = caixa('wf_cnd_trggrer_on_frn', { ids: ['piso'] }), efeito = caixa('wf_act_toggle_state', { ids: ['luz'] }), recado = caixa('wf_act_show_message', { texto: 'oi' });
-    const itens = [piso, luz, passo, fala, tempo, condicao, efeito, recado];
-    const efeitos = (evento, sob = [piso]) => acionar(itens, evento, sob, 'Ana').efeitos;
-    assert.deepEqual(efeitos({ entrou: piso }), [efeito, recado]);
-    assert.equal(efeitos({ fala: 'acende a LUZ aí' }).length, 2);
-    fala.wired.exata = true;
-    assert.equal(efeitos({ fala: 'acende a LUZ aí' }).length, 0);
-    assert.equal(efeitos({ fala: 'LUZ' }).length, 2);
-    assert.equal(efeitos({ fala: 'LUZ' }, []).length, 0);
-    assert.equal(efeitos({ saiu: piso }).length, 0);
+    // Sala com o boneco em 4,4, em cima do tapete; as caixas ficam empilhadas em 1,1.
+    const eu = { casa: [4, 4], dir: 2, danca: 0, aceno: 0 }, cat = new Map([['tapete', movel({ altura: 0, pisa: 1, empilha: 1 })], ['luz', movel()]]);
+    const info = cat.get.bind(cat); cat.get = c => info(c) ?? (c.startsWith('wf_') ? movel({ empilha: 1 }) : undefined);
+    const piso = { classe: 'tapete', idWired: 'piso', x: 4, y: 4, z: 0, dir: 0 }, luz = { classe: 'luz', idWired: 'luz', x: 6, y: 6, z: 0, dir: 0, estado: 0 };
+    let itens;
+    const caixa = (peca, wired, x = 1) => ({ classe: `wf_${peca}`, idWired: peca, x, y: 1, z: 0, dir: 0, wired });
+    const mundo = () => { const sala = new Sala({ planta: 'pequena', moveis: itens }, cat); return { sala, moveis: itens, eu, nome: 'Ana', equipe: 0, placar: [0, 5, 9, 0, 0], pessoas: 1, agora: new Date(2026, 0, 5, 10, 30), desde: 20, ocupada: (x, y) => x === eu.casa[0] && y === eu.casa[1], direcoes: () => [0, 2, 4, 6] }; };
+    const roda = (evento, ...pilha) => { itens = [piso, luz, ...pilha]; return acionar(evento, mundo()); };
+    const nomes = (...a) => roda(...a).efeitos.map(e => e.m.classe.slice(7));
+    const entra = caixa('trg_enter_room'), tempo = caixa('trg_periodically'), troca = caixa('act_toggle_state', { ids: ['luz'] }), recado = caixa('act_show_message', { texto: 'oi' });
+    const passa = (cnd, wired) => nomes({ tipo: 'entrada' }, entra, caixa(`cnd_${cnd}`, wired), troca).length === 1;
+
+    const pisa = caixa('trg_walks_on_furni', { ids: ['piso'] }), fala = texto => caixa('trg_says_something', texto);
+    assert.deepEqual(nomes({ tipo: 'entrou', mobi: piso }, pisa, troca, recado), ['toggle_state', 'show_message']);
+    assert.deepEqual(nomes({ tipo: 'saiu', mobi: piso }, pisa, troca), []);
+    assert.equal(nomes({ tipo: 'fala', fala: 'acende a LUZ aí' }, fala({ texto: 'Luz' }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'fala', fala: 'acende a LUZ aí' }, fala({ texto: 'Luz', exata: true }), troca).length, 0);
+    assert.equal(nomes({ tipo: 'fala', fala: 'LUZ' }, fala({ texto: 'Luz', exata: 1 }), troca).length, 1);
+    assert.equal(roda({ tipo: 'fala', fala: 'luz' }, fala({ texto: 'luz', ocultar: true }), troca).ocultar, true);
+    assert.equal(roda({ tipo: 'entrada', nome: 'Ana' }, caixa('trg_enter_room', { quem: 'ana' })).gatilhos.length, 1);
+    assert.equal(roda({ tipo: 'entrada', nome: 'Bia' }, caixa('trg_enter_room', { quem: 'ana' })).gatilhos.length, 0);
+    assert.deepEqual(['wf_floor_switch1', 'wf_colortile', 'wf_act_toggle_state'].map(classe => ehWired({ classe })), [false, false, true]);
+
     // O temporizador não traz ninguém: a condição sobre o Habbo falha e, sem ela, só passa o efeito que não pede um.
-    assert.equal(efeitos({ repetir: new Set([tempo]) }).length, 0);
-    condicao.x++;
-    assert.deepEqual(efeitos({ repetir: new Set([tempo]) }), [efeito]);
-    const entra = caixa('wf_trg_enter_room', { quem: 'ana' });
-    itens.push(entra);
-    assert.deepEqual(acionar(itens, { entrada: true }, [], 'Ana').gatilhos, [entra]);
-    assert.equal(acionar(itens, { entrada: true }, [], 'Bia').gatilhos.length, 0);
+    const bateu = { tipo: 'tempo', caixas: new Set([tempo]) }, sobre = caixa('cnd_trggrer_on_frn', { ids: ['piso'] });
+    assert.deepEqual(nomes(bateu, tempo, sobre, troca), []);
+    assert.deepEqual(nomes(bateu, tempo, troca, recado), ['toggle_state']);
+    assert.deepEqual(nomes(bateu, tempo, caixa('act_show_message', { texto: 'oi', fonteHabbo: 'todos' })), ['show_message']);
+
+    assert(passa('trggrer_on_frn', { ids: ['piso'] })); assert(!passa('trggrer_on_frn', { ids: ['luz'] })); assert(passa('not_trggrer_on', { ids: ['luz'] }));
+    assert(passa('furnis_hv_avtrs', { ids: ['piso', 'luz'], todos: 0 })); assert(!passa('furnis_hv_avtrs', { ids: ['piso', 'luz'] }), 'o padrão é todos');
+    assert(passa('time_more_than', { segundos: 10 })); assert(!passa('time_less_than', { segundos: 10 }));
+    assert(passa('match_date', { semana: [1] })); assert(!passa('match_date', { dias: [6, null] })); assert(passa('match_time', { horas: [10, 11], minutos: [null, 30] }));
+    assert(passa('team_has_rank', { equipe: 2, lugar: 1 })); assert(passa('team_has_score', { equipe: 1, compara: 1, pontos: 5 })); assert(passa('not_in_team', { equipe: 1 }));
+    assert(passa('user_count_in')); assert(!passa('not_user_count')); assert(passa('triggerer_match', { texto: 'ANA' })); assert(passa('has_altitude', { ids: ['luz'], altura: 0 }));
+    const foto = { ids: ['luz'], fotos: { luz: { estado: 0, dir: 0, x: 6, y: 6, z: 0 } } };
+    assert(passa('match_snapshot', foto)); luz.estado = 1; assert(!passa('match_snapshot', foto)); assert(passa('match_snapshot', { ...foto, criterios: ['lugar'] })); luz.estado = 0;
+    assert(!passa('has_handitem'), 'condição que não existe não libera a pilha');
+    const falha = caixa('cnd_time_less_than', { segundos: 1 }), vale = caixa('cnd_time_more_than', { segundos: 1 });
+    assert.equal(nomes({ tipo: 'entrada' }, entra, falha, vale, caixa('xtra_or_eval'), troca).length, 1);
+    assert.deepEqual(nomes({ tipo: 'entrada' }, entra, falha, troca, caixa('act_neg_log')), ['neg_log'], 'a negativa roda quando a condição falha');
+
+    const sorteio = caixa('xtra_random'), inedito = caixa('xtra_unseen');
+    assert.equal(nomes({ tipo: 'entrada' }, entra, sorteio, troca, recado).length, 1);
+    assert.deepEqual([1, 2, 3].map(() => nomes({ tipo: 'entrada' }, entra, inedito, troca, recado)[0]), ['toggle_state', 'show_message', 'toggle_state']);
+    const limite = caixa('xtra_execution_limit', { n: 2 }); assert.deepEqual([1, 2, 3].map(() => nomes({ tipo: 'entrada' }, entra, limite, troca).length), [1, 1, 0]);
+
+    // Seletores e sinal.
+    const alcance = (evento, efeito, ...pilha) => { const e = roda(evento, ...pilha, efeito).efeitos[0]; return e ? mobisDe(e.m, e.ctx, mundo()).map(a => a.classe) : null; };
+    const doSeletor = caixa('act_toggle_state', { fonte: 'seletor' });
+    assert.deepEqual(alcance({ tipo: 'entrada' }, doSeletor, entra, caixa('slc_furni_area', { area: [7, 7, 5, 5] })), ['luz']);
+    assert.deepEqual(alcance({ tipo: 'entrada' }, doSeletor, entra, caixa('slc_furni_bytype', { ids: ['luz'], inverter: true })), ['tapete']);
+    assert.deepEqual(alcance({ tipo: 'entrada' }, doSeletor, entra, caixa('slc_remote', { ids: ['slc_furni_area'] }), caixa('slc_furni_area', { area: [5, 5, 7, 7] }, 2)), ['luz']);
+    assert.deepEqual(alcance({ tipo: 'sinal', antenas: [luz], sinal: { mobis: [piso] } }, caixa('act_toggle_state', { fonte: 'sinal' }), caixa('trg_recv_signal', { ids: ['luz'] })), ['tapete']);
+
+    // Movimento: persegue até três casas em linha, para e avisa quando encosta, e nunca atravessa parede.
+    const planos = (efeito, ...pilha) => { itens = [piso, luz, efeito, ...pilha]; return [...planejar(efeito, { pilha: [efeito, ...pilha], habbo: true, vars: {} }, mundo())].map(p => p.bate ? 'bate' : p.z == null ? 'não cabe' : [p.x, p.y, p.dir].join()); };
+    const na = (x, y) => Object.assign(luz, { x, y }), com = (peca, w) => caixa(`act_${peca}`, { ids: ['luz'], ...w });
+    na(4, 7); assert.deepEqual(planos(com('chase')), ['4,6,0']);
+    na(4, 5); assert.deepEqual(planos(com('chase')), ['bate']); assert.deepEqual(planos(com('flee')), ['bate']);
+    na(4, 6); assert.deepEqual(planos(com('flee')), ['4,7,0']);
+    na(7, 7); assert.deepEqual(planos(com('rel_mov', { dx: 1 })), ['não cabe']); assert.deepEqual(planos(com('rel_mov', { dx: -2 })), ['5,7,0']);
+    assert.deepEqual(planos(com('move_rotate', { mover: 4, girar: 1 })), ['7,6,2']);
+    assert.deepEqual(planos(com('move_to_dir', { inicio: 2, vira: 5 })), ['6,7,0'], 'na parede, volta'); assert.deepEqual(planos(com('move_to_dir', { inicio: 2, vira: 0 })), ['não cabe'], 'ou espera');
+    na(6, 4); assert.deepEqual(planos(com('furni_to_user')), ['4,4,0']); assert.deepEqual(planos(com('rel_mov', { dx: -2 })), ['não cabe'], 'o Habbo bloqueia'); assert.deepEqual(planos(com('rel_mov', { dx: -2 }), caixa('xtra_mov_physics', { atravessaHabbo: true })), ['4,4,0']);
+    na(6, 6); assert.deepEqual(planos(com('furni_to_furni', { ids2: ['piso'] }), caixa('xtra_mov_physics', { bloqueia: true })), ['não cabe']);
+    const empilhado = { classe: 'luz', x: 6, y: 6, z: 1, dir: 0 }; assert.deepEqual(planos(com('rel_mov', { dx: -1 }), empilhado), ['não cabe'], 'com algo em cima não sai');
+
+    // Variáveis: a frase dá o valor, a condição compara e o texto mostra.
+    const pontos = caixa('var_user', { nome: 'pontos' }, 5), ouve = [fala({ texto: 'quero $(n) balas' }), caixa('xtra_text_input_variable', { nome: 'n', variavel: 'var_user' })];
+    const guardados = {};
+    const acum = (evento, ...pilha) => { itens = [piso, luz, pontos, ...pilha]; const w = mundo(); w.sala.dados.varsHabbo = guardados; return acionar(evento, w); };
+    assert.equal(acum({ tipo: 'fala', fala: 'Quero 7 balas' }, ...ouve, caixa('cnd_var_val_match', { variavel: 'var_user', compara: 1, valor: 7 }), troca).efeitos.length, 1);
+    assert.equal(guardados.var_user.v, 7);
+    const campo = caixa('xtra_text_output_variable', { nome: 'p', variavel: 'var_user', formato: 1 }), nome = caixa('xtra_text_output_username', { nome: 'eu' });
+    itens = [pontos, caixa('xtra_var_text_connector', { linhas: '7=sete' }, 5)]; const w = mundo(); w.sala.dados.varsHabbo = guardados;
+    assert.equal(preencherTexto('$(eu) tem $(p)', { pilha: [campo, nome], habbo: true, vars: {} }, w), 'Ana tem sete');
+    assert.deepEqual([operar(4, 7, 2), operar(4, 7, 0), operar(6, 7, 4), operar(40, 1, 5), operar(5, 10, 40)], [3, 7, 3, 5, 2 ** 31 - 1]);
+
+    // Toda peça roda com a configuração padrão, sem erro.
+    let n = 0;
+    for (const classe of CLASSES) { n++; roda({ tipo: 'entrada' }, entra, { ...caixa(classe.slice(3)) }, troca); const p = pecaDe(classe); if (p.planeja) planos({ ...caixa(classe.slice(3), { ids: ['luz'], ids2: ['piso'] }) }); }
+    assert(n > 130, `${n} peças`);
 }
 {
     // SWF mínimo com um pixel vermelho meio transparente, o nome dele e a posição.

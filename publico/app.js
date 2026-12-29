@@ -2,7 +2,8 @@ import { Motor, Avatar, noMundo } from './motor/motor.js';
 import { Figurino, TELA } from './motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa } from './motor/sala.js';
 import { Mobi } from './motor/mobi.js';
-import { camposWired, ehWired, pedeHabbo, semHabbo, alvosDe, acionar } from './motor/wired.js';
+import { ehWired, pecaDe } from './motor/wired.js';
+import { ligarWired, ehRelogio } from './wired.js';
 import { guardar, tirar } from './motor/inventario.js';
 import { simples, acharSalas } from './motor/navegador.js';
 import { ehTeleporte, entradaDe, acharPar, formarPares } from './motor/teleporte.js';
@@ -15,6 +16,8 @@ let relogioAviso;
 const [moveis, figura, dancas] = await Promise.all(['moveis', 'figura', 'dancas'].map(n => json(`/dados/${n}.json`)))
     .catch(e => { avisar('Não consegui carregar os dados. O servidor está rodando?', 1e6); throw e; });
 for (const m of moveis) m.cat = ehTeleporte(m) ? 'teleport' : m.cat === 'teleport' ? 'other' : m.cat;
+// A muralha de fogo e a porta de vidro do WIRED são portões: fechadas, ninguém passa.
+for (const m of moveis) if (/^wf_(firegate|glassdoor)$/.test(m.classe)) { m.cat = 'gate'; m.pisa = 0; }
 const catalogo = new Map(moveis.map(m => [m.classe, m]));
 const figurino = new Figurino(figura);
 
@@ -48,7 +51,7 @@ try {
     estado = JSON.parse(localStorage.getItem('hotel')) ?? inicial();
     // Um asset pode sair do catálogo e uma planta pode mudar de nome entre versões.
     estado.salas = estado.salas.filter(s => PLANTAS[s.planta]);
-    estado.salas.forEach(s => { s.moveis = s.moveis.filter(m => catalogo.has(m.classe)); s.moveis.forEach(m => { delete m.desde; }); });
+    estado.salas.forEach(s => { s.moveis = s.moveis.filter(m => catalogo.has(m.classe) && !m.temporario); s.moveis.forEach(m => { delete m.desde; delete m.rodando; delete m.jogando; }); });
     if (!estado.salas.length) estado = { ...inicial(), inventario: estado.inventario };
     estado.inventario = Object.fromEntries(Object.entries(estado.inventario ?? {}).filter(([classe]) => catalogo.has(classe)));
     estado.atual = Math.min(estado.atual, estado.salas.length - 1);
@@ -69,12 +72,10 @@ function salvar() {
 const eu = new Avatar(estado.nome, estado.figura, 0, 0);
 let viajando = false;   // o boneco está em um teleporte e não obedece a cliques no chão
 const motor = new Motor($('#cena'), figurino, dancas, {
-    andar: (x, y) => !viajando && motor.andar(eu, x, y),
+    andar: (x, y) => !viajando && !wired.congelado && motor.andar(eu, x, y),
     selecao: mostrarMovel,
-    passo: (de, para) => {
-        const saiu = motor.sala.apoio(...de)?.movel, entrou = motor.sala.apoio(...para)?.movel;
-        if (saiu !== entrou) disparar({ saiu, entrou });
-    },
+    passo: (de, para) => wired.pisou(motor.sala.apoio(...de)?.movel, motor.sala.apoio(...para)?.movel),
+    clicou: alvo => wired.disparar({ tipo: 'clique', ...alvo }),
     usar,
     falha: classe => avisar(`${catalogo.get(classe)?.nome ?? classe} não tem desenho disponível.`),
     colocado: (g, lugar) => {
@@ -95,7 +96,7 @@ window.motor = motor;   // para inspecionar pelo console
 
 // "chegada" é o teleporte de onde o boneco sai; sem ela, ele entra pela porta.
 function entrar(i, chegada) {
-    fecharWired();
+    wired.fechar(); wired.saindo();
     estado.atual = i;
     const dados = estado.salas[i], s = new Sala(dados, catalogo);
     dados.visitas = (dados.visitas ?? 0) + 1; dados.ultima = Date.now();
@@ -104,8 +105,7 @@ function entrar(i, chegada) {
     // Entra andando pela porta.
     if (!chegada && s.apoio(s.porta[0] + 1, s.porta[1])) motor.andar(eu, s.porta[0] + 1, s.porta[1]);
     mostrarTitulo(); marcarDanca(); salvar();
-    relogios = new WeakMap();
-    disparar({ entrada: true });
+    wired.entrou();
 }
 
 // Mostra a sala inteira ou, se ela não cabe e o boneco ficaria fora da tela, o boneco no centro.
@@ -130,59 +130,42 @@ function mostrarMovel(m) {
     const i = catalogo.get(m.classe), v = motor.visual(m.classe);
     const tele = i.cat === 'teleport', par = acharPar(estado.salas, m);
     $('#movel h2').textContent = i.nome; $('#movel p').textContent = !tele ? i.desc : par ? `Leva para: ${par.sala === estado.atual ? 'esta sala' : estado.salas[par.sala].nome}` : 'O par deste teleporte está no inventário.';
-    $('[data-acao=usar]').textContent = m.classe.startsWith('wf_') ? 'Configurar' : 'Usar';
-    $('[data-acao=usar]').disabled = !m.classe.startsWith('wf_') && (!v || !tele && v.estados.length < 2);
+    $('[data-acao=usar]').textContent = ehWired(m) ? 'Configurar' : 'Usar';
+    $('[data-acao=usar]').disabled = !ehWired(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
     $('[data-acao=girar]').disabled = !v || v.direcoes.length < 2 || !!m.lado;
 }
 
-function usar(m) {
-    if (ehWired(m)) return configurarWired(m);
+async function usar(m, tag) {
     if (motor.marcados) return;
+    if (ehWired(m)) return wired.configurar(m);
+    if (wired.ehPlacar(m)) return;
+    if (ehRelogio(m)) { wired.usarRelogio(m, tag); return wired.disparar({ tipo: 'usado', mobi: m }); }
     if (catalogo.get(m.classe).cat === 'teleport') return teleportar(m);
-    if (motor.usar(m)) { motor.assentar(); salvar(); }
-    disparar({ usado: m });
+    if (m.classe.startsWith('wf_floor_switch') && !await chegarPerto(m)) return;
+    if (motor.usar(m)) { motor.assentar(); salvar(); wired.estadoMudou(m); }
+    wired.disparar({ tipo: 'usado', mobi: m });
+}
+
+const vizinhas = m => [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => [m.x + x, m.y + y]);
+
+// A alavanca só funciona de perto: quem está longe anda até ela antes.
+async function chegarPerto(m) {
+    const { sala } = motor, longe = ([x, y]) => Math.max(Math.abs(eu.casa[0] - x), Math.abs(eu.casa[1] - y));
+    if (viajando) return false;
+    if (longe([m.x, m.y]) <= 1) return true;
+    const pedido = ++pedidoDeViagem;
+    if (!vizinhas(m).sort((a, b) => longe(a) - longe(b)).some(c => motor.andar(eu, ...c))) { avisar('Não dá para chegar perto da alavanca.'); return false; }
+    await parado();
+    return !viajando && pedido === pedidoDeViagem && motor.sala === sala && sala.dados.moveis.includes(m) && longe([m.x, m.y]) <= 1;
 }
 
 // ---------- WIRED
 
-let relogios = new WeakMap();
-setInterval(() => {
-    if (!motor.sala) return;
-    const repetir = new Set(), agora = performance.now();
-    for (const m of motor.sala.dados.moveis) {
-        if (!semHabbo(m)) continue;
-        const prazo = relogios.get(m);
-        if (prazo > agora) continue;
-        if (prazo != null) repetir.add(m);
-        // Conta a partir do prazo, para não atrasar, menos quando a aba ficou parada.
-        relogios.set(m, (prazo > agora - 1000 ? prazo : agora) + (m.wired?.segundos || 5) * 1000);
-    }
-    if (repetir.size) disparar({ repetir });
-}, 100);
-
-// O estado das caixas não muda o desenho, só toca a animação de ativada.
-const piscar = m => mudar(m, m.estado ? 0 : 1);
-
-function disparar(evento) {
-    const sala = motor.sala, { moveis } = sala.dados, { gatilhos, efeitos } = acionar(moveis, evento, sala.em(...eu.casa), estado.nome);
-    gatilhos.forEach(piscar);
-    for (const m of efeitos) setTimeout(() => motor.sala === sala && moveis.includes(m) && executar(m, sala), (m.wired.atraso ?? 0) * 1000);
-}
-
-async function executar(m, sala) {
-    const { moveis } = sala.dados, alvos = alvosDe(m, moveis);
-    piscar(m);
-    if (m.classe === 'wf_act_show_message') { if (m.wired.texto) balao(m.wired.texto, true); return; }
-    if (m.classe === 'wf_act_teleport_to') return teleportarWired(sala, alvos, m.wired.rapido);
-    for (const alvo of alvos) {
-        if (sala.info(alvo).cat === 'teleport') continue;
-        if (!motor.visual(alvo.classe)) {
-            try { await Mobi.abrir(alvo.classe); } catch { continue; }
-            if (motor.sala !== sala) return;
-        }
-        if (moveis.includes(alvo) && motor.usar(alvo)) { motor.assentar(); salvar(); }
-    }
-}
+const wired = ligarWired({
+    motor, eu, estado, novo, icone, salvar, avisar, balao, abrirPainel, teleportar: teleportarWired, viajando: () => viajando,
+    entrar: i => { pedidoDeViagem++; entrar(i); },
+    premiar: classe => { guardar(estado.inventario, classe, 1); contarNovos(); salvar(); avisar(`Você ganhou: ${catalogo.get(classe).nome}. Está no inventário.`); },
+});
 
 async function teleportarWired(sala, alvos, rapido) {
     if (viajando || !alvos.length) return;
@@ -196,7 +179,7 @@ async function teleportarWired(sala, alvos, rapido) {
         await espera(antes * 1000);
         if (motor.sala !== sala || !sala.dados.moveis.includes(alvo)) return;
         // Se não dá para ficar no mobi, vale uma casa ao lado dele.
-        const casa = sala.lugares(alvo)[0]?.[0] ?? [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => [alvo.x + x, alvo.y + y]).find(c => sala.apoio(...c));
+        const casa = sala.lugares(alvo)[0]?.[0] ?? vizinhas(alvo).find(c => sala.apoio(...c));
         if (!casa) return;
         saiu = sala.apoio(...eu.casa)?.movel;
         eu.casa = casa;
@@ -205,67 +188,7 @@ async function teleportarWired(sala, alvos, rapido) {
         const [x, y] = motor.paraTela(...noMundo(eu.x, eu.y, eu.z));
         if (x < 40 || y < 100 || x > motor.largura - 40 || y > motor.altura - 20) enquadrar();
     } finally { viajando = false; }
-    if (saiu !== entrou) disparar({ saiu, entrou });
-}
-
-const MAX_MOBIS = 5;
-
-function fecharWired() { $('#wired').hidden = true; motor.marcados = null; }
-
-// Uma janela por peça, com os textos do Habbo; os mobis são escolhidos com cliques na sala.
-function configurarWired(m) {
-    const sala = motor.sala, { moveis } = sala.dados, { nome, desc } = sala.info(m), cfg = m.wired ?? {}, form = $('#wired form');
-    const tipo = camposWired.get(m.classe), mobis = tipo === 'mobis' || tipo === 'destino', escolhidos = new Set(alvosDe(m, moveis));
-    const bloco = (titulo, ...itens) => novo('fieldset', {}, novo('legend', { textContent: titulo }), ...itens);
-    const opcao = (type, name, value, texto, checked) => novo('label', {}, novo('input', { type, name, value, checked }), ` ${texto}`);
-    const regua = (name, min, max, valor, titulo) => {
-        const r = novo('input', { type: 'range', name, min, max, step: .5, value: valor, ariaLabel: titulo('') }), b = bloco('', r);
-        (r.oninput = () => { b.firstChild.textContent = titulo(r.value); })();
-        return b;
-    };
-    const campos = {
-        quem: () => {
-            const campo = novo('input', { name: 'nome', maxLength: 18, value: cfg.quem || '', ariaLabel: 'Nome do Habbo' });
-            const b = bloco('Selecione o nome do ativador:', opcao('radio', 'quem', '', 'Qualquer Habbo', !cfg.quem), opcao('radio', 'quem', '1', 'Especificar Habbo', !!cfg.quem), campo);
-            (b.onchange = () => { campo.hidden = !b.querySelector('[value="1"]').checked; })();
-            return [b];
-        },
-        fala: () => [bloco('O que é dito:', novo('input', { name: 'texto', maxLength: 100, value: cfg.texto ?? '', ariaLabel: 'O que é dito' })),
-            bloco('Escolha o tipo:', opcao('radio', 'exata', '', 'Contém palavra-chave', !cfg.exata), opcao('radio', 'exata', '1', 'Combinação exata', !!cfg.exata))],
-        tempo: () => [regua('segundos', .5, 30, cfg.segundos || 5, v => `Temporizador: ${v} segundos`)],
-        mensagem: () => [bloco('Mensagem:', novo('input', { name: 'texto', maxLength: 100, value: cfg.texto ?? '', ariaLabel: 'Mensagem' }))],
-        destino: () => [bloco('Opções de Tele:', opcao('checkbox', 'rapido', '1', 'Teletransporte rápido', !!cfg.rapido))],
-    }[tipo]?.() ?? [];
-    if (!tipo) campos.push(novo('p', { textContent: 'Este mobi Wired não pode ser configurado neste cliente ainda.' }));
-    if (tipo && m.classe.startsWith('wf_act_')) campos.push(regua('atraso', 0, 10, cfg.atraso ?? 0, v => `Efeito de atraso de ${v} segundos`));
-
-    const pilha = sala.em(m.x, m.y), nomes = f => pilha.filter(f).map(a => sala.info(a).nome).join(', ');
-    if (semHabbo(m) && pilha.some(pedeHabbo)) campos.push(bloco('Aviso: Efeitos incompatíveis', `Este Ativador não especifica um Habbo. Você juntou este Ativador com Efeitos (${nomes(pedeHabbo)}) que precisam de alguém para ativá-lo.`));
-    if (pedeHabbo(m) && pilha.some(semHabbo)) campos.push(bloco('Aviso: Ativadores incompatíveis', `Este Efeito precisa de um Habbo para ativá-lo. (${nomes(semHabbo)})`));
-    if (mobis) {
-        const b = bloco('', 'Você deve selecionar um ou mais mobis para esta ação. Você pode selecionar ou cancelar a seleção de mobis no seu quarto clicando neles.');
-        const contar = () => { b.firstChild.textContent = `Selecionar Mobi [${escolhidos.size}/${MAX_MOBIS}]`; };
-        motor.eventos.marcar = a => {
-            if (ehWired(a) || a.lado) return;
-            if (!escolhidos.delete(a) && escolhidos.size < MAX_MOBIS) escolhidos.add(a);
-            contar();
-        };
-        contar(); campos.push(b);
-    } else motor.eventos.marcar = null;
-
-    form.replaceChildren(novo('div', {}, novo('img', { src: icone(m.classe), alt: '' }), novo('strong', { textContent: nome })), novo('p', { textContent: desc }), ...campos,
-        novo('div', { className: 'acoes' }, novo('button', { textContent: 'Pronto', disabled: !tipo }), novo('button', { type: 'button', textContent: 'Cancelar', onclick: fecharWired })));
-    form.onsubmit = e => {
-        e.preventDefault();
-        const d = Object.fromEntries(new FormData(form));
-        m.wired = {
-            ids: [...escolhidos].map(a => a.idWired ??= crypto.randomUUID()), texto: d.texto?.trim(), exata: !!d.exata, quem: d.quem && d.nome.trim(),
-            segundos: d.segundos && +d.segundos, atraso: d.atraso && +d.atraso, rapido: !!d.rapido,
-        };
-        relogios.delete(m); salvar(); fecharWired();
-    };
-    abrirPainel(null); motor.selecionar(null);
-    motor.marcados = escolhidos; $('#wired').hidden = false;
+    wired.pisou(saiu, entrou);
 }
 
 // ---------- Teleportes: 0 é fechado, 1 aberto e 2 em viagem
@@ -277,7 +200,7 @@ const mudar = (m, novo) => { m.estado = novo; m.desde = motor.tempo; };
 let pedidoDeViagem = 0;
 
 async function teleportar(m) {
-    if (viajando) return;
+    if (viajando || wired.congelado) return;
     let par = acharPar(estado.salas, m);
     if (!par) return avisar('O par deste teleporte está no inventário. Coloque-o em uma sala.');
     const { sala } = motor, pedido = ++pedidoDeViagem, info = catalogo.get(m.classe), { dentro, frente } = entradaDe(m, info);
@@ -315,7 +238,7 @@ const acoes = {
     guardar: m => {
         if (motor.temAlgoEmCima(m)) return avisar('Tire primeiro o que está em cima.');
         const l = motor.sala.dados.moveis;
-        l.splice(l.indexOf(m), 1); devolver(m);
+        l.splice(l.indexOf(m), 1); if (!m.temporario) devolver(m);
         motor.selecionar(null); motor.assentar(); contarNovos(); salvar();
     },
 };
@@ -333,7 +256,7 @@ addEventListener('keydown', e => {
 // ---------- Painéis
 
 function abrirPainel(id) {
-    fecharWired();
+    wired.fechar();
     $$('.painel').forEach(p => { p.hidden = p.id !== id; });
     $$('[data-painel]').forEach(b => b.setAttribute('aria-expanded', b.dataset.painel === id));
     vitrine.sala = null; exposto = null;
@@ -349,7 +272,7 @@ function preencher(grade, lista, criar, de = 0) {
     if (de + 150 < lista.length) grade.append(novo('button', { className: 'mais', textContent: 'Mostrar mais', onclick: e => { e.target.remove(); preencher(grade, lista, criar, de + 150); } }));
 }
 function figurinha(src, titulo, onclick) {
-    const img = novo('img', { src, alt: '', onerror: () => img.replaceWith(titulo) });
+    const img = src.nodeType ? src : novo('img', { src, alt: '', onerror: () => img.replaceWith(titulo) });
     const b = novo('button', { title: titulo, onclick }, img);
     b.setAttribute('aria-label', titulo);
     return b;
@@ -383,7 +306,15 @@ async function expor(classe, botao) {
     };
 }
 
-const icone = classe => `/assets/icones/${encodeURIComponent(classe.replace('*', '_'))}_icon.png`;
+// O HabboAssets não tem o ícone avulso de todo móvel: na falta dele, vale o que vem no arquivo do desenho.
+function icone(classe, titulo = '') {
+    const img = novo('img', { src: `/assets/icones/${encodeURIComponent(classe.replace('*', '_'))}_icon.png`, alt: '', onerror: async () => {
+        img.onerror = null;
+        const c = await Mobi.abrir(classe).then(v => v.icone(+(classe.split('*')[1] ?? 0))).catch(() => null);
+        if (c) img.src = c.toDataURL(); else img.replaceWith(titulo);
+    } });
+    return img;
+}
 const marcar = (grade, b) => [...grade.children].forEach(o => o.setAttribute('aria-pressed', o === b));
 
 // ---------- Catálogo
@@ -410,13 +341,13 @@ const indice = (() => {
     const paginas = [...linhas].map(([linha, itens]) => ({ nome: nomeDaLinha(linha), itens, grupo: GRUPOS.find(([, re]) => re.test(linha))?.[0] ?? 'Móveis por linha' }))
         .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     const doGrupo = g => paginas.filter(p => p.grupo === g);
-    const wired = [{ nome: 'Peças funcionais', itens: aVenda.filter(m => camposWired.has(m.classe)) }, ...porTipo(TIPOS_DE_WIRED)];
+    const wired = [{ nome: 'Peças funcionais', itens: aVenda.filter(m => pecaDe(m.classe)) }, ...porTipo(TIPOS_DE_WIRED)];
     return [['Móveis por tipo', porTipo(TIPOS_DE_MOVEL)], ['Móveis por linha', doGrupo('Móveis por linha')], ...GRUPOS.map(([g]) => [g, doGrupo(g)]), ['Wired', wired]].filter(([, p]) => p.length);
 })();
 
 let paginaAtual = null, escolhido = null;
 $('#paginas').append(...indice.map(([grupo, paginas], i) => {
-    const d = novo('details', { name: 'indice', open: !i }, novo('summary', {}, novo('img', { src: icone(paginas[0].itens[0].classe), alt: '' }), grupo));
+    const d = novo('details', { name: 'indice', open: !i }, novo('summary', {}, icone(paginas[0].itens[0].classe), grupo));
     d.append(...paginas.map(p => p.botao = novo('button', { textContent: p.nome, onclick: () => { $('#busca').value = ''; abrirPagina(p); } })));
     return d;
 }));
@@ -428,7 +359,7 @@ function abrirPagina(p) {
 function mostrarItens(titulo, itens) {
     $('#pagina').textContent = titulo;
     const escolher = (m, b) => { escolhido = m; marcar($('#itens'), b); expor(m?.classe, $('#compra button')); };
-    preencher($('#itens'), itens, m => { const b = figurinha(icone(m.classe), m.nome, () => escolher(m, b)); return b; });
+    preencher($('#itens'), itens, m => { const b = figurinha(icone(m.classe, m.nome), m.nome, () => escolher(m, b)); return b; });
     escolher(itens[0], $('#itens').firstChild);
 }
 function buscar() {
@@ -464,7 +395,7 @@ function listarInventario() {
     const lista = Object.entries(estado.inventario).reverse().map(([classe, i]) => ({ ...i, info: catalogo.get(classe) })).filter(i => termos.every(t => i.info.chave.includes(t)));
     const escolher = (classe, b) => { naMao = classe; marcar($('#guardados'), b); expor(classe, $('#colocar')); };
     preencher($('#guardados'), lista, ({ info, n, novos }) => {
-        const b = figurinha(icone(info.classe), `${info.nome}, ${n} no inventário${novos ? `, ${novos} ainda não vistos` : ''}`, () => escolher(info.classe, b));
+        const b = figurinha(icone(info.classe, info.nome), `${info.nome}, ${n} no inventário${novos ? `, ${novos} ainda não vistos` : ''}`, () => escolher(info.classe, b));
         b.ondblclick = () => { if (!$('#colocar').disabled) $('#colocar').click(); };
         b.append(novo('b', { textContent: n })); b.classList.toggle('novo', novos > 0);
         return b;
@@ -669,10 +600,10 @@ $('#fala').onsubmit = e => {
     if (!texto) return;
     campo.value = '';
     eu.fala = Math.min(4, .6 + texto.length * .06);
-    disparar({ fala: texto });
+    const { ocultar } = wired.disparar({ tipo: 'fala', fala: texto });
     const r = ROSTOS.find(([re]) => re.test(texto));
     if (r) { eu.rosto = r[1]; eu.rostoAte = motor.tempo + 4; }
-    balao(texto);
+    if (!ocultar) balao(texto);
 };
 
 // O balão do WIRED não traz o nome de ninguém e só quem ativou vê.
@@ -687,10 +618,11 @@ function balao(texto, wired) {
     setTimeout(() => { b.style.opacity = 0; setTimeout(() => b.remove(), 400); }, 6000);
 }
 const marcarDanca = () => { $('#dancar').textContent = eu.danca ? `Dança ${eu.danca}` : 'Dançar'; $('#dancar').setAttribute('aria-pressed', !!eu.danca); };
-$('#acenar').onclick = () => { eu.aceno = 2; };
+$('#acenar').onclick = () => { eu.aceno = 2; wired.disparar({ tipo: 'acao', acao: 0 }); };
 $('#dancar').onclick = () => {
     if (eu.base !== 'std') return avisar('Fique em pé e parado para dançar.');
     eu.danca = (eu.danca + 1) % (dancas.length + 1); marcarDanca();
+    if (eu.danca) wired.disparar({ tipo: 'acao', acao: 1, danca: eu.danca });
 };
 $('#centralizar').onclick = enquadrar;
 

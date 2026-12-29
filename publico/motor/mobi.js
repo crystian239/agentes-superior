@@ -1,6 +1,12 @@
-import { Bundle } from './nitro.js';
+import { Bundle, tela } from './nitro.js';
 
 export const QPS = 24;   // quadros por segundo das animações do Habbo
+
+// Cronômetros e placares: o estado é o número, e cada camada mostra um dígito dele.
+const DIGITOS = {
+    seconds_sprite: n => n % 60 % 10, ten_seconds_sprite: n => n % 60 / 10, minutes_sprite: n => n / 60 % 10, ten_minutes_sprite: n => n / 600 % 10,
+    ones_sprite: n => n % 10, tens_sprite: n => n / 10 % 10, hundreds_sprite: n => n / 100 % 10,
+};
 
 // Escolhe o quadro de uma camada em um dado instante (em ticks).
 export function quadroDaCamada(camada, tick) {
@@ -32,6 +38,7 @@ export class Mobi {
         this.v = bundle.json.visualizations.find(v => v.size === 64);
         if (!this.v) throw new Error(`${this.nome} não tem visual em tamanho 64`);
         this.direcoes = Object.keys(this.v.directions ?? { 0: {} }).map(Number).sort((a, b) => a - b);
+        this.numerico = Object.values(this.v.layers ?? {}).some(l => DIGITOS[l.tag]);
         // Animações a partir de 100 são transições entre estados.
         const ids = Object.keys(this.v.animations ?? {}).map(Number).filter(i => i < 100 && this.v.animations[i].transitionTo == null);
         this.estados = [...new Set([0, ...ids])].sort((a, b) => a - b);
@@ -49,20 +56,34 @@ export class Mobi {
     camadas(dir, estado, cor, tick) {
         dir = this.direcao(dir);
         const v = this.v, saida = [];
-        const t = this.transicao(estado), anim = v.animations?.[tick < t ? 100 + estado : estado];
+        const t = this.transicao(estado), anim = v.animations?.[this.numerico ? 0 : tick < t ? 100 + estado : estado];
         if (tick >= t) tick -= t;
         const sombra = this.bundle.sprite(`${this.nome}_64_sd_${dir}_0`);
         if (sombra) saida.push({ ...sombra, z: -1000, alfa: .19, sombra: true });
         for (let i = 0; i < v.layerCount; i++) {
             const c = { ...v.layers?.[i], ...v.directions?.[dir]?.layers?.[i] };
-            const q = quadroDaCamada(anim?.layers?.[i], tick);
+            const q = DIGITOS[c.tag] ? { id: Math.floor(DIGITOS[c.tag](estado)) } : quadroDaCamada(anim?.layers?.[i], tick);
             const s = this.bundle.sprite(`${this.nome}_64_${String.fromCharCode(97 + i)}_${dir}_${q.id}`, v.colors?.[cor]?.layers?.[i]?.color ?? null);
             if (s) saida.push({
                 ...s, x: s.x + (c.x ?? 0) + (q.x ?? 0), y: s.y + (c.y ?? 0) + (q.y ?? 0),
-                z: (c.z ?? 0) + i, alfa: (c.alpha ?? 255) / 255, soma: c.ink === 'ADD', furado: !!c.ignoreMouse,
+                z: (c.z ?? 0) + i, alfa: (c.alpha ?? 255) / 255, soma: c.ink === 'ADD', furado: !!c.ignoreMouse, tag: c.tag,
             });
         }
         return saida;
+    }
+
+    // O ícone que vem dentro do arquivo do móvel, ou null.
+    icone(cor) {
+        const v = this.bundle.json.visualizations.find(v => v.size === 1), l = [];
+        for (let i = 0; i < (v?.layerCount ?? 1); i++) {
+            const s = this.bundle.sprite(`${this.nome}_icon_${String.fromCharCode(97 + i)}`, v?.colors?.[cor]?.layers?.[i]?.color ?? null);
+            if (s) l.push(s);
+        }
+        if (!l.length) return null;
+        const x = Math.min(...l.map(s => s.x)), y = Math.min(...l.map(s => s.y));
+        const c = tela(Math.max(...l.map(s => s.x + s.w)) - x, Math.max(...l.map(s => s.y + s.h)) - y), ctx = c.getContext('2d');
+        for (const s of l) ctx.drawImage(s.imagem, s.x - x, s.y - y);
+        return c;
     }
 
     // Retângulo ocupado pelo desenho no estado inicial.

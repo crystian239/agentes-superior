@@ -65,6 +65,20 @@ export function quadroGiro(dir, anterior, segundos) {
     };
 }
 
+// Desenho coberto por uma cor, para o efeito WIRED de realce.
+const tingidos = new WeakMap();
+function tingido(imagem, cor, forca) {
+    const chave = cor + forca, feitos = tingidos.get(imagem) ?? new Map();
+    if (!feitos.has(chave)) {
+        const c = tela(imagem.width, imagem.height), ctx = c.getContext('2d');
+        ctx.drawImage(imagem, 0, 0);
+        ctx.globalCompositeOperation = 'source-atop'; ctx.globalAlpha = forca; ctx.fillStyle = cor; ctx.fillRect(0, 0, c.width, c.height);
+        if (feitos.size > 8) feitos.clear();
+        tingidos.set(imagem, feitos.set(chave, c));
+    }
+    return feitos.get(chave);
+}
+
 // Mobi escolhido em uma peça WIRED: contorno branco e corpo cinza, como no Habbo.
 const realces = new WeakMap();
 function realce(imagem) {
@@ -79,6 +93,8 @@ function realce(imagem) {
 
 export class Motor {
     #giros = new WeakMap();
+    #deslizes = new WeakMap();   // móvel ou avatar -> de onde vem, em quanto tempo e com que curva
+    aparencias = new WeakMap();  // móvel -> { alfa, atravessa, cor, forca } postos pelo WIRED
     constructor(canvas, figurino, dancas, eventos) {
         Object.assign(this, { canvas, figurino, dancas, eventos, ctx: canvas.getContext('2d') });
         this.sala = null; this.avatares = []; this.tempo = 0;
@@ -220,6 +236,23 @@ export class Motor {
         a.de = null;
     }
 
+    // Mostra o móvel ou o avatar indo de um ponto até onde ele já está.
+    deslizar(quem, de, ms = 500, curva = 0) {
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) this.#deslizes.set(quem, { de, inicio: this.tempo, dura: ms / 1000, curva });
+    }
+    #onde(quem) {
+        const { x, y, z } = quem, d = this.#deslizes.get(quem), t = d ? (this.tempo - d.inicio) / d.dura : 1;
+        if (t >= 1) { this.#deslizes.delete(quem); return [x, y, z, 0]; }
+        return [...[x, y, z].map((v, i) => d.de[i] + (v - d.de[i]) * t), Math.sin(Math.PI * t) * d.curva * 8];
+    }
+
+    // Leva o avatar direto para outra casa, sem andar.
+    levar(a, casa, ms, curva) {
+        const de = [a.x, a.y, a.z];
+        a.parar(); a.casa = casa; this.#pousar(a);
+        if (ms) this.deslizar(a, de, ms, curva);
+    }
+
     // Depois de mexer nos móveis, todos se reacomodam.
     assentar() {
         for (const [i, a] of this.avatares.entries()) {
@@ -314,14 +347,18 @@ export class Motor {
         const camadas = v.camadas(dir, m.estado ?? 0, this.#cor(m.classe), Math.floor((this.tempo - (m.desde ?? -1e4)) * QPS));
         // Se todas as camadas ignoram o mouse, o móvel ainda precisa poder ser clicado.
         const furado = !camadas.every(c => c.furado);
+        const { alfa = 1, atravessa = false, cor, forca } = this.aparencias.get(m) ?? {};
         let x, y, prof;
         if (m.lado) {
             // Itens de parede são guardados pelo centro do desenho.
             const l = v.limites(v.direcao(m.dir)), [cx, cy] = this.#pontoParede(m);
             x = Math.round(cx - l.x - l.w / 2); y = Math.round(cy - l.y - l.h / 2); prof = -1e6 + (m.ordem ?? 0) * 100;
-        } else { [x, y] = noMundo(m.x, m.y, m.z); prof = profundidade(m.x, m.y, m.z); }
+        } else {
+            const [a, b, z, pulo] = this.#onde(m);
+            [x, y] = noMundo(a, b, z).map(Math.round); y -= Math.round(pulo); prof = profundidade(a, b, z);
+        }
         const marcado = this.marcados?.has(m);
-        return camadas.map(c => ({ ...c, ...(marcado && !c.soma && !c.sombra && { imagem: realce(c.imagem) }), ...extra, alfa: c.alfa * (extra?.alfa ?? 1), x: x + c.x + dx, y: y + c.y + dy, prof: prof + c.z * PROF_CAMADA, furado: furado && c.furado, movel: m }));
+        return camadas.map(c => ({ ...c, ...(!c.soma && !c.sombra && (marcado ? { imagem: realce(c.imagem) } : cor && { imagem: tingido(c.imagem, cor, forca) })), ...extra, alfa: c.alfa * (extra?.alfa ?? (marcado ? 1 : alfa)), x: x + c.x + dx, y: y + c.y + dy, prof: prof + c.z * PROF_CAMADA, furado: furado && c.furado || atravessa && !this.marcados, movel: m }));
     }
 
     #pontoParede({ lado, linha, pos, alt }) {
@@ -341,7 +378,9 @@ export class Motor {
         for (const a of this.avatares) {
             const imagem = this.figurino.compor(a.figura, a.dir, this.#pose(a));
             if (!imagem) continue;
-            let [x, y] = noMundo(a.x, a.y, a.z), prof = profundidade(a.x, a.y, a.z) + PROF_PE;
+            const [ax, ay, az, pulo] = this.#onde(a);
+            let [x, y] = noMundo(ax, ay, az), prof = profundidade(ax, ay, az) + PROF_PE;
+            y -= pulo;
             if (a.base === 'sit') { y += SENTADO.y; prof = profSentado(this.sala.apoio(...a.casa).movel, a.x, a.y); }
             else if (a.base === 'lay') {
                 x += a.dir === 2 ? DEITADO.x : -DEITADO.x; y += DEITADO.y;
@@ -365,6 +404,7 @@ export class Motor {
         let i = 0;
         for (; i < lista.length && lista[i].prof < -5e5; i++) pintar(lista[i]);
         ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+        for (const [x, y] of this.area ?? []) { const z = this.sala.base(x, y); if (z !== null) poligono(ctx, [noMundo(x - .5, y - .5, z), noMundo(x + .5, y - .5, z), noMundo(x + .5, y + .5, z), noMundo(x - .5, y + .5, z)], '#ffd24a60', '#ffd24a'); }
         if (this.mouse && !this.arrasto?.moveu) this.#cursor();
         for (; i < lista.length; i++) pintar(lista[i]);
         ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
@@ -466,18 +506,14 @@ export class Motor {
         return true;
     }
 
-    temAlgoEmCima(m) {
-        return !m.lado && this.sala.casas(this.sala.info(m), m.x, m.y, m.dir).some(([x, y]) => {
-            const pilha = this.sala.em(x, y);
-            return pilha.indexOf(m) < pilha.length - 1;
-        });
-    }
+    temAlgoEmCima(m) { return this.sala.emCima(m); }
 
-    usar(m) {
+    // Vai para o próximo estado ou, com outro passo, para o que estiver a essa distância.
+    usar(m, passo = 1) {
         const v = this.visual(m.classe);
         if (!v || v.estados.length < 2) return false;
         if (this.sala.aberto(m) && this.sala.casas(this.sala.info(m), m.x, m.y, m.dir).some(c => this.ocupada(...c))) return false;
-        m.estado = v.estados[(v.estados.indexOf(m.estado ?? 0) + 1) % v.estados.length];
+        m.estado = v.estados[(v.estados.indexOf(m.estado ?? 0) + passo + v.estados.length) % v.estados.length];
         m.desde = this.tempo;
         return true;
     }
@@ -524,8 +560,8 @@ export class Motor {
             if (this.sala) this.zoom(e.deltaY < 0 ? 1.25 : .8, ...ponto(e));
         }, { passive: false });
         el.addEventListener('dblclick', e => {
-            const m = this.sala && !this.colocando && this.alvoEm(...ponto(e))?.movel;
-            if (m) this.eventos.usar?.(m);
+            const m = this.sala && !this.colocando && this.alvoEm(...ponto(e));
+            if (m?.movel) this.eventos.usar?.(m.movel, m.tag);
         });
     }
 
@@ -544,8 +580,10 @@ export class Motor {
             return;
         }
         const p = this.alvoEm(px, py), m = p?.movel;
+        if (this.eventos.marcarCasa) { const c = this.casaEm(px, py); if (c) this.eventos.marcarCasa(c); return; }
         if (m && this.marcados) { this.eventos.marcar?.(m); return; }
         this.selecionar(m ?? null);
+        this.eventos.clicou?.({ mobi: m, avatar: p?.avatar, casa: !m && !p?.avatar ? this.casaEm(px, py) : null });
         if (p?.avatar) return;
         // Clicar em cadeira, cama ou tapete também leva o avatar até a casa mais próxima do clique.
         const casa = this.casaEm(px, py);
