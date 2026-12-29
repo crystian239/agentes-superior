@@ -10,23 +10,44 @@
 <body>
 <canvas id="cena" aria-label="Sala isométrica: clique no chão para andar"></canvas>
 <div id="baloes" aria-hidden="true"></div>
-<header id="titulo"><strong></strong><small></small></header>
+<header id="titulo"><strong></strong><small></small><button id="configurar">Configurar sala</button></header>
 <p id="aviso" role="status"></p>
 
 <section id="movel" class="janela" hidden aria-label="Móvel selecionado">
   <h2></h2><p></p>
   <div class="acoes">
     <button data-acao="usar">Usar</button><button data-acao="girar">Girar</button>
-    <button data-acao="mover">Mover</button><button data-acao="guardar">Guardar</button>
+    <button data-acao="mover">Mover</button><button data-acao="guardar">Recolher</button>
   </div>
 </section>
 
-<section id="catalogo" class="janela painel" hidden aria-label="Catálogo de móveis">
-  <header><h2>Catálogo</h2><button class="fechar" aria-label="Fechar">×</button></header>
-  <div class="filtros"><input type="search" id="busca" placeholder="Buscar em todos os móveis" aria-label="Buscar móveis"><select id="categoria" aria-label="Categoria"></select></div>
-  <div id="itens" class="grade"></div>
-  <p class="dica" id="total"></p>
+<section id="catalogo" class="painel" hidden aria-label="Catálogo de móveis">
+  <div id="caderno">
+    <h2 id="pagina"></h2>
+    <div id="itens" class="grade"></div>
+    <form id="compra">
+      <span>Preço: <strong>grátis</strong></span>
+      <label>Quantidade <input type="number" name="n" min="1" max="100" value="1" required></label>
+      <button>Comprar</button>
+    </form>
+  </div>
+  <div id="indice">
+    <header><h2>Catálogo</h2><button class="fechar" aria-label="Fechar">×</button></header>
+    <input type="search" id="busca" placeholder="Buscar móvel" aria-label="Buscar em todos os móveis">
+    <nav id="paginas" aria-label="Páginas do catálogo"></nav>
+  </div>
 </section>
+
+<section id="inventario" class="janela painel" hidden aria-label="Inventário">
+  <header><h2>Inventário</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <input type="search" id="busca-inventario" placeholder="Buscar no inventário" aria-label="Buscar no inventário">
+  <div id="guardados" class="grade"></div>
+  <button id="colocar">Colocar na sala</button>
+  <div id="vazio"><p></p><button data-painel="catalogo">Abrir catálogo</button></div>
+</section>
+
+<!-- Prévia do móvel, usada pelo catálogo e pelo inventário -->
+<div id="vitrine"><canvas aria-hidden="true"></canvas><h3></h3><p></p></div>
 
 <section id="roupas" class="janela painel" hidden aria-label="Roupas do avatar">
   <header><h2>Visual</h2><button class="fechar" aria-label="Fechar">×</button></header>
@@ -40,17 +61,30 @@
   <div id="pecas" class="grade"></div>
 </section>
 
-<section id="salas" class="janela painel" hidden aria-label="Salas">
-  <header><h2>Salas</h2><button class="fechar" aria-label="Fechar">×</button></header>
-  <div id="lista-salas"></div>
-  <form id="nova-sala">
-    <h3>Nova sala</h3>
-    <label>Nome <input name="nome" maxlength="30" required></label>
-    <label>Planta <select name="planta"></select></label>
-    <button>Criar sala</button>
+<section id="salas" class="janela painel" hidden aria-label="Navegador de salas">
+  <header><h2>Navegador</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <nav id="abas" aria-label="Listas de salas"><button data-aba="mundo">Meu Mundo</button><button data-aba="todas">Todas as salas</button></nav>
+  <div class="filtros">
+    <select id="filtro" aria-label="Onde buscar"><option value="tudo">Qualquer coisa</option><option value="nome">Nome</option><option value="etiqueta">Etiqueta</option></select>
+    <input type="search" id="busca-salas" placeholder="Filtrar salas por..." aria-label="Buscar salas">
+  </div>
+  <div id="secoes"></div>
+  <button id="criar">Criar sala</button>
+</section>
+
+<section id="ficha" class="janela painel" hidden aria-label="Dados da sala">
+  <header><h2></h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <form id="dados-sala">
+    <label>Nome <input name="nome" maxlength="60" required></label>
+    <label>Descrição <textarea name="desc" maxlength="255" rows="2"></textarea></label>
+    <label>Categoria <select name="categoria"></select></label>
+    <label>Etiquetas <input name="etiquetas" maxlength="60" placeholder="até duas, separadas por vírgula"></label>
+    <div id="modelos" class="grade" aria-label="Modelo de planta"></div>
+    <p id="separada" hidden>Este modelo tem áreas separadas, sem caminho pelo chão. Coloque teleportes para chegar nelas.</p>
+    <button></button>
   </form>
   <div id="decorar">
-    <h3>Decorar esta sala</h3>
+    <h3>Decorar</h3>
     <label>Piso <input type="color" name="piso" list="pisos"></label>
     <label>Parede <input type="color" name="parede" list="papeis"></label>
     <label><input type="checkbox" name="xadrez"> Piso xadrez</label>
@@ -59,11 +93,13 @@
     <datalist id="pisos"><option>#986500</option><option>#9fa2af</option><option>#81a2cd</option><option>#af2c56</option><option>#ce6100</option><option>#ddb386</option><option>#fee97f</option><option>#76a62d</option><option>#a2b7d3</option><option>#e2e2e2</option><option>#989865</option></datalist>
     <datalist id="papeis"><option>#ffcc00</option><option>#ccaa00</option><option>#fbff00</option><option>#c9cc00</option><option>#cae89e</option><option>#95d137</option><option>#78a729</option><option>#9adad5</option><option>#2db3aa</option><option>#228f88</option><option>#8c8ddd</option><option>#bdbfce</option><option>#ff9191</option><option>#dfb487</option><option>#cc8434</option><option>#797f9d</option><option>#dfc7ff</option><option>#ffc8c8</option><option>#efdbc3</option><option>#ffd2a2</option><option>#ffa542</option><option>#ffea80</option><option>#ffd500</option><option>#fdff80</option><option>#a3c6dd</option><option>#438dba</option><option>#979797</option><option>#c8c8c8</option><option>#ffffff</option></datalist>
   </div>
+  <button id="excluir">Excluir sala</button>
 </section>
 
 <footer>
-  <button data-painel="salas">Salas</button>
+  <button data-painel="salas">Navegador</button>
   <button data-painel="catalogo">Catálogo</button>
+  <button data-painel="inventario">Inventário<b id="novos"></b></button>
   <button data-painel="roupas">Visual</button>
   <form id="fala"><input maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off"><button>Falar</button></form>
   <button id="acenar">Acenar</button>

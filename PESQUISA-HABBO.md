@@ -100,14 +100,14 @@ Modelos de planta, em casas [N]:
 |---|---|---|
 | Piso, parede, porta | igual às medidas acima | esconder paredes, espessura, paisagem na janela |
 | Andar, sentar, deitar | sim | sentar no chão, atravessar pessoas |
-| Catálogo | busca e categorias por tipo | páginas por linha, prévia, quantidade, cara do original |
-| **Inventário** | **não existe: "Guardar" apaga o mobi** | tudo da seção 2 |
-| Navegador | lista simples das suas salas | abas, busca, categorias, favoritas, ficha |
-| Criar sala | nome e 5 plantas nossas | modelos do Habbo, descrição, editor |
+| Catálogo | caderno com índice, páginas por linha e tipo, prévia, quantidade | moedas e preços, capa, presente |
+| Inventário | iguais agrupados, busca, prévia, marca de novo, colocar em sequência | abas de bots, animais e emblemas, troca, arrastar para a sala |
+| Navegador | Meu Mundo e Todas as salas, busca, categorias, favoritas, visitadas, ficha | salas públicas, eventos, salas de outras pessoas, miniatura com foto |
+| Criar sala | 35 modelos do Habbo e 5 nossos, descrição, categoria, 2 etiquetas | máximo de visitantes, trocas, acesso por senha ou campainha, editor de planta |
 | Chat | falar, com balão | sussurrar, gritar, histórico, comandos |
 | Menus | botões na barra; painel do mobi | menu sobre o avatar, placas, beijo, rir, dormir |
 | Visual | peças, cores, gênero, sortear | guarda-roupa |
-| Mobis | estados e portões | teleporte, esteira, bebida, dado, wired |
+| Mobis | estados e portões, teleportes em par | esteira, bebida, dado, wired |
 | Outras pessoas | não: um jogador por navegador | contas, amigos, trocas, contador de pessoas |
 
 ## O que não consegui confirmar

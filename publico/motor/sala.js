@@ -1,5 +1,7 @@
 // Regras da sala, sem desenho: plantas, alturas, empilhamento e caminhos.
-// Cada linha é um y e cada caractere um x: 0-9 é a altura do piso, x é vazio. A porta fica fora da parede.
+import { MODELOS } from './modelos.js';
+
+// Cada linha é um y e cada caractere um x: 0-9 e a-w são a altura do piso, x é vazio. A porta fica fora da parede.
 export const PLANTAS = {
     pequena: { nome: 'Pequena', porta: [0, 3], mapa: ['x0000000', 'x0000000', 'x0000000', '00000000', 'x0000000', 'x0000000', 'x0000000', 'x0000000'] },
     ampla: { nome: 'Ampla', porta: [0, 5], mapa: Array.from({ length: 13 }, (_, y) => (y === 5 ? '0' : 'x') + '0'.repeat(14)) },
@@ -10,6 +12,12 @@ export const PLANTAS = {
     },
     ele: { nome: 'Em L', porta: [0, 4], mapa: Array.from({ length: 14 }, (_, y) => (y === 4 ? '0' : 'x') + (y < 7 ? '0'.repeat(13) : '0'.repeat(7) + 'x'.repeat(6))) },
 };
+// O JavaScript põe as chaves numéricas na frente; o Habbo mostra as letras primeiro.
+for (const [m, [x, y, mapa]] of Object.entries(MODELOS).sort(([a], [b]) => (a < 'a') - (b < 'a'))) PLANTAS[`modelo_${m}`] = { nome: `Modelo ${m.toUpperCase()}`, porta: [x, y], mapa: mapa.split('|') };
+// Plantas com áreas que no Habbo só se alcançam por teleporte.
+export const SEPARADAS = ['n', 'z', '0', '1', '4', '7'].map(m => `modelo_${m}`);
+// Casas da planta, sem contar a da porta.
+export const casasDa = planta => PLANTAS[planta].mapa.join('').replaceAll('x', '').length - 1;
 
 const VIZINHOS = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 // Quanto o colchão desenhado fica abaixo da altura que o catálogo dá para a cama.
@@ -21,9 +29,9 @@ export const direcaoPara = (dx, dy) => [[7, 0, 1], [6, 0, 2], [5, 4, 3]][Math.si
 export class Sala {
     constructor(dados, catalogo) {
         this.dados = dados; this.catalogo = catalogo;
-        const p = PLANTAS[dados.planta];
+        const p = PLANTAS[dados.planta] ?? dados.planta;   // nome de uma planta ou a própria planta
         this.porta = p.porta;
-        this.piso = p.mapa.map(l => [...l].map(c => c === 'x' ? null : +c));
+        this.piso = p.mapa.map(l => [...l].map(c => c === 'x' ? null : parseInt(c, 36)));
         this.largura = this.piso[0].length; this.fundo = this.piso.length;
         this.degraus = this.piso.map((l, y) => l.map((h, x) => h === null ? null
             : VIZINHOS.slice(0, 4).find(([dx, dy]) => this.base(x + dx, y + dy) === h + 1) ?? null));
@@ -46,7 +54,7 @@ export class Sala {
     }
 
     topo(m) { return m.z + this.info(m).altura; }
-    aberto(m) { return this.info(m).cat === 'gate' && m.estado === 1; }
+    aberto(m) { return ['gate', 'teleport'].includes(this.info(m).cat) && m.estado === 1; }
 
     // Como um avatar fica nesta casa, ou null se não pode ficar.
     apoio(x, y) {

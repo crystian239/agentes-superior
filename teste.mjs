@@ -1,11 +1,17 @@
 // node teste.mjs
 import assert from 'node:assert/strict';
-import { quadroGiro } from './publico/motor/motor.js';
-import { Sala, PLANTAS, direcaoPara } from './publico/motor/sala.js';
+import { quadroGiro, profSentado } from './publico/motor/motor.js';
+import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './publico/motor/sala.js';
 import { quadroDaCamada } from './publico/motor/mobi.js';
+import { guardar, tirar } from './publico/motor/inventario.js';
+import { acharSalas } from './publico/motor/navegador.js';
+import { ehTeleporte, entradaDe, acharPar, formarPares } from './publico/motor/teleporte.js';
 import { lerMoveis, lerFigura, arquivoLocal } from './servidor.mjs';
 
 assert.deepEqual(quadroGiro(4, 2, 0), { dir: 2, dx: 0, dy: 0 });
+// Camadas reais, de costas: plasto (almofada -3, encosto 133) e os dois lugares do polyfon (almofadas 0 e 1005, encostos 600 e 1201).
+const senta = (x, almofada, encosto) => { const p = profSentado({ x: 0, y: 0, z: 0 }, x, 0) / .707; assert(almofada < p && p < encosto, `lugar ${x}: ${p}`); };
+senta(0, -3, 133); senta(0, 0, 600); senta(1, 1005, 1201);
 assert.deepEqual(quadroGiro(4, 2, .05), { dir: 2, dx: 4, dy: -6 });
 assert.deepEqual(quadroGiro(4, 2, .1), { dir: 4, dx: 0, dy: -8 });
 assert.deepEqual(quadroGiro(4, 2, .15), { dir: 4, dx: -4, dy: -6 });
@@ -22,9 +28,22 @@ const m = (classe, x, y, dir = 0, z = 0, estado = 0) => ({ classe, x, y, dir, z,
 for (const [k, p] of Object.entries(PLANTAS)) {
     assert(p.mapa.every(l => l.length === p.mapa[0].length), `${k}: linhas do mesmo tamanho`);
     const s = sala(k);
-    for (let y = 0; y < s.fundo; y++) for (let x = 0; x < s.largura; x++)
-        if (s.base(x, y) !== null && (x !== p.porta[0] || y !== p.porta[1])) assert(s.caminho(p.porta, [x, y]).length, `${k}: ${x},${y} alcançável da porta`);
+    assert(s.paredes().some(q => q.porta), `${k}: a porta fica em uma parede`);
+    // Espalha a partir da porta, com a mesma regra de degrau do caminho.
+    const vistas = new Set([p.porta.join()]), fila = [p.porta];
+    for (const [x, y] of fila) for (const [a, b] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+        const sobe = (s.apoio(a, b)?.z ?? 99) - s.apoio(x, y).z;
+        if (!vistas.has(`${a},${b}`) && sobe <= 1.1 && sobe >= -3) { vistas.add(`${a},${b}`); fila.push([a, b]); }
+    }
+    assert.equal(vistas.size - 1 < casasDa(k), SEPARADAS.includes(k), `${k}: toda casa é alcançável da porta, menos nas plantas separadas`);
 }
+assert.deepEqual(['a', 'i', 'u', '5'].map(m => casasDa(`modelo_${m}`)), [104, 416, 748, 1024], 'mesmo número de casas do Habbo');
+
+const lista = [{ nome: 'Café do João', etiquetas: ['festa'] }, { nome: 'Festa', desc: 'Só amigos', categoria: 'Jogos' }], nomes = (...a) => acharSalas(lista, ...a).map(s => s.nome);
+assert.deepEqual(nomes('tudo', 'FESTA'), ['Café do João', 'Festa']);
+assert.deepEqual(nomes('nome', 'joao cafe'), ['Café do João'], 'sem acento e em qualquer ordem');
+assert.deepEqual(nomes('etiqueta', 'festa'), ['Café do João']);
+assert.deepEqual(nomes('tudo', 'praia'), []);
 
 let s = sala('pequena');
 assert.deepEqual(s.caminho([1, 1], [4, 4]), [[2, 2], [3, 3], [4, 4]]);
@@ -71,8 +90,32 @@ assert.equal(quadroDaCamada(undefined, 9).id, 0);
 assert.equal(quadroDaCamada(camada({ frameRepeat: 2 }, [5, 6, 7]), 3).id, 6);
 assert.equal(quadroDaCamada(camada({ loopCount: 1 }, [5, 6, 7]), 99).id, 7);
 
-const [a, b] = lerMoveis('<furnidata><roomitemtypes><furnitype id="1" classname="x*2"><revision>7</revision><name>A &amp; B</name><cansiton>1</cansiton></furnitype></roomitemtypes><wallitemtypes><furnitype id="1" classname="q"><revision>8</revision></furnitype></wallitemtypes></furnidata>');
-assert.deepEqual([a.nome, a.senta, a.parede, b.parede, b.nome], ['A & B', 1, 0, 1, 'q']);
+const inv = {};
+guardar(inv, 'sofa', 2); guardar(inv, 'mesa'); guardar(inv, 'sofa');
+assert.deepEqual(Object.entries(inv), [['mesa', { n: 1, novos: 1 }], ['sofa', { n: 3, novos: 3 }]], 'agrupa, e o último a chegar fica no fim');
+inv.sofa.novos = 0;
+assert(tirar(inv, 'sofa')); assert.deepEqual(inv.sofa, { n: 2, novos: 0 });
+assert(tirar(inv, 'mesa')); assert(!('mesa' in inv), 'some quando acaba');
+assert.equal(tirar(inv, 'mesa'), null, 'não tira o que não tem');
+
+guardar(inv, 'porta', 2, [1, 1]); guardar(inv, 'porta', 2, [2, 2]);
+assert.deepEqual([tirar(inv, 'porta').par, tirar(inv, 'porta').par, inv.porta], [2, 2, { n: 2, novos: 2, pares: [1, 1] }], 'dois seguidos formam par');
+const tele = (classe, cat, nome = '') => ehTeleporte({ classe, cat, nome });
+assert.deepEqual([tele('doorB', 'teleport'), tele('bb_rnd_tele', 'teleport'), tele('xmas14_tele', 'other'), tele('school_locker_b_notele', 'other'), tele('x', 'other', 'Teletransporte Y'), tele('ads_teletubbies_cake', 'other', 'Bolo')], [true, false, true, false, true, false]);
+assert.deepEqual(entradaDe({ x: 3, y: 3, dir: 2 }, movel()), { dentro: [3, 3], frente: [4, 3] });
+assert.deepEqual(entradaDe({ x: 3, y: 3, dir: 0 }, movel()), { dentro: [3, 3], frente: [3, 2] });
+assert.deepEqual(entradaDe({ x: 3, y: 3, dir: 2 }, movel({ x: 1, y: 3 })), { dentro: [5, 3], frente: [6, 3] }, 'comprido: entra pela ponta');
+const comTele = new Map([...catalogo, ['porta', movel({ cat: 'teleport' })]]), pa = m('porta', 1, 1), pb = m('porta', 2, 2), pc = m('porta', 3, 3), duas = [{ moveis: [pa, m('mesa', 5, 5)] }, { moveis: [pb, pc] }], solto = {};
+let numero = 0;
+formarPares(duas, solto, comTele, () => ++numero);
+assert.deepEqual([pa.par, pb.par, pc.par, solto], [1, 1, 2, { porta: { n: 1, novos: 1, pares: [2] } }], 'junta os avulsos, e o que sobra ganha um par');
+formarPares(duas, solto, comTele, () => ++numero); assert.equal(numero, 2, 'não mexe em quem já tem par');
+assert.deepEqual([acharPar(duas, pa), acharPar(duas, pc)], [{ sala: 1, movel: pb }, null]);
+const aberta = e => new Sala({ planta: 'pequena', moveis: [m('porta', 2, 2, 0, 0, e)] }, comTele).apoio(2, 2)?.base ?? null;
+assert.deepEqual([aberta(0), aberta(1)], [null, 'std'], 'só se entra no teleporte aberto');
+
+const [a, b] = lerMoveis('<furnidata><roomitemtypes><furnitype id="1" classname="x*2"><revision>7</revision><furniline>iced</furniline><name>A &amp; B</name><cansiton>1</cansiton></furnitype></roomitemtypes><wallitemtypes><furnitype id="1" classname="q"><revision>8</revision></furnitype></wallitemtypes></furnidata>');
+assert.deepEqual([a.nome, a.linha, a.senta, a.parede, b.parede, b.nome], ['A & B', 'iced', 1, 0, 1, 'q']);
 const f = lerFigura('<palette id="1"><color id="14" index="0" club="0" selectable="1">F5DA88</color></palette><settype type="hd" paletteid="1"><set id="180" gender="M" selectable="1"><part id="2" type="hd" colorable="1" index="0" colorindex="1"/></set></settype>', '<lib id="corpo" revision="9"><part id="2" type="hd"/></lib>');
 assert.equal(f.partes['hd:2'], 'corpo'); assert.equal(f.tipos.hd.conjuntos[0].partes[0].cor, 1);
 assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), arquivoLocal('roupas/shirt_F_x.nitro', '/1/a').toLowerCase());

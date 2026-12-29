@@ -10,12 +10,13 @@ const PROF_CASA = 612, PROF_Z = 408, PROF_CAMADA = .707;
 const SENTADO = { y: 16 }, DEITADO = { x: 31, y: 22 };
 // Quem deita fica por cima do colchão e da coberta (camadas até 1274) e atrás da borda da frente e do saco de dormir (1342 ou mais).
 const PROF_PE = 10, PROF_DEITADO = 1300;
-// Quem senta fica à frente da almofada (até 287) e atrás do encosto de uma cadeira de costas (354 ou mais).
-const PROF_SENTADO = 300;
+// Os sofás do Habbo avançam 1000 por assento nas camadas; quem senta acompanha, para ficar entre a almofada e o encosto ou o braço.
+const PROF_ASSENTO = 1000 * PROF_CAMADA;
 
 // Centro da casa (x, y) na altura z, em pixels do mundo.
 export const noMundo = (x, y, z = 0) => [(x - y) * 32, (x + y) * 16 - z * 32];
 const profundidade = (x, y, z) => (x + y) * PROF_CASA + z * PROF_Z;
+export const profSentado = (m, x, y) => profundidade(m.x, m.y, m.z) + (x + y - m.x - m.y) * PROF_ASSENTO + PROF_PE;
 
 const tom = (hex, f) => `rgb(${[1, 3, 5].map(i => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * f))).join()})`;
 
@@ -316,7 +317,7 @@ export class Motor {
             const imagem = this.figurino.compor(a.figura, a.dir, this.#pose(a));
             if (!imagem) continue;
             let [x, y] = noMundo(a.x, a.y, a.z), prof = profundidade(a.x, a.y, a.z) + PROF_PE;
-            if (a.base === 'sit') { y += SENTADO.y; prof = Math.max(prof, profundidade(a.x, a.y, this.sala.apoio(...a.casa).movel.z) + PROF_SENTADO); }
+            if (a.base === 'sit') { y += SENTADO.y; prof = profSentado(this.sala.apoio(...a.casa).movel, a.x, a.y); }
             else if (a.base === 'lay') {
                 x += a.dir === 2 ? DEITADO.x : -DEITADO.x; y += DEITADO.y;
                 const { movel: m } = this.sala.apoio(...a.casa), cama = profundidade(m.x, m.y, m.z), lado = a.x + a.y - m.x - m.y;

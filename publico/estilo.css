@@ -14,8 +14,8 @@ button:disabled { opacity: .45; cursor: default; }
 input:not([type=color], [type=checkbox]), select { background: #fff; border: 2px solid var(--linha); border-radius: 5px; padding: 5px 8px; min-width: 0; }
 
 #titulo { position: fixed; top: 14px; left: 18px; color: #fff; pointer-events: none; text-shadow: 0 1px 0 #000; }
-#titulo strong { display: block; font-size: 17px; } #titulo small { color: #a9c0c4; font-size: 12px; }
-#aviso { position: fixed; top: 16px; left: 50%; translate: -50%; background: var(--linha); color: #fff; padding: 7px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+#titulo strong { display: block; font-size: 17px; } #titulo small { display: block; color: #a9c0c4; font-size: 12px; } #titulo button { margin-top: 6px; padding: 2px 8px; font-size: 11px; color: var(--tinta); pointer-events: auto; }
+#aviso { z-index: 1; position: fixed; top: 16px; left: 50%; translate: -50%; background: var(--linha); color: #fff; padding: 7px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
 #aviso.visivel { opacity: 1; }
 
 footer { position: fixed; inset: auto 0 0; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--teal); border-top: 3px solid var(--linha); overflow-x: auto; }
@@ -26,14 +26,38 @@ footer button { white-space: nowrap; flex: none; }
 .painel { top: 14px; right: 14px; bottom: 72px; width: min(372px, calc(100vw - 28px)); display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; overflow: hidden; }
 .painel > header { display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; padding: 8px 12px; background: var(--teal); color: #fff; border-radius: 6px 6px 0 0; }
 .fechar { color: var(--tinta); padding: 0 8px; }
-.filtros { display: flex; gap: 6px; } .filtros input { flex: 1; } .filtros select { width: 130px; }
 .grade { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); grid-auto-rows: 62px; gap: 5px; align-content: start; padding: 3px; }
 .grade button { padding: 2px; border-width: 2px; background: var(--chapa2); display: grid; place-items: center; overflow: hidden; font-size: 9px; font-weight: normal; line-height: 1.15; overflow-wrap: anywhere; }
 .grade button:active { margin: 0; } .grade button:hover { background: #fff; } .grade button[aria-pressed=true] { background: var(--mostarda); }
 .grade img { max-width: 100%; max-height: 54px; image-rendering: pixelated; }
 .grade .mais { grid-column: 1 / -1; font-size: 12px; font-weight: bold; }
-.dica { color: var(--fraco); font-size: 11px; }
 .acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* Catálogo do Habbo: caderno de espiral com o índice azul ao lado */
+#catalogo { position: fixed; left: 50%; right: auto; translate: -50%; width: min(680px, calc(100vw - 28px)); max-height: 620px; padding: 0; gap: 0; flex-direction: row; overflow: visible; }
+#caderno { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 28px 14px 12px; background: #efefef; border: 2px solid #000; border-radius: 0 0 3px 3px; box-shadow: 2px 2px 0 #fff, 3px 3px 0 #000, 5px 5px 0 #fff, 6px 6px 0 #000; }
+#caderno::before { content: ""; position: absolute; inset: -9px 6px auto; height: 22px; background: repeating-linear-gradient(90deg, #000 0 2px, #c9c9c9 2px 5px, #6f6f6f 5px 6px, #000 6px 7px, #0000 7px 11px); border-radius: 6px; }
+#pagina { text-align: center; font-size: 17px; letter-spacing: 1px; }
+#vitrine canvas { display: block; width: 100%; height: 170px; background: #000; border: 2px solid #000; image-rendering: pixelated; pointer-events: none; }
+#vitrine h3 { margin-top: 6px; } #vitrine p { font-size: 11px; color: var(--fraco); min-height: 1.4em; }
+#caderno #vitrine canvas { outline: 7px solid #f3cd62; border-radius: 3px; margin: 7px; width: calc(100% - 14px); }
+#caderno #vitrine h3 { margin-top: 13px; }
+#caderno .grade { background: #cfcfcf; border-radius: 8px; padding: 7px; } #caderno .grade button { background: #efefef; } #caderno .grade button[aria-pressed=true] { background: #fff; outline: 2px solid #f0b429; }
+#compra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; padding: 8px 12px; background: #6c9dd2; border-radius: 8px; } #compra input { width: 68px; } #compra button { margin-left: auto; background: #5fb336; color: #fff; text-shadow: 0 1px 0 #000a; } #compra button:hover { background: #74c94a; }
+#indice { width: 212px; min-height: 0; margin: 20px 0 26px; display: flex; flex-direction: column; gap: 6px; padding: 0 7px 9px; background: #4b96b5; border: 2px solid #000; border-left: 0; border-radius: 0 10px 10px 0; box-shadow: inset -2px 0 0 #7fc0d8; }
+#indice header { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px 0 8px; color: #fff; }
+#paginas { flex: 1; min-height: 0; overflow-y: auto; background: #fff; border: 1px solid #000; }
+#paginas summary, #paginas button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 24px; margin: 0; padding: 2px 6px; background: #fff; border: 0; border-bottom: 1px solid #000; border-radius: 0; font-size: 11px; font-weight: normal; text-align: left; cursor: pointer; }
+#paginas summary { position: sticky; top: 0; padding-left: 0; font-weight: bold; list-style: none; } #paginas summary::-webkit-details-marker { display: none; }
+#paginas summary img { width: 26px; height: 24px; object-fit: contain; background: #8fbf4d; border-right: 1px solid #000; }
+#paginas summary::after { content: ""; margin-left: auto; border: 5px solid #0000; border-left: 7px solid #000; border-right: 0; } #paginas [open] > summary::after { rotate: 90deg; }
+#paginas button { padding-left: 14px; border-bottom-color: #bbb; background: #ececec; } #paginas button:hover, #paginas summary:hover { background: #d8ecf5; } #paginas button[aria-pressed=true] { background: #f3cd62; font-weight: bold; }
+#paginas :focus-visible { outline-offset: -3px; }
+
+#inventario .grade { grid-template-columns: repeat(5, 1fr); } #inventario .grade button { position: relative; } #inventario .grade .novo { background: #cdeeb4; } #inventario .grade [aria-pressed=true] { background: var(--mostarda); }
+#inventario .grade b { position: absolute; top: 1px; right: 1px; padding: 0 4px; background: #fff; border: 1px solid var(--linha); border-radius: 4px; font-size: 10px; }
+#novos { margin-left: 6px; padding: 0 5px; background: #c0281c; color: #fff; border-radius: 8px; } #novos:empty { display: none; }
+#vazio { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; }
 
 #movel { right: 14px; bottom: 72px; width: 280px; padding: 12px; max-width: calc(100vw - 28px); } #movel p { color: var(--fraco); font-size: 12px; }
 .espelho { display: flex; gap: 12px; align-items: center; } #previa { width: 80px; height: 120px; background: #7fa3a8; border: 2px solid var(--linha); border-radius: 6px; image-rendering: pixelated; }
@@ -41,11 +65,28 @@ footer button { white-space: nowrap; flex: none; }
 #tipos { display: flex; flex-wrap: wrap; gap: 4px; } #tipos button { padding: 2px 7px; font-size: 11px; border-bottom-width: 2px; }
 #cores { display: grid; gap: 5px; } #cores > div { display: flex; flex-wrap: wrap; gap: 2px; max-height: 62px; overflow-y: auto; padding: 3px; }
 #cores button { width: 19px; height: 19px; padding: 0; border-width: 1px; border-radius: 3px; } #cores button:active { margin: 0; } #cores button[aria-pressed=true] { outline: 3px solid var(--linha); outline-offset: -1px; }
-#salas { overflow-y: auto; } #salas form, #decorar { display: grid; gap: 8px; border-top: 2px solid var(--chapa2); padding-top: 10px; }
-#salas label { display: flex; align-items: center; gap: 8px; } #salas label input:not([type]), #salas select { flex: 1; }
-.sala { display: flex; gap: 6px; margin-bottom: 6px; } .sala button:first-child { flex: 1; text-align: left; } .sala small { display: block; font-weight: normal; }
+/* Navegador do Habbo: abas, filtro, seções que abrem e o botão grande embaixo */
+#abas { display: flex; gap: 3px; margin: -10px -12px 0; padding: 7px 10px 0; background: var(--teal); } #abas button { flex: 1; margin: 0; background: #b9d3d5; border-bottom: 0; border-radius: 6px 6px 0 0; } #abas button[aria-pressed=true] { background: var(--chapa); }
+.filtros { display: flex; gap: 6px; } .filtros select { width: 146px; } .filtros input { flex: 1; }
+#secoes { flex: 1; min-height: 0; overflow-y: auto; } #secoes p { padding: 20px; text-align: center; color: var(--fraco); }
+#secoes details { margin-bottom: 7px; background: #fff; border: 2px solid var(--linha); border-radius: 6px; overflow: hidden; }
+#secoes summary { padding: 4px 9px; background: var(--chapa2); font-weight: bold; cursor: pointer; } #secoes summary small { float: right; font-weight: normal; }
+#secoes :focus-visible { outline-offset: -3px; }
+.sala { display: flex; align-items: center; padding-right: 5px; } .sala:nth-child(odd) { background: #e3eff5; } .sala:hover { background: #fff3cf; }
+.sala button { margin: 0; background: none; border: 0; } .sala .entrar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 6px; text-align: left; } .sala canvas { width: 52px; height: 34px; object-fit: scale-down; }
+.sala .entrar b { min-width: 24px; padding: 1px 5px; background: #8a979c; color: #fff; border-radius: 4px; font-size: 11px; text-align: center; } .sala .entrar b.gente { background: #3f8f2a; }
+.sala span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sala small { display: block; font-weight: normal; color: var(--fraco); }
+.sala .estrela { padding: 3px 6px; font-size: 17px; line-height: 1; color: #b4bcbf; } .sala .estrela[aria-pressed=true] { color: #d08a00; }
+.sala .info { width: 22px; height: 22px; padding: 0; background: var(--teal); color: #fff; border-radius: 50%; font-family: Georgia, serif; font-style: italic; }
+#criar, #dados-sala > button { padding: 9px; background: #2f7fc4; color: #fff; } #criar:hover, #dados-sala > button:hover { background: #4797db; }
+#ficha { overflow-y: auto; } #ficha > header { position: sticky; top: 0; z-index: 1; } #dados-sala, #decorar { display: grid; gap: 8px; } #decorar { border-top: 2px solid var(--chapa2); padding-top: 10px; }
+#ficha label { display: flex; align-items: center; gap: 8px; } #dados-sala label > :last-child { flex: 1; min-width: 0; margin-left: auto; max-width: 250px; } textarea { font: inherit; resize: vertical; border: 2px solid var(--linha); border-radius: 5px; padding: 5px 8px; }
+#modelos { height: min(350px, 42vh); grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); grid-auto-rows: 84px; background: #fff; border: 2px solid var(--linha); border-radius: 6px; } #modelos button { font-size: 11px; } #modelos canvas { width: 86px; height: 56px; object-fit: scale-down; }
+#separada { font-size: 11px; color: #8a3b00; }
+#excluir { align-self: start; color: #a11; }
 
 #baloes { position: fixed; inset: 0 0 56px; overflow: hidden; pointer-events: none; }
 #baloes div { position: absolute; translate: -50% -100%; background: #fff; border: 2px solid var(--linha); border-radius: 10px; padding: 3px 10px; max-width: min(320px, 80vw); width: max-content; overflow-wrap: anywhere; transition: top .15s, opacity .4s; }
-@media (max-width: 700px) { .painel { bottom: 40%; } #movel { width: auto; left: 14px; } footer { gap: 5px; padding: 0 6px; } footer button { padding: 5px 7px; font-size: 12px; } }
+@media (max-width: 700px) { .painel { bottom: 40%; } #catalogo, #inventario, #salas, #ficha { bottom: 72px; } #catalogo { flex-direction: column-reverse; max-height: none; } #compra { gap: 6px; padding: 6px 8px; font-size: 12px; } #compra input { width: 58px; } #caderno { flex: 1 1 0; } #indice { width: auto; flex: 0 0 30%; margin: 0 0 9px; border-left: 2px solid #000; border-radius: 10px; } #caderno #vitrine canvas { height: 110px; } #movel { width: auto; left: 14px; } footer { gap: 5px; padding: 0 6px; } footer button { padding: 5px 7px; font-size: 12px; } }
+@media (max-height: 640px) { #caderno #vitrine canvas { height: 100px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

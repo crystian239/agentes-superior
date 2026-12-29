@@ -70,7 +70,7 @@ export function lerMoveis(xml) {
     return [...xml.matchAll(/<furnitype id="\d+" classname="([^"]+)">(.*?)<\/furnitype>/gs)].map(m => {
         const v = k => semEntidades(m[2].match(new RegExp(`<${k}>([^<]*)</${k}>`))?.[1] ?? '');
         return {
-            classe: m[1], nome: v('name') || m[1], desc: v('description'), rev: v('revision'), cat: v('category') || 'other',
+            classe: m[1], nome: v('name') || m[1], desc: v('description'), rev: v('revision'), cat: v('category') || 'other', linha: v('furniline'),
             x: +v('xdim') || 1, y: +v('ydim') || 1, altura: +v('height') || 0,
             pisa: +v('canstandon'), senta: +v('cansiton'), deita: +v('canlayon'), empilha: +v('canputstuffon'),
             parede: +(parede >= 0 && m.index > parede),
@@ -126,14 +126,15 @@ function lerDanca(swf) {
 }
 
 let moveis, figura;
+const FORMATO = 2;   // aumente quando lerMoveis ou lerFigura mudar, para refazer os dados já salvos
 const urls = new Map();   // caminho dentro de cache/ -> URL de origem; só o que está aqui pode ser baixado
 
 async function atualizarDados() {
     const marca = path.join(DADOS, 'build.txt');
     const atual = fs.existsSync(marca) ? fs.readFileSync(marca, 'utf8') : '';
     try {
-        const build = JSON.parse(await baixar(`${API}/swfs/builds`)).data[0].name;
-        if (build !== atual) {
+        const build = JSON.parse(await baixar(`${API}/swfs/builds`)).data[0].name, versao = `${build} ${FORMATO}`;
+        if (versao !== atual) {
             console.log(`Baixando dados do client ${build}...`);
             const ler = await abrirZip(`${CDN}/packs/${build}.zip`);
             const texto = async n => (await ler(n)).toString('utf8');
@@ -142,7 +143,7 @@ async function atualizarDados() {
             const dancas = [];
             for (let i = 1; i <= 4; i++) dancas.push(lerDanca(await ler(`Dance${i}.swf`)));
             gravar(path.join(DADOS, 'dancas.json'), JSON.stringify(dancas));
-            gravar(marca, build);
+            gravar(marca, versao);
         }
     } catch (e) {
         if (!atual) throw e;
