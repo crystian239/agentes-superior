@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotel Aurora</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<canvas id="cena" aria-label="Sala isométrica: clique no chão para andar"></canvas>
+<div id="baloes" aria-hidden="true"></div>
+<header id="titulo"><strong></strong><small></small></header>
+<p id="aviso" role="status"></p>
+
+<section id="movel" class="janela" hidden aria-label="Móvel selecionado">
+  <h2></h2><p></p>
+  <div class="acoes">
+    <button data-acao="usar">Usar</button><button data-acao="girar">Girar</button>
+    <button data-acao="mover">Mover</button><button data-acao="guardar">Guardar</button>
+  </div>
+</section>
+
+<section id="catalogo" class="janela painel" hidden aria-label="Catálogo de móveis">
+  <header><h2>Catálogo</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <div class="filtros"><input type="search" id="busca" placeholder="Buscar em todos os móveis" aria-label="Buscar móveis"><select id="categoria" aria-label="Categoria"></select></div>
+  <div id="itens" class="grade"></div>
+  <p class="dica" id="total"></p>
+</section>
+
+<section id="roupas" class="janela painel" hidden aria-label="Roupas do avatar">
+  <header><h2>Visual</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <div class="espelho">
+    <canvas id="previa" width="80" height="120" aria-label="Prévia do avatar"></canvas>
+    <div><label>Nome <input id="nome" maxlength="18"></label>
+    <div class="acoes"><button id="virar">Virar</button><button id="genero"></button><button id="sortear">Sortear</button></div></div>
+  </div>
+  <nav id="tipos" aria-label="Tipo de peça"></nav>
+  <div id="cores"></div>
+  <div id="pecas" class="grade"></div>
+</section>
+
+<section id="salas" class="janela painel" hidden aria-label="Salas">
+  <header><h2>Salas</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <div id="lista-salas"></div>
+  <form id="nova-sala">
+    <h3>Nova sala</h3>
+    <label>Nome <input name="nome" maxlength="30" required></label>
+    <label>Planta <select name="planta"></select></label>
+    <button>Criar sala</button>
+  </form>
+  <div id="decorar">
+    <h3>Decorar esta sala</h3>
+    <label>Piso <input type="color" name="piso" list="pisos"></label>
+    <label>Parede <input type="color" name="parede" list="papeis"></label>
+    <label><input type="checkbox" name="xadrez"> Piso xadrez</label>
+    <label><input type="checkbox" name="trama"> Papel de parede listrado</label>
+    <!-- Cores dos pisos e papéis de parede do catálogo do Habbo -->
+    <datalist id="pisos"><option>#986500</option><option>#9fa2af</option><option>#81a2cd</option><option>#af2c56</option><option>#ce6100</option><option>#ddb386</option><option>#fee97f</option><option>#76a62d</option><option>#a2b7d3</option><option>#e2e2e2</option><option>#989865</option></datalist>
+    <datalist id="papeis"><option>#ffcc00</option><option>#ccaa00</option><option>#fbff00</option><option>#c9cc00</option><option>#cae89e</option><option>#95d137</option><option>#78a729</option><option>#9adad5</option><option>#2db3aa</option><option>#228f88</option><option>#8c8ddd</option><option>#bdbfce</option><option>#ff9191</option><option>#dfb487</option><option>#cc8434</option><option>#797f9d</option><option>#dfc7ff</option><option>#ffc8c8</option><option>#efdbc3</option><option>#ffd2a2</option><option>#ffa542</option><option>#ffea80</option><option>#ffd500</option><option>#fdff80</option><option>#a3c6dd</option><option>#438dba</option><option>#979797</option><option>#c8c8c8</option><option>#ffffff</option></datalist>
+  </div>
+</section>
+
+<footer>
+  <button data-painel="salas">Salas</button>
+  <button data-painel="catalogo">Catálogo</button>
+  <button data-painel="roupas">Visual</button>
+  <form id="fala"><input maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off"><button>Falar</button></form>
+  <button id="acenar">Acenar</button>
+  <button id="dancar">Dançar</button>
+  <button id="centralizar" title="Centralizar a câmera">Centralizar</button>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

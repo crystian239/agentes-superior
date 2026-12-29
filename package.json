@@ -1,0 +1,11 @@
+{
+  "name": "habbo-agentes",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "node --watch-path=servidor.mjs servidor.mjs",
+    "baixar-tudo": "node servidor.mjs --baixar-tudo",
+    "test": "node teste.mjs"
+  }
+}

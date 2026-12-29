@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotel Aurora</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#141c2a;color:#edf4fc;font:15px system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}header{height:68px;padding:0 24px;display:flex;align-items:center;gap:20px;background:#202d40;border-bottom:1px solid #39485b}h1{font-size:23px;margin:0;color:#f6ce88;letter-spacing:-1px}header span{color:#a5b7c9;font-size:13px}main{display:flex;flex:1;min-height:0;position:relative}aside{width:254px;background:#202d40;padding:18px;overflow:auto;border-right:1px solid #39485b}h2{font-size:15px;margin:8px 0 18px}button,input{font:inherit}button{border:1px solid #4a6076;background:#2d4156;color:#eef5ff;border-radius:9px;padding:10px;cursor:pointer;text-align:left}button:hover,button:focus-visible{background:#405c76}button.active{border-color:#f6ce88;background:#48504b}nav{display:grid;gap:8px}nav button small{display:block;color:#a9bac9;margin-top:4px}.scene{flex:1;min-width:0;position:relative;overflow:hidden;background:radial-gradient(ellipse at center,#354b61,#151e2c 75%)}canvas{display:block;width:100%;height:100%;touch-action:none}#room{position:absolute;top:20px;left:24px;pointer-events:none}#room strong{display:block;font-size:21px}#room small{color:#a5b7c9}#hint{position:absolute;bottom:18px;left:24px;background:#1a2736e8;border:1px solid #4b5b6d;border-radius:8px;padding:9px 13px;pointer-events:none}.chat{height:100px;background:#202d40;display:flex;flex-direction:column;padding:8px 18px;gap:7px;border-top:1px solid #39485b}#messages{flex:1;overflow:auto;color:#b8c9d7;font-size:13px}form{display:flex;gap:8px}input{flex:1;min-width:0;background:#101a28;color:white;border:1px solid #4a6076;border-radius:8px;padding:9px}form button{background:#e7bd77;color:#202d40;font-weight:bold;text-align:center}.colors{display:flex;gap:8px;margin:12px 0}.colors button{width:30px;height:30px;border:2px solid #81929e;padding:0}.colors button.active{outline:2px solid #f6ce88}label{font-size:13px;color:#a5b7c9}#name{width:100%;margin-top:6px}.separator{border-top:1px solid #39485b;margin:25px 0}.mobile{display:none}@media(max-width:700px){header{height:52px;padding:0 12px}header span{display:none}aside{width:0;padding:0;border:0;visibility:hidden}aside.open{position:absolute;left:0;top:0;bottom:0;width:min(245px,80vw);padding:16px;visibility:visible;z-index:3}.mobile{display:block;margin-left:auto;padding:7px 12px}#room{left:12px;top:12px}#room strong{font-size:17px}#hint{left:12px;bottom:8px;font-size:12px}.chat{height:95px}}
+</style>
+</head>
+<body>
+<header><h1>✦ Hotel Aurora</h1><span>Seu pequeno mundo, a qualquer hora.</span><button class="mobile" id="menu" aria-label="Abrir menu">☰</button></header>
+<main><aside id="sidebar"><h2>Explorar hotel</h2><nav id="rooms"></nav><div class="separator"></div><h2>Meu avatar</h2><label for="name">Nome</label><input id="name" maxlength="18" value="Visitante"><div class="colors" id="colors" aria-label="Cor da roupa"></div><label>Escolha sua roupa e explore.</label></aside><section class="scene"><canvas id="map" aria-label="Sala isométrica interativa"></canvas><div id="room"><strong></strong><small></small></div><div id="hint">Clique no chão para caminhar</div></section></main>
+<section class="chat"><div id="messages" role="log" aria-live="polite"></div><form id="chat"><input id="message" maxlength="140" placeholder="Digite uma mensagem..." aria-label="Mensagem"><button>Enviar</button></form></section>
+<script>
+const canvas=document.querySelector('#map'),ctx=canvas.getContext('2d');
+const rooms=[
+ {name:'Átrio Aurora',desc:'Lobby · ponto de encontro',floor:'#d1a47e',wall:'#78919b',items:[[1,1,'plant'],[1,4,'sofa'],[5,1,'bar'],[5,5,'plant'],[3,2,'table'],[1,5,'chair'],[2,0,'bookcase'],[6,2,'flower'],[2,3,'chair']]},
+ {name:'Jardim Lunar',desc:'Terraço · ar fresco',floor:'#8ba68b',wall:'#486d70',items:[[0,0,'plant'],[1,4,'plant'],[4,1,'plant'],[5,5,'sofa'],[2,4,'table'],[2,5,'chair'],[0,3,'flower'],[6,1,'flower'],[6,4,'plant'],[5,0,'plant']]},
+ {name:'Café do Sol',desc:'Café · relaxe e converse',floor:'#b99377',wall:'#ba8e79',items:[[0,0,'bar'],[1,4,'sofa'],[4,1,'table'],[4,4,'table'],[5,5,'plant'],[1,5,'chair'],[4,2,'chair'],[5,4,'chair'],[2,0,'bookcase'],[6,1,'flower']]}
+];
+const colors=['#e7b027','#bbe9bd','#9f2b31','#c5ede6','#75b7c7'];
+const colorIds=[66,83,73,80,81];
+const sprites={};
+for(const name of ['plant','sofa','table','bar','bookcase','chair','flower',...colorIds.flatMap(color=>[0,2,4,6].map(direction=>'avatar-'+color+'-'+direction))]){
+    const image=new Image();
+    image.src='assets/'+name+'.png';
+    sprites[name]=image;
+}
+let room=0,player={x:3,y:5,color:colors[0],facing:2,walkPhase:0},path=[],hover=null,bubble='',until=0,scale=1,ox=0,oy=0,w=0,h=0,last=0;
+const N=8;
+function point(x,y,z=0){return [ox+(x-y)*32*scale,oy+(x+y)*17*scale-z*scale]}
+function poly(points,fill,stroke){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke()}}
+function block(x,y,a,b,z,height,top,left,right){const p=(i,j,k)=>point(x+i,y+j,k);poly([p(0,b,z),p(a,b,z),p(a,b,z+height),p(0,b,z+height)],left);poly([p(a,0,z),p(a,b,z),p(a,b,z+height),p(a,0,z+height)],right);poly([p(0,0,z+height),p(a,0,z+height),p(a,b,z+height),p(0,b,z+height)],top)}
+function item(x,y,type){
+    const sprite=sprites[type];
+    if(!sprite.complete||!sprite.naturalWidth)return;
+    const [px,py]=point(x+.5,y+.5);
+    const size=Math.min(1,66/sprite.naturalWidth)*scale;
+    const width=sprite.naturalWidth*size,height=sprite.naturalHeight*size;
+    ctx.fillStyle='#14202c42';
+    ctx.beginPath();
+    ctx.ellipse(px,py+4*scale,Math.min(width*.35,23*scale),9*scale,0,0,Math.PI*2);
+    ctx.fill();
+    ctx.drawImage(sprite,px-width/2,py-height+8*scale,width,height);
+}
+function avatar(){
+    const [x,y]=point(player.x+.5,player.y+.5);
+    ctx.fillStyle='#14202c50';
+    ctx.beginPath();
+    ctx.ellipse(x,y,15*scale,5*scale,0,0,Math.PI*2);
+    ctx.fill();
+    const sprite=sprites['avatar-'+colorIds[colors.indexOf(player.color)]+'-'+player.facing];
+    if(sprite.complete&&sprite.naturalWidth){
+        ctx.save();
+        ctx.translate(Math.round(x-32*scale),Math.round(y-107*scale));
+        ctx.scale(scale,scale);
+        if(path.length){
+            // The public renderer supplies standing sprites, so animate their lower legs locally.
+            const stride=Math.sin(player.walkPhase);
+            const bob=-Math.round(Math.abs(stride)*2);
+            const split=32;
+            for(const [left,right,sign] of [[0,split,-1],[split,64,1]]){
+                const hip=sign<0?27:37;
+                ctx.save();
+                ctx.translate(hip,86+bob);
+                ctx.rotate(sign*stride*.29);
+                ctx.drawImage(sprite,left,86,right-left,24,left-hip,0,right-left,24);
+                ctx.restore();
+            }
+            ctx.drawImage(sprite,0,0,64,88,0,bob,64,88);
+        }else{
+            ctx.drawImage(sprite,0,0);
+        }
+        ctx.restore();
+    }
+    ctx.font='bold '+Math.max(11,12*scale)+'px system-ui';ctx.textAlign='center';const name=document.querySelector('#name').value.trim()||'Visitante';ctx.fillStyle='#fff';ctx.fillText(name,x,y-86*scale);if(bubble&&Date.now()<until){ctx.font='13px system-ui';const width=Math.min(w-16,ctx.measureText(bubble).width+20);ctx.fillStyle='#fff';ctx.fillRect(x-width/2,y-114*scale,width,24);ctx.fillStyle='#172432';ctx.fillText(bubble,x,y-114*scale+16,width-10)}}
+function resize(){const d=devicePixelRatio||1,r=canvas.getBoundingClientRect();w=r.width;h=r.height;canvas.width=w*d;canvas.height=h*d;ctx.setTransform(d,0,0,d,0,0);scale=Math.min(w/(N*64+48),Math.max(0.15,(h-72)/(N*34+116)),1.6);ox=w/2;oy=h/2-(N*17-52)*scale}
+function wallFace(side,a,b,low,high,color,border){
+    const p=(position,z)=>side===0?point(position,0,z):point(0,position,z);
+    poly([p(a,low),p(b,low),p(b,high),p(a,high)],color,border);
+}
+function drawWalls(r){
+    for(let side=0;side<2;side++){
+        wallFace(side,0,N,0,108,r.wall,'#34414c');
+        wallFace(side,0,N,0,12,'#48565d');
+        wallFace(side,0,N,99,108,'#b7b7a7');
+        for(let i=0;i<N;i++)wallFace(side,i+.03,i+.97,14,32,'#00000013','#ffffff15');
+        for(const pos of [1.25,4.25]){
+            wallFace(side,pos,pos+1.65,44,94,'#424f60');
+            wallFace(side,pos+.1,pos+1.55,48,90,'#9cc7d4');
+            wallFace(side,pos+.14,pos+1.51,70,90,'#a9dbe5');
+            wallFace(side,pos+.79,pos+.87,48,90,'#e1d6b9');
+            wallFace(side,pos+.1,pos+1.55,67,70,'#e1d6b9');
+        }
+    }
+}
+function draw(){
+    ctx.clearRect(0,0,w,h);
+    ctx.imageSmoothingEnabled=false;
+    const r=rooms[room];
+    block(0,0,N,N,-17,17,r.floor,'#765b52','#564c53');
+    drawWalls(r);
+    for(let x=0;x<N;x++)for(let y=0;y<N;y++){
+        const tilePoints=[point(x,y),point(x+1,y),point(x+1,y+1),point(x,y+1)];
+        poly(tilePoints,r.floor,'#382b3040');
+        if((x+y)%2===0)poly(tilePoints,'#ffffff15');
+    }
+    if(room!==1){
+        const rug=[point(2,3),point(5,3),point(5,6),point(2,6)];
+        poly(rug,room===0?'#568b8a':'#a15d4f','#d6b288');
+        poly([point(2.15,3.15),point(4.85,3.15),point(4.85,5.85),point(2.15,5.85)],'#ffffff13','#f3d6ad');
+    }
+    if(hover&&!blocked(...hover)){
+        const [x,y]=hover;
+        poly([point(x,y),point(x+1,y),point(x+1,y+1),point(x,y+1)],'#f8e8a066','#ffefb0');
+    }
+    const objects=r.items.map(a=>({depth:a[0]+a[1],paint:()=>item(...a)}));
+    objects.push({depth:player.x+player.y,paint:avatar});
+    objects.sort((a,b)=>a.depth-b.depth).forEach(o=>o.paint());
+}
+function blocked(x,y){return x<0||y<0||x>=N||y>=N||rooms[room].items.some(i=>i[0]===x&&i[1]===y)}
+function route(sx,sy,tx,ty){if(blocked(tx,ty))return [];const q=[[sx,sy,[]]],seen=new Set([sx+','+sy]);for(const [x,y,p] of q){if(x===tx&&y===ty)return p;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const a=x+dx,b=y+dy,k=a+','+b;if(!blocked(a,b)&&!seen.has(k)){seen.add(k);q.push([a,b,[...p,[a,b]]])}}}return []}
+function tile(e){const rect=canvas.getBoundingClientRect(),a=(e.clientX-rect.left-ox)/(32*scale),b=(e.clientY-rect.top-oy)/(17*scale);return [Math.floor((a+b)/2),Math.floor((b-a)/2)]}
+canvas.onpointermove=e=>{hover=tile(e)};canvas.onpointerleave=()=>hover=null;canvas.onclick=e=>{const [x,y]=tile(e);if(blocked(x,y)){const furniture=rooms[room].items.find(i=>i[0]===x&&i[1]===y);if(furniture){const labels={plant:'Uma planta bem cuidada.',sofa:'Uma poltrona confortável.',bar:'Bem-vindo ao balcão!',table:'Uma mesa com café.',chair:'Uma cadeira.',bookcase:'Uma estante de livros.',flower:'Uma flor para alegrar a sala.'};say(labels[furniture[2]],'Hotel')}return}const current=[Math.round(player.x),Math.round(player.y)];path=route(...current,x,y);};
+function animate(t){const dt=Math.min((t-last)/1000,.05);last=t;if(path.length){const [x,y]=path[0],dx=x-player.x,dy=y-player.y,d=Math.hypot(dx,dy),step=dt*4;player.walkPhase+=Math.min(step,d)*Math.PI*2;if(d>0)player.facing=Math.abs(dx)>Math.abs(dy)?(dx>0?2:6):(dy>0?4:0);if(d<=step){player.x=x;player.y=y;path.shift()}else{player.x+=dx/d*step;player.y+=dy/d*step}}draw();requestAnimationFrame(animate)}
+function say(message,name){const line=document.createElement('div');line.textContent=name+' · '+message;const log=document.querySelector('#messages');log.append(line);log.scrollTop=log.scrollHeight}
+function enter(i){room=i;player.x=3;player.y=5;player.walkPhase=0;path=[];hover=null;document.querySelector('#room strong').textContent=rooms[i].name;document.querySelector('#room small').textContent=rooms[i].desc;document.querySelectorAll('#rooms button').forEach((b,j)=>b.classList.toggle('active',i===j));document.querySelector('#sidebar').classList.remove('open');say('Você entrou em '+rooms[i].name+'.','Hotel')}
+rooms.forEach((r,i)=>{const b=document.createElement('button');b.textContent=r.name;const small=document.createElement('small');small.textContent=r.desc;b.append(small);b.onclick=()=>enter(i);document.querySelector('#rooms').append(b)});
+colors.forEach((c,i)=>{const b=document.createElement('button');b.style.background=c;b.classList.toggle('active',i===0);b.setAttribute('aria-label','Cor '+(i+1));b.onclick=()=>{player.color=c;document.querySelectorAll('#colors button').forEach(n=>n.classList.toggle('active',n===b))};document.querySelector('#colors').append(b)});
+document.querySelector('#menu').onclick=()=>document.querySelector('#sidebar').classList.toggle('open');
+document.querySelector('#chat').onsubmit=e=>{e.preventDefault();const input=document.querySelector('#message'),m=input.value.trim();if(!m)return;say(m,document.querySelector('#name').value.trim()||'Visitante');bubble=m;until=Date.now()+4500;input.value=''};
+console.assert(route(3,5,3,5).length===0);console.assert(route(3,5,0,0).length===10);console.assert(route(3,5,1,1).length===0);
+window.addEventListener('resize',resize);resize();enter(0);requestAnimationFrame(animate);
+</script>
+</body></html>

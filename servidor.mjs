@@ -1,0 +1,247 @@
+// Servidor do motor: entrega a pasta publico/ e os assets do HabboAssets, com cópia permanente em cache/.
+//   node servidor.mjs                 abre em http://127.0.0.1:3000
+//   node servidor.mjs --baixar-tudo   copia o catálogo inteiro para cache/ e sai (pode interromper e repetir)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { pathToFileURL } from 'node:url';
+
+const RAIZ = import.meta.dirname;
+const PUBLICO = path.join(RAIZ, 'publico');
+const CACHE = path.join(RAIZ, 'cache');
+const DADOS = path.join(CACHE, 'dados');
+const API = 'https://www.habboassets.com/api/v2';
+const CDN = 'https://cdn.habboassets.com';
+
+async function baixar(url, opcoes = {}) {
+    for (let tentativa = 1; ; tentativa++) {
+        try {
+            const r = await fetch(url, { ...opcoes, signal: AbortSignal.timeout(60_000) });
+            if (r.ok) return Buffer.from(await r.arrayBuffer());
+            await r.body?.cancel();
+            if (r.status < 500 && r.status !== 429) throw Object.assign(new Error(`${r.status} ${url}`), { status: r.status });
+            if (tentativa === 4) throw new Error(`${r.status} ${url}`);
+        } catch (e) {
+            if (e.status || tentativa === 4) throw e;
+        }
+        await new Promise(ok => setTimeout(ok, 1000 * 2 ** tentativa));
+    }
+}
+
+function gravar(arquivo, dados) {
+    fs.mkdirSync(path.dirname(arquivo), { recursive: true });
+    const parcial = `${arquivo}.${process.pid}.parcial`;
+    fs.writeFileSync(parcial, dados);
+    fs.renameSync(parcial, arquivo);
+}
+
+// ---------- Dados do jogo: lidos de dentro do zip do client, por partes (~2 MB em vez de 77 MB)
+
+async function abrirZip(url) {
+    const faixa = (a, b) => baixar(url, { headers: { Range: `bytes=${a}-${b}` } });
+    const tamanho = +(await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(20_000) })).headers.get('content-length');
+    const fim = await faixa(Math.max(0, tamanho - 65_557), tamanho - 1);
+    const e = fim.lastIndexOf(Buffer.from('PK\x05\x06', 'latin1'));
+    if (e < 0) throw new Error('Pacote do client inválido');
+    const indice = await faixa(fim.readUInt32LE(e + 16), fim.readUInt32LE(e + 16) + fim.readUInt32LE(e + 12) - 1);
+    const entradas = {};
+    for (let p = 0; p < indice.length;) {
+        const nome = indice.readUInt16LE(p + 28);
+        entradas[path.posix.basename(indice.toString('utf8', p + 46, p + 46 + nome))] =
+            { metodo: indice.readUInt16LE(p + 10), tamanho: indice.readUInt32LE(p + 20), inicio: indice.readUInt32LE(p + 42) };
+        p += 46 + nome + indice.readUInt16LE(p + 30) + indice.readUInt16LE(p + 32);
+    }
+    return async nome => {
+        const { metodo, tamanho, inicio } = entradas[nome] ?? (() => { throw new Error(`${nome} não está no pacote`); })();
+        const b = await faixa(inicio, inicio + 30 + 1024 + tamanho);
+        const corpo = 30 + b.readUInt16LE(26) + b.readUInt16LE(28);
+        const dados = b.subarray(corpo, corpo + tamanho);
+        return metodo ? zlib.inflateRawSync(dados) : dados;
+    };
+}
+
+const atributos = texto => Object.fromEntries([...texto.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
+const semEntidades = t => t.replace(/&(amp|lt|gt|quot|apos|#\d+);/g, (_, e) =>
+    ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[e] ?? String.fromCodePoint(+e.slice(1)));
+
+export function lerMoveis(xml) {
+    const parede = xml.indexOf('<wallitemtypes>');
+    return [...xml.matchAll(/<furnitype id="\d+" classname="([^"]+)">(.*?)<\/furnitype>/gs)].map(m => {
+        const v = k => semEntidades(m[2].match(new RegExp(`<${k}>([^<]*)</${k}>`))?.[1] ?? '');
+        return {
+            classe: m[1], nome: v('name') || m[1], desc: v('description'), rev: v('revision'), cat: v('category') || 'other',
+            x: +v('xdim') || 1, y: +v('ydim') || 1, altura: +v('height') || 0,
+            pisa: +v('canstandon'), senta: +v('cansiton'), deita: +v('canlayon'), empilha: +v('canputstuffon'),
+            parede: +(parede >= 0 && m.index > parede),
+        };
+    });
+}
+
+export function lerFigura(figuredata, figuremap) {
+    const cores = {}, tipos = {}, partes = {}, revisoes = {};
+    for (const p of figuredata.matchAll(/<palette id="(\d+)">(.*?)<\/palette>/gs))
+        cores[p[1]] = [...p[2].matchAll(/<color ([^>]*)>(\w+)</g)].map(c => {
+            const a = atributos(c[1]);
+            return { id: +a.id, hex: c[2], livre: a.selectable === '1' };
+        });
+    for (const t of figuredata.matchAll(/<settype ([^>]*)>(.*?)<\/settype>/gs)) {
+        const a = atributos(t[1]);
+        tipos[a.type] = {
+            paleta: a.paletteid,
+            conjuntos: [...t[2].matchAll(/<set ([^>]*?)(?:\/>|>(.*?)<\/set>)/gs)].map(s => {
+                const c = atributos(s[1]);
+                return {
+                    id: +c.id, genero: c.gender, livre: c.selectable === '1',
+                    partes: [...(s[2] ?? '').matchAll(/<part ([^>]*)\/>/g)].map(p => atributos(p[1])).sort((p, q) => p.index - q.index)
+                        .map(p => ({ id: +p.id, tipo: p.type, cor: p.colorable === '1' ? +p.colorindex : 0 })),
+                    esconde: [...(s[2] ?? '').matchAll(/<layer parttype="(\w+)"/g)].map(l => l[1]),
+                };
+            }),
+        };
+    }
+    for (const l of figuremap.matchAll(/<lib id="([^"]+)" revision="(\d+)">(.*?)<\/lib>/gs)) {
+        revisoes[l[1]] = l[2];
+        for (const p of l[3].matchAll(/<part ([^>]*)\/>/g)) { const a = atributos(p[1]); partes[`${a.type}:${a.id}`] ??= l[1]; }
+    }
+    return { cores, tipos, partes, revisoes };
+}
+
+// As danças são XML embutido (tag 87) em um SWF.
+function lerDanca(swf) {
+    const b = swf.toString('latin1', 0, 3) === 'CWS' ? zlib.inflateSync(swf.subarray(8)) : swf.subarray(8);
+    for (let p = Math.ceil((5 + (b[0] >> 3) * 4) / 8) + 4; p < b.length;) {
+        const cab = b.readUInt16LE(p); p += 2;
+        let n = cab & 63;
+        if (n === 63) { n = b.readUInt32LE(p); p += 4; }
+        const xml = cab >> 6 === 87 ? b.toString('utf8', p + 6, p + n) : '';
+        if (xml.includes('<animation')) return [...xml.matchAll(/<frame>(.*?)<\/frame>/gs)].map(q =>
+            Object.fromEntries([...q[1].matchAll(/<bodypart ([^>]*)>/g)].map(m => {
+                const a = atributos(m[1]);
+                return [a.id, { acao: a.action, quadro: +a.frame || 0, dx: +a.dx || 0, dy: +a.dy || 0, dd: +a.dd || 0 }];
+            })));
+        p += n;
+    }
+    throw new Error('SWF de dança sem animação');
+}
+
+let moveis, figura;
+const urls = new Map();   // caminho dentro de cache/ -> URL de origem; só o que está aqui pode ser baixado
+
+async function atualizarDados() {
+    const marca = path.join(DADOS, 'build.txt');
+    const atual = fs.existsSync(marca) ? fs.readFileSync(marca, 'utf8') : '';
+    try {
+        const build = JSON.parse(await baixar(`${API}/swfs/builds`)).data[0].name;
+        if (build !== atual) {
+            console.log(`Baixando dados do client ${build}...`);
+            const ler = await abrirZip(`${CDN}/packs/${build}.zip`);
+            const texto = async n => (await ler(n)).toString('utf8');
+            gravar(path.join(DADOS, 'moveis.json'), JSON.stringify(lerMoveis(await texto('furnidata_xml.xml'))));
+            gravar(path.join(DADOS, 'figura.json'), JSON.stringify(lerFigura(await texto('figuredata.xml'), await texto('figuremap.xml'))));
+            const dancas = [];
+            for (let i = 1; i <= 4; i++) dancas.push(lerDanca(await ler(`Dance${i}.swf`)));
+            gravar(path.join(DADOS, 'dancas.json'), JSON.stringify(dancas));
+            gravar(marca, build);
+        }
+    } catch (e) {
+        if (!atual) throw e;
+        console.warn(`HabboAssets indisponível (${e.message}); usando a cópia local.`);
+    }
+    moveis = JSON.parse(fs.readFileSync(path.join(DADOS, 'moveis.json'), 'utf8'));
+    figura = JSON.parse(fs.readFileSync(path.join(DADOS, 'figura.json'), 'utf8'));
+    urls.clear();
+    // Os nomes vêm da internet e viram caminho no disco.
+    const registrar = (pasta, nome, url) => { if (/^[\w\-. ]+$/.test(nome)) urls.set(`${pasta}/${nome}`, url); };
+    for (const { classe, rev } of moveis) {
+        const base = classe.split('*')[0], icone = `${classe.replace('*', '_')}_icon.png`;
+        registrar('furni', `${base}.nitro`, `${CDN}/derived/furni/${rev}/${base}/${base}.nitro`);
+        registrar('icones', icone, `${CDN}/images.habbo.com/dcr/hof_furni/${rev}/${icone}`);
+    }
+    for (const [lib, rev] of Object.entries(figura.revisoes))
+        registrar('roupas', `${lib}.nitro`, `${CDN}/derived/clothing/${lib}/${rev}/${lib}.nitro`);
+    for (const { conjuntos } of Object.values(figura.tipos)) for (const c of conjuntos) {
+        const lib = c.livre && c.partes.map(p => figura.partes[`${p.tipo}:${p.id}`]).find(Boolean);
+        if (lib) registrar('previas', `${c.id}.png`, `${CDN}/derived/clothing/${lib}/${figura.revisoes[lib]}/set_${c.id}.png`);
+    }
+}
+
+// ---------- Cache
+
+// A revisão entra no nome em disco: quando o Habbo troca um asset, a versão nova é baixada.
+export function arquivoLocal(chave, url) {
+    const rev = url.match(/\/(\d+)\//)?.[1] ?? '0';
+    const { dir, name, ext } = path.posix.parse(chave);
+    // Há nomes que só diferem em maiúsculas (shirt_f_x e shirt_F_x) e o Windows não os separa.
+    const caixa = [...name].map((c, i) => c !== c.toLowerCase() ? i.toString(36) : '').filter(Boolean).join('-');
+    return path.join(CACHE, dir, `${name}@${rev}${caixa && `~${caixa}`}${ext}`);
+}
+
+const emCurso = new Map();
+async function obter(chave) {
+    const url = urls.get(chave);
+    if (!url) throw Object.assign(new Error('Asset desconhecido'), { status: 404 });
+    const arquivo = arquivoLocal(chave, url);
+    if (fs.existsSync(arquivo)) return arquivo;
+    if (!emCurso.has(arquivo)) emCurso.set(arquivo, baixar(url)
+        .then(d => { gravar(arquivo, d); return arquivo; })
+        .finally(() => emCurso.delete(arquivo)));
+    return emCurso.get(arquivo);
+}
+
+async function baixarTudo() {
+    const fila = [...urls.keys()].filter(c => !fs.existsSync(arquivoLocal(c, urls.get(c))));
+    const total = fila.length, falhas = [];
+    let feitos = 0;
+    console.log(`${urls.size} arquivos no catálogo, ${total} para baixar.`);
+    await Promise.all(Array.from({ length: 16 }, async () => {
+        for (let chave; (chave = fila.pop());) {
+            try { await obter(chave); } catch (e) { falhas.push(`${chave}\t${e.message}`); }
+            if (++feitos % 500 === 0 || feitos === total) console.log(`${feitos}/${total} (${falhas.length} falhas)`);
+        }
+    }));
+    gravar(path.join(CACHE, 'falhas.txt'), falhas.sort().join('\n'));
+    console.log(`Pronto. ${total - falhas.length} baixados, ${falhas.length} sem arquivo na origem ou com erro (cache/falhas.txt).`);
+}
+
+// ---------- HTTP
+
+const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.nitro': 'application/octet-stream' };
+
+async function atender(req, res) {
+    let caminho;
+    try { caminho = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
+    try {
+        let arquivo;
+        if (caminho.startsWith('/assets/')) arquivo = await obter(caminho.slice(8));
+        else if (/^\/dados\/(moveis|figura|dancas)\.json$/.test(caminho)) arquivo = path.join(DADOS, path.basename(caminho));
+        else {
+            arquivo = path.join(PUBLICO, caminho === '/' ? 'index.html' : caminho);
+            if (!arquivo.startsWith(PUBLICO + path.sep)) throw Object.assign(new Error('Fora da pasta'), { status: 404 });
+        }
+        const dados = await fs.promises.readFile(arquivo);
+        const tipo = TIPOS[path.extname(arquivo)] ?? 'application/octet-stream';
+        res.writeHead(200, {
+            'Content-Type': /text|json/.test(tipo) ? `${tipo}; charset=utf-8` : tipo,
+            'Cache-Control': caminho.startsWith('/assets/') ? 'max-age=86400' : 'no-cache',
+        }).end(dados);
+    } catch (e) {
+        const status = e.status === 404 || e.code === 'ENOENT' || e.code === 'EISDIR' ? 404 : 502;
+        if (status === 502) console.warn(e.message);
+        res.writeHead(status).end();
+    }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+    await atualizarDados();
+    if (process.argv.includes('--baixar-tudo')) await baixarTudo();
+    else {
+        const porta = +process.env.PORT || 3000;
+        http.createServer(atender)
+            .on('error', e => {
+                console.error(e.code === 'EADDRINUSE' ? `A porta ${porta} já está em uso: feche o outro servidor ou defina a variável PORT.` : e);
+                process.exit(1);
+            })
+            .listen(porta, '127.0.0.1', () => console.log(`Motor em http://127.0.0.1:${porta}`));
+    }
+}

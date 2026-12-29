@@ -1,0 +1,51 @@
+:root { --fundo: #000; --chapa: #e9e6dc; --chapa2: #d4cfc0; --tinta: #1b2a30; --linha: #14232a; --teal: #2f7f86; --mostarda: #f0b429; --fraco: #56666c; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--fundo); color: var(--tinta); font: 13px/1.4 Verdana, "DejaVu Sans", sans-serif; }
+#cena { position: fixed; inset: 0 0 56px; width: 100%; height: calc(100% - 56px); touch-action: none; cursor: pointer; }
+#cena:focus-visible { outline: 2px solid var(--mostarda); outline-offset: -2px; }
+h2, h3, p { margin: 0; } h2 { font-size: 14px; } h3 { font-size: 13px; }
+button, input, select { font: inherit; color: inherit; }
+button { background: var(--chapa); border: 2px solid var(--linha); border-bottom-width: 4px; border-radius: 6px; padding: 5px 11px; font-weight: bold; cursor: pointer; }
+button:hover { background: #fff; } button:active { border-bottom-width: 2px; margin-top: 2px; }
+button[aria-pressed=true], button[aria-expanded=true] { background: var(--mostarda); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--mostarda); outline-offset: 1px; }
+input:not([type=color], [type=checkbox]), select { background: #fff; border: 2px solid var(--linha); border-radius: 5px; padding: 5px 8px; min-width: 0; }
+
+#titulo { position: fixed; top: 14px; left: 18px; color: #fff; pointer-events: none; text-shadow: 0 1px 0 #000; }
+#titulo strong { display: block; font-size: 17px; } #titulo small { color: #a9c0c4; font-size: 12px; }
+#aviso { position: fixed; top: 16px; left: 50%; translate: -50%; background: var(--linha); color: #fff; padding: 7px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+#aviso.visivel { opacity: 1; }
+
+footer { position: fixed; inset: auto 0 0; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--teal); border-top: 3px solid var(--linha); overflow-x: auto; }
+footer button { white-space: nowrap; flex: none; }
+#fala { flex: 1; display: flex; gap: 6px; min-width: 180px; max-width: 560px; margin: 0 auto; } #fala input { flex: 1; }
+
+.janela { position: fixed; background: var(--chapa); border: 2px solid var(--linha); border-radius: 9px; box-shadow: 0 4px 0 #0006; }
+.painel { top: 14px; right: 14px; bottom: 72px; width: min(372px, calc(100vw - 28px)); display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; overflow: hidden; }
+.painel > header { display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; padding: 8px 12px; background: var(--teal); color: #fff; border-radius: 6px 6px 0 0; }
+.fechar { color: var(--tinta); padding: 0 8px; }
+.filtros { display: flex; gap: 6px; } .filtros input { flex: 1; } .filtros select { width: 130px; }
+.grade { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); grid-auto-rows: 62px; gap: 5px; align-content: start; padding: 3px; }
+.grade button { padding: 2px; border-width: 2px; background: var(--chapa2); display: grid; place-items: center; overflow: hidden; font-size: 9px; font-weight: normal; line-height: 1.15; overflow-wrap: anywhere; }
+.grade button:active { margin: 0; } .grade button:hover { background: #fff; } .grade button[aria-pressed=true] { background: var(--mostarda); }
+.grade img { max-width: 100%; max-height: 54px; image-rendering: pixelated; }
+.grade .mais { grid-column: 1 / -1; font-size: 12px; font-weight: bold; }
+.dica { color: var(--fraco); font-size: 11px; }
+.acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+#movel { right: 14px; bottom: 72px; width: 280px; padding: 12px; max-width: calc(100vw - 28px); } #movel p { color: var(--fraco); font-size: 12px; }
+.espelho { display: flex; gap: 12px; align-items: center; } #previa { width: 80px; height: 120px; background: #7fa3a8; border: 2px solid var(--linha); border-radius: 6px; image-rendering: pixelated; }
+.espelho input { width: 100%; }
+#tipos { display: flex; flex-wrap: wrap; gap: 4px; } #tipos button { padding: 2px 7px; font-size: 11px; border-bottom-width: 2px; }
+#cores { display: grid; gap: 5px; } #cores > div { display: flex; flex-wrap: wrap; gap: 2px; max-height: 62px; overflow-y: auto; padding: 3px; }
+#cores button { width: 19px; height: 19px; padding: 0; border-width: 1px; border-radius: 3px; } #cores button:active { margin: 0; } #cores button[aria-pressed=true] { outline: 3px solid var(--linha); outline-offset: -1px; }
+#salas { overflow-y: auto; } #salas form, #decorar { display: grid; gap: 8px; border-top: 2px solid var(--chapa2); padding-top: 10px; }
+#salas label { display: flex; align-items: center; gap: 8px; } #salas label input:not([type]), #salas select { flex: 1; }
+.sala { display: flex; gap: 6px; margin-bottom: 6px; } .sala button:first-child { flex: 1; text-align: left; } .sala small { display: block; font-weight: normal; }
+
+#baloes { position: fixed; inset: 0 0 56px; overflow: hidden; pointer-events: none; }
+#baloes div { position: absolute; translate: -50% -100%; background: #fff; border: 2px solid var(--linha); border-radius: 10px; padding: 3px 10px; max-width: min(320px, 80vw); width: max-content; overflow-wrap: anywhere; transition: top .15s, opacity .4s; }
+@media (max-width: 700px) { .painel { bottom: 40%; } #movel { width: auto; left: 14px; } footer { gap: 5px; padding: 0 6px; } footer button { padding: 5px 7px; font-size: 12px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
