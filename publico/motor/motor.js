@@ -1,6 +1,7 @@
 import { tela } from './nitro.js';
 import { Mobi, QPS } from './mobi.js';
 import { TELA } from './avatar.js';
+import { infoItemMao } from './itens-mao.js';
 export { PLACAS } from './avatar.js';
 import { direcaoPara, COLCHAO } from './sala.js';
 
@@ -16,8 +17,40 @@ const PROF_ASSENTO = 1000 * PROF_CAMADA;
 
 // Centro da casa (x, y) na altura z, em pixels do mundo.
 export const noMundo = (x, y, z = 0) => [(x - y) * 32, (x + y) * 16 - z * 32];
+export const atalhoMobi = e => e.altKey ? 'mover' : e.ctrlKey || e.metaKey ? 'guardar' : e.shiftKey ? 'girar' : null;
 const profundidade = (x, y, z) => (x + y) * PROF_CASA + z * PROF_Z;
 export const profSentado = (m, x, y) => profundidade(m.x, m.y, m.z) + (x + y - m.x - m.y) * PROF_ASSENTO + PROF_PE;
+
+// Profundidade ajustada para evitar z-fighting em tapetes e melhorar sobreposição de mobis maiores.
+export function profundidadeMobi(m, info, x = m.x, y = m.y, z = m.z) {
+    const prof = profundidade(x, y, z);
+    if (!info) return prof;
+    if (info.pisa && info.altura <= .1) return prof - 30;
+    if (!info.senta && !info.deita) {
+        const [w, h] = m.dir % 4 === 2 ? [info.y, info.x] : [info.x, info.y];
+        if (w > 1 || h > 1) {
+            let bias = ((w - 1) + (h - 1)) * .5 * PROF_CASA;
+            if (info.empilha) bias = Math.min(bias, Math.max(0, info.altura * PROF_Z - 40));
+            return prof + bias;
+        }
+    }
+    return prof;
+}
+
+export const noQuadro = (p, vis) => p.x + p.w >= vis.x0 && p.x <= vis.x1 && p.y + p.h >= vis.y0 && p.y <= vis.y1;
+
+const cacheMascotes = new Map();
+function obterCanvasMascote(a) {
+    const esp = a.especie || 'cachorro', cor = a.corPet || '#c58b4e', espelho = a.dir >= 4 && a.dir <= 6 ? -1 : 1;
+    const chave = `${esp}|${cor}|${espelho}|${!!a.noChao}|${!!a.dormindo}`;
+    if (!cacheMascotes.has(chave)) {
+        const c = tela(64, 64);
+        desenharMascote(c.getContext('2d'), a, 32, 54);
+        if (cacheMascotes.size >= 128) cacheMascotes.delete(cacheMascotes.keys().next().value);
+        cacheMascotes.set(chave, c);
+    }
+    return cacheMascotes.get(chave);
+}
 
 const tom = (hex, f) => `rgb(${[1, 3, 5].map(i => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * f))).join()})`;
 
@@ -83,6 +116,126 @@ function desenharGesto(ctx, a, x, y, tempo, reduzir) {
     ctx.restore();
 }
 
+function desenharEfeitoAvatar(ctx, a, x, y, tempo, reduzir) {
+    const t = reduzir ? 0 : tempo, id = a.efeitoId;
+    ctx.save();
+    if (id === 1) { // Holofote
+        const g = ctx.createLinearGradient(x, y - 140, x, y + 6);
+        g.addColorStop(0, 'rgba(255,244,179,.08)');
+        g.addColorStop(1, 'rgba(255,244,179,.38)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(x - 14, y - 140); ctx.lineTo(x + 14, y - 140); ctx.lineTo(x + 28, y + 4); ctx.lineTo(x - 28, y + 4); ctx.closePath(); ctx.fill();
+    } else if (id === 2 || id === 14) { // Hoverboard azul / Prancha dourada
+        ctx.fillStyle = id === 14 ? '#e5b228' : '#3a9fe8';
+        ctx.fillRect(x - 18, y - 4, 36, 6);
+        ctx.fillStyle = '#fff9'; ctx.fillRect(x - 12, y - 3, 24, 2);
+    } else if (id === 3) { // Disco voador
+        ctx.fillStyle = '#8fa4b8'; ctx.fillRect(x - 22, y - 6, 44, 7);
+        ctx.fillStyle = '#73f5ff'; ctx.fillRect(x - 14, y - 9, 28, 3);
+    } else if (id === 12) { // Gelo
+        ctx.fillStyle = 'rgba(130,220,255,.38)'; ctx.strokeStyle = '#d4f6ff';
+        ctx.fillRect(x - 16, y - 78, 32, 80); ctx.strokeRect(x - 16, y - 78, 32, 80);
+    } else if (id === 15) { // Escudo azul
+        ctx.strokeStyle = '#47a8ff'; ctx.fillStyle = 'rgba(71,168,255,.16)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(x, y - 44, 22, 46, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (id === 17) { // Arco-íris
+        ['#ff4d4d', '#ffaa22', '#ffef4d', '#4dd45a', '#4da6ff', '#a855f7'].forEach((cor, i) => {
+            ctx.strokeStyle = cor; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(x, y - 34, 22 + i * 2, Math.PI, 0); ctx.stroke();
+        });
+    } else if (id !== 13) { // Partículas (Centelha, Tocha, Jetpack, Borboletas, Vagalumes, Corações, Moscas, Raio, Fogo)
+        const cor = { 4: '#ffe066', 5: '#ff8a24', 6: '#ff6d3d', 7: '#ff9ce6', 8: '#e3ff70', 9: '#ff4f7a', 10: '#333', 11: '#49ff68', 16: '#ff5222' }[id] ?? '#ffe066';
+        ctx.fillStyle = cor;
+        for (let i = 0; i < 4; i++) {
+            const ang = t * 3 + i * Math.PI / 2;
+            const px = Math.round(x + Math.cos(ang) * 18);
+            const py = Math.round(y - 46 + Math.sin(ang * 1.4) * 20);
+            ctx.fillRect(px - 2, py - 2, 4, 4);
+        }
+    }
+    ctx.restore();
+}
+
+function desenharItemMao(ctx, a, x, y) {
+    const info = infoItemMao(a.handitem);
+    if (!info) return;
+    const lado = [1, 1, 1, 0, -1, -1, -1, 0][a.dir] || 1;
+    const hx = Math.round(x + lado * 13), hy = Math.round(y - (a.bebendo > 0 ? 18 : 0));
+    ctx.save();
+    if (info.tipo === 'flor') {
+        ctx.fillStyle = '#2d8a3e'; ctx.fillRect(hx - 1, hy - 2, 2, 9);
+        ctx.fillStyle = info.cor; ctx.fillRect(hx - 4, hy - 9, 8, 8);
+        ctx.fillStyle = '#ffef99'; ctx.fillRect(hx - 1, hy - 6, 2, 2);
+    } else if (info.tipo === 'casquinha') {
+        ctx.fillStyle = '#d49a6a'; ctx.fillRect(hx - 3, hy - 1, 6, 7);
+        ctx.fillStyle = info.cor; ctx.fillRect(hx - 4, hy - 8, 8, 8);
+        ctx.fillStyle = '#fff9'; ctx.fillRect(hx - 2, hy - 7, 2, 3);
+    } else if (info.tipo === 'garrafa') {
+        ctx.fillStyle = '#14232a'; ctx.fillRect(hx - 4, hy - 8, 8, 13); ctx.fillRect(hx - 2, hy - 12, 4, 4);
+        ctx.fillStyle = info.cor; ctx.fillRect(hx - 3, hy - 7, 6, 11); ctx.fillRect(hx - 1, hy - 11, 2, 4);
+        ctx.fillStyle = '#fff9'; ctx.fillRect(hx - 2, hy - 5, 1, 6);
+    } else if (info.tipo === 'comida') {
+        ctx.fillStyle = '#14232a'; ctx.fillRect(hx - 6, hy - 5, 12, 9);
+        ctx.fillStyle = info.cor; ctx.fillRect(hx - 5, hy - 4, 10, 7);
+        ctx.fillStyle = '#fff7'; ctx.fillRect(hx - 4, hy - 3, 4, 2);
+    } else if (info.tipo === 'camera') {
+        ctx.fillStyle = '#14232a'; ctx.fillRect(hx - 6, hy - 5, 12, 9);
+        ctx.fillStyle = '#444'; ctx.fillRect(hx - 5, hy - 4, 10, 7);
+        ctx.fillStyle = '#9be7ff'; ctx.fillRect(hx - 2, hy - 2, 4, 4);
+    } else if (info.tipo === 'pocao') {
+        ctx.fillStyle = '#14232a'; ctx.fillRect(hx - 4, hy - 4, 8, 9); ctx.fillRect(hx - 2, hy - 9, 4, 5);
+        ctx.fillStyle = info.cor; ctx.fillRect(hx - 3, hy - 3, 6, 7);
+        ctx.fillStyle = '#fff9'; ctx.fillRect(hx - 2, hy - 2, 2, 3);
+    } else {
+        ctx.fillStyle = '#14232a'; ctx.fillRect(hx - 5, hy - 8, 10, 12);
+        ctx.fillStyle = info.cor; ctx.fillRect(hx - 4, hy - 7, 8, 10);
+        ctx.fillStyle = '#fff9'; ctx.fillRect(hx - 3, hy - 6, 2, 5);
+    }
+    ctx.restore();
+}
+
+function desenharMascote(ctx, a, x, y) {
+    const cor = a.corPet || '#c58b4e', esp = a.especie || 'cachorro';
+    const px = Math.round(x), py = Math.round(y + (a.noChao ? 6 : 0));
+    const espelho = a.dir >= 4 && a.dir <= 6 ? -1 : 1;
+    ctx.save();
+    ctx.translate(px, py); ctx.scale(espelho, 1);
+    ctx.fillStyle = '#0003'; ctx.fillRect(-13, -3, 26, 6);
+    if (esp === 'pinguim') {
+        ctx.fillStyle = cor; ctx.fillRect(-9, -28, 18, 24);
+        ctx.fillStyle = '#f5f5f5'; ctx.fillRect(-6, -20, 12, 14);
+        ctx.fillStyle = '#ff9900'; ctx.fillRect(6, -22, 6, 4); ctx.fillRect(-7, -4, 6, 4); ctx.fillRect(2, -4, 6, 4);
+    } else if (esp === 'coelho') {
+        ctx.fillStyle = cor; ctx.fillRect(-9, -18, 18, 15); ctx.fillRect(-7, -30, 5, 13); ctx.fillRect(2, -30, 5, 13);
+        ctx.fillStyle = '#f2a6b3'; ctx.fillRect(-6, -28, 3, 9); ctx.fillRect(3, -28, 3, 9);
+    } else if (esp === 'dragao') {
+        ctx.fillStyle = cor; ctx.fillRect(-12, -22, 24, 18); ctx.fillRect(4, -32, 12, 12); ctx.fillRect(-18, -14, 7, 5);
+        ctx.fillStyle = '#ffae34'; ctx.fillRect(-10, -28, 10, 8); ctx.fillRect(14, -27, 4, 3);
+    } else if (esp === 'gato') {
+        ctx.fillStyle = cor; ctx.fillRect(-10, -18, 20, 14); ctx.fillRect(2, -28, 11, 11); ctx.fillRect(-16, -24, 5, 12);
+        ctx.fillRect(2, -33, 4, 5); ctx.fillRect(9, -33, 4, 5);
+    } else {
+        ctx.fillStyle = cor; ctx.fillRect(-12, -19, 24, 15); ctx.fillRect(3, -30, 12, 12); ctx.fillRect(-17, -19, 6, 4);
+        ctx.fillStyle = '#5a3825'; ctx.fillRect(1, -28, 4, 9); ctx.fillRect(13, -23, 3, 3);
+    }
+    ctx.fillStyle = a.dormindo ? '#333' : '#111';
+    ctx.fillRect(6, esp === 'pinguim' ? -24 : -26, 3, a.dormindo ? 1 : 3);
+    ctx.restore();
+}
+
+function desenharEtiqueta(ctx, a, x, y) {
+    const txt = a.tipo === 'visitante' ? a.nome : `[${a.tipo === 'pet' ? 'PET' : 'BOT'}] ${a.nome}`;
+    ctx.save();
+    ctx.font = 'bold 10px Verdana';
+    const w = Math.ceil(ctx.measureText(txt).width) + 8;
+    ctx.fillStyle = a.tipo === 'pet' ? '#4a3520d8' : a.tipo === 'visitante' ? '#1c5a63d8' : '#183847d8';
+    ctx.fillRect(Math.round(x - w / 2), Math.round(y - 12), w, 14);
+    ctx.strokeStyle = '#fff6'; ctx.strokeRect(Math.round(x - w / 2), Math.round(y - 12), w, 14);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(txt, Math.round(x), Math.round(y - 5));
+    ctx.restore();
+}
+
 export function quadroGiro(dir, anterior, segundos) {
     const t = segundos / .2;
     if (t >= 1) return { dir, dx: 0, dy: 0 };
@@ -122,7 +275,14 @@ function realce(imagem) {
 export class Motor {
     #giros = new WeakMap();
     #deslizes = new WeakMap();   // móvel ou avatar -> de onde vem, em quanto tempo e com que curva
+    #hoverCache = null;
     aparencias = new WeakMap();  // móvel -> { alfa, atravessa, cor, forca } postos pelo WIRED
+    cliques = new WeakMap();     // móvel -> { modo, semSelecao, semUso } postos por wf_act_click_conf
+    posicoes = new WeakMap();    // bola em movimento -> [x, y, piso, altura do voo], posta pela física
+    fisica = null;               // quem move bolas e discos a cada quadro
+    cameraTravada = false;
+    tremor = { x: 0, y: 0 };
+    metricas = { total: 0, desenhados: 0, cortados: 0, avatares: 0 };
     constructor(canvas, figurino, dancas, eventos) {
         Object.assign(this, { canvas, figurino, dancas, eventos, ctx: canvas.getContext('2d') });
         this.reduzir = matchMedia('(prefers-reduced-motion: reduce)');
@@ -188,13 +348,14 @@ export class Motor {
         const s = this.sala, { cor: piso } = s.dados.piso, parede = s.dados.parede.cor;
         let maior = 0; const cantos = [];
         s.piso.forEach((l, y) => l.forEach((h, x) => { if (h !== null) { maior = Math.max(maior, h); cantos.push([x, y, h]); } }));
+        const paredePx = s.dados.planta?.alturaParede != null ? Math.max(0, s.dados.planta.alturaParede) * 32 : PAREDE;
         const xs = cantos.map(([x, y]) => (x - y) * 32), ys = cantos.map(([x, y]) => (x + y) * 16);
-        const x0 = Math.min(...xs) - 48, y0 = Math.min(...ys) - maior * 32 - PAREDE - 32;
+        const x0 = Math.min(...xs) - 48, y0 = Math.min(...ys) - maior * 32 - paredePx - 32;
         const c = tela(Math.max(...xs) + 48 - x0, Math.max(...ys) + 32 - y0), ctx = c.getContext('2d');
         ctx.translate(-x0, -y0);
 
-        this.paredes = s.paredes();
-        const alto = maior + PAREDE / 32, e = .5, t = ESPESSURA;
+        this.paredes = s.dados.parede?.oculta ? [] : s.paredes();
+        const alto = maior + paredePx / 32, e = .5, t = ESPESSURA;
         for (const { lado, x, y, porta } of this.paredes) {
             const h = s.base(x, y), de = porta ? h + ALTURA_PORTA / 32 : h - ESPESSURA;
             // Tons medidos nos papéis de parede do Habbo: direita .97, esquerda .78, topo .6, pontas 1 e .8.
@@ -268,7 +429,7 @@ export class Motor {
 
     // Mostra o móvel ou o avatar indo de um ponto até onde ele já está.
     deslizar(quem, de, ms = 500, curva = 0) {
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) this.#deslizes.set(quem, { de, inicio: this.tempo, dura: ms / 1000, curva });
+        if (!this.reduzir.matches) this.#deslizes.set(quem, { de, inicio: this.tempo, dura: ms / 1000, curva });
     }
     #onde(quem) {
         const { x, y, z } = quem, d = this.#deslizes.get(quem), t = d ? (this.tempo - d.inicio) / d.dura : 1;
@@ -298,7 +459,7 @@ export class Motor {
     atualizar(dt) {
         this.tempo += dt;
         for (const a of this.avatares) {
-            for (const k of ['aceno', 'fala']) a[k] = Math.max(0, a[k] - dt);
+            for (const k of ['aceno', 'fala', 'bebendo']) a[k] = Math.max(0, (a[k] ?? 0) - dt);
             if (a.gesto && (a.restante -= dt) <= 0) a.gesto = null;
             let resto = dt;
             while (resto > 0) {
@@ -325,10 +486,11 @@ export class Motor {
                     a.de = null;
                     if (!a.caminho.length) { this.#pousar(a); }
                     else [a.x, a.y] = a.casa;
-                    this.eventos.passo?.(origem, a.casa);
+                    this.eventos.passo?.(origem, a.casa, a);
                 }
             }
         }
+        this.fisica?.atualizar(dt);
     }
 
     #pose(a) {
@@ -352,6 +514,8 @@ export class Motor {
         } else if (a.rosto && this.tempo < a.rostoAte) p.rosto = a.rosto;
         else if (a.fala) p.fala = Math.floor(tick / 4) % 2 + 1;
         if (a.dormindo || this.tempo % 4 < .12) p.pisca = 1;
+        if (a.handitem > 0) p.item = true;
+        if (a.bebendo > 0) p.beber = true;
         return p;
     }
 
@@ -390,17 +554,23 @@ export class Motor {
         // Se todas as camadas ignoram o mouse, o móvel ainda precisa poder ser clicado.
         const furado = !camadas.every(c => c.furado);
         const { alfa = 1, atravessa = false, cor, forca } = this.aparencias.get(m) ?? {};
-        let x, y, prof;
+        const ignoraClique = atravessa || this.cliques.get(m)?.modo === 1;
+        let x, y, prof, profSombra, voo = 0;
         if (m.lado) {
             // Itens de parede são guardados pelo centro do desenho.
             const l = v.limites(v.direcao(m.dir)), [cx, cy] = this.#pontoParede(m);
-            x = Math.round(cx - l.x - l.w / 2); y = Math.round(cy - l.y - l.h / 2); prof = -1e6 + (m.ordem ?? 0) * 100;
+            x = Math.round(cx - l.x - l.w / 2); y = Math.round(cy - l.y - l.h / 2);
+            prof = profSombra = -1e6 + (m.ordem ?? 0) * 100 + ((m.linha ?? 0) + (m.pos ?? 0)) * .1;
         } else {
-            const [a, b, z, pulo] = this.#onde(m);
-            [x, y] = noMundo(a, b, z).map(Math.round); y -= Math.round(pulo); prof = profundidade(a, b, z);
+            // A bola no ar sobe, mas a sombra fica no chão.
+            const f = this.posicoes.get(m), [a, b, z, pulo] = f ? [f[0], f[1], f[2], 0] : this.#onde(m);
+            if (f) voo = Math.round(f[3] * 32);
+            [x, y] = noMundo(a, b, z).map(Math.round); y -= Math.round(pulo);
+            prof = profundidadeMobi(m, this.sala.info(m), a, b, z);
+            profSombra = profundidade(a, b, z) - 500;
         }
         const marcado = this.marcados?.has(m);
-        return camadas.map(c => ({ ...c, ...(!c.soma && !c.sombra && (marcado ? { imagem: realce(c.imagem) } : cor && { imagem: tingido(c.imagem, cor, forca) })), ...extra, alfa: c.alfa * (extra?.alfa ?? (marcado ? 1 : alfa)), x: x + c.x + dx, y: y + c.y + dy, prof: prof + c.z * PROF_CAMADA, furado: furado && c.furado || atravessa && !this.marcados, movel: m }));
+        return camadas.map(c => ({ ...c, ...(!c.soma && !c.sombra && (marcado ? { imagem: realce(c.imagem) } : cor && { imagem: tingido(c.imagem, cor, forca) })), ...extra, alfa: c.alfa * (extra?.alfa ?? (marcado ? 1 : alfa)), x: x + c.x + dx, y: y + c.y + dy - (c.sombra ? 0 : voo), prof: (c.sombra ? profSombra : prof) + c.z * PROF_CAMADA, furado: furado && c.furado || ignoraClique && !this.marcados, movel: m }));
     }
 
     #pontoParede({ lado, linha, pos, alt }) {
@@ -410,51 +580,89 @@ export class Motor {
 
     desenhar() {
         const { ctx, camera: c } = this, d = devicePixelRatio || 1, z = c.zoom * d;
+        const tx = this.tremor?.x ?? 0, ty = this.tremor?.y ?? 0;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        ctx.setTransform(z, 0, 0, z, Math.round(this.canvas.width / 2 - c.x * z), Math.round(this.canvas.height / 2 - c.y * z));
+        ctx.setTransform(z, 0, 0, z, Math.round(this.canvas.width / 2 - (c.x + tx) * z), Math.round(this.canvas.height / 2 - (c.y + ty) * z));
         ctx.imageSmoothingEnabled = c.zoom < 1;
         ctx.drawImage(this.fundoSala.imagem, this.fundoSala.x, this.fundoSala.y);
 
-        const lista = this.sala.dados.moveis.filter(m => m !== this.colocando?.movel).flatMap(m => this.#pecas(m));
-        for (const a of this.avatares) {
-            const imagem = this.figurino.compor(a.figura, a.noChao ? Math.round(a.dir / 2) * 2 % 8 : a.dir, this.#pose(a));
-            if (!imagem) continue;
-            const [ax, ay, az, pulo] = this.#onde(a);
-            let [x, y] = noMundo(ax, ay, az), prof = profundidade(ax, ay, az) + PROF_PE;
-            y -= pulo;
-            if (a.noChao) y += SENTADO.y;
-            else if (a.base === 'sit') { y += SENTADO.y; prof = profSentado(this.sala.apoio(...a.casa).movel, a.x, a.y); }
-            else if (a.base === 'lay') {
-                x += a.dir === 2 ? DEITADO.x : -DEITADO.x; y += DEITADO.y;
-                const { movel: m } = this.sala.apoio(...a.casa), cama = profundidade(m.x, m.y, m.z), lado = a.x + a.y - m.x - m.y;
-                prof = cama + PROF_DEITADO + lado * PROF_CASA;
-            }
-            if (a.gesto === 'Pular' && !this.reduzir.matches) y -= 112 * a.restante * (1 - a.restante);
-            lista.push({ imagem, w: TELA.w, h: TELA.h, x: Math.round(x) - TELA.x - 32, y: Math.round(y) - TELA.y, alfa: 1, prof, avatar: a });
-            const e = a.efeito, q = e && this.tempo < e.ate && this.efeitos[e.nome]?.[Math.floor((this.tempo - e.desde) * QPS / 2)];
-            if (q) lista.push({ ...q, x: Math.round(x) - 32 + q.x, y: Math.round(y) + q.y, alfa: 1, soma: true, furado: true, prof: prof + .1 });
-        }
-        const g = this.colocando;
-        if (g?.alvo) lista.push(...this.#pecas({ ...g.item, ...g.alvo, estado: g.item.estado ?? 0 }, { alfa: g.alvo.valido ? .7 : .3, fantasma: true }));
-        lista.sort((a, b) => a.prof - b.prof);
-        this.desenhados = lista;
+        const margem = 64, [vx0, vy0] = this.paraMundo(-margem, -margem), [vx1, vy1] = this.paraMundo(this.largura + margem, this.altura + margem);
+        const vis = { x0: vx0 + tx, y0: vy0 + ty, x1: vx1 + tx, y1: vy1 + ty };
 
-        const pintar = p => {
-            ctx.globalAlpha = p.alfa;
-            ctx.globalCompositeOperation = p.soma ? 'lighter' : 'source-over';
-            ctx.drawImage(p.imagem, p.x, p.y);
-        };
-        let i = 0;
-        for (; i < lista.length && lista[i].prof < -5e5; i++) pintar(lista[i]);
-        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-        for (const [x, y] of this.area ?? []) { const z = this.sala.base(x, y); if (z !== null) poligono(ctx, [noMundo(x - .5, y - .5, z), noMundo(x + .5, y - .5, z), noMundo(x + .5, y + .5, z), noMundo(x - .5, y + .5, z)], '#ffd24a60', '#ffd24a'); }
-        if (this.mouse && !this.arrasto?.moveu) this.#cursor();
-        for (; i < lista.length; i++) pintar(lista[i]);
-        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-        for (const p of lista) if (p.avatar?.dormindo || p.avatar?.gesto) {
-            desenharGesto(ctx, p.avatar, p.x + TELA.x + 32, p.y + TELA.y - (p.avatar.base === 'lay' ? 66 : 103), this.tempo, this.reduzir.matches);
+        this.sala.congelarIndice();
+        let lista;
+        try {
+            lista = this.sala.dados.moveis.filter(m => m !== this.colocando?.movel).flatMap(m => this.#pecas(m));
+            for (const a of this.avatares) {
+                if (a.tipo === 'pet') {
+                    const [ax, ay, az, pulo] = this.#onde(a);
+                    const [x, y] = noMundo(ax, ay, az), prof = profundidade(ax, ay, az) + PROF_PE;
+                    const puloPet = a.gesto === 'Pular' && a.restante ? 40 * a.restante * (1 - a.restante) : 0;
+                    lista.push({ imagem: obterCanvasMascote(a), w: 64, h: 64, x: Math.round(x) - 32, y: Math.round(y - pulo - puloPet) - 54, alfa: 1, prof, avatar: a });
+                    continue;
+                }
+                const imagem = this.figurino.compor(a.figura, a.noChao ? Math.round(a.dir / 2) * 2 % 8 : a.dir, this.#pose(a));
+                if (!imagem) continue;
+                const [ax, ay, az, pulo] = this.#onde(a);
+                let [x, y] = noMundo(ax, ay, az), prof = profundidade(ax, ay, az) + PROF_PE;
+                y -= pulo;
+                if (a.noChao) y += SENTADO.y;
+                else if (a.base === 'sit') { y += SENTADO.y; const apoio = this.sala.apoio(...a.casa)?.movel; if (apoio) prof = profSentado(apoio, a.x, a.y); }
+                else if (a.base === 'lay') {
+                    x += a.dir === 2 ? DEITADO.x : -DEITADO.x; y += DEITADO.y;
+                    const m = this.sala.apoio(...a.casa)?.movel;
+                    if (m) prof = profundidade(m.x, m.y, m.z) + PROF_DEITADO + (a.x + a.y - m.x - m.y) * PROF_CASA;
+                }
+                if (a.gesto === 'Pular' && !this.reduzir.matches) y -= 112 * a.restante * (1 - a.restante);
+                const alfaAvatar = a.efeitoId === 13 ? .45 : 1;
+                lista.push({ imagem, w: TELA.w, h: TELA.h, x: Math.round(x) - TELA.x - 32, y: Math.round(y) - TELA.y, alfa: alfaAvatar, prof, avatar: a });
+                const e = a.efeito, q = e && this.tempo < e.ate && this.efeitos[e.nome]?.[Math.floor((this.tempo - e.desde) * QPS / 2)];
+                if (q) lista.push({ ...q, x: Math.round(x) - 32 + q.x, y: Math.round(y) + q.y, alfa: 1, soma: true, furado: true, prof: prof + .1 });
+            }
+            const g = this.colocando;
+            if (g?.alvo) lista.push(...this.#pecas({ ...g.item, ...g.alvo, estado: g.item.estado ?? 0 }, { alfa: g.alvo.valido ? .7 : .3, fantasma: true }));
+            for (let k = 0; k < lista.length; k++) lista[k].ordem = k;
+            lista.sort((a, b) => a.prof - b.prof || a.ordem - b.ordem);
+            this.desenhados = lista;
+
+            let alfaAtual = 1, compAtual = 'source-over', desenhadosVis = 0, cortados = 0;
+            const pintar = p => {
+                if (!noQuadro(p, vis)) { cortados++; return; }
+                desenhadosVis++;
+                if (ctx.globalAlpha !== p.alfa && alfaAtual !== p.alfa) { ctx.globalAlpha = alfaAtual = p.alfa; }
+                const comp = p.soma ? 'lighter' : 'source-over';
+                if (compAtual !== comp) { ctx.globalCompositeOperation = compAtual = comp; }
+                ctx.drawImage(p.imagem, p.x, p.y);
+            };
+            let i = 0;
+            for (; i < lista.length && lista[i].prof < -5e5; i++) pintar(lista[i]);
+            if (alfaAtual !== 1) { ctx.globalAlpha = alfaAtual = 1; }
+            if (compAtual !== 'source-over') { ctx.globalCompositeOperation = compAtual = 'source-over'; }
+            for (const [x, y] of this.area ?? []) { const z = this.sala.base(x, y); if (z !== null) poligono(ctx, [noMundo(x - .5, y - .5, z), noMundo(x + .5, y - .5, z), noMundo(x + .5, y + .5, z), noMundo(x - .5, y + .5, z)], '#ffd24a60', '#ffd24a'); }
+            if (this.mouse && !this.arrasto?.moveu) this.#cursor();
+            for (; i < lista.length; i++) pintar(lista[i]);
+            if (alfaAtual !== 1) ctx.globalAlpha = 1;
+            if (compAtual !== 'source-over') ctx.globalCompositeOperation = 'source-over';
+            for (const p of lista) if (p.avatar && noQuadro(p, vis)) {
+                const a = p.avatar;
+                if (a.tipo === 'pet') {
+                    desenharEtiqueta(ctx, a, p.x + 32, p.y + 12);
+                    if (a.dormindo || a.gesto) desenharGesto(ctx, a, p.x + 32, p.y + 6, this.tempo, this.reduzir.matches);
+                    continue;
+                }
+                const ax = p.x + TELA.x + 32, ay = p.y + TELA.y;
+                if (a.efeitoId > 0) desenharEfeitoAvatar(ctx, a, ax, ay, this.tempo, this.reduzir.matches);
+                if (a.handitem > 0) desenharItemMao(ctx, a, ax, ay - (a.base === 'lay' ? 12 : 44));
+                if (a.tipo === 'bot' || a.tipo === 'pet' || a.tipo === 'visitante') desenharEtiqueta(ctx, a, ax, ay - (a.base === 'lay' ? 68 : 108));
+                if (a.dormindo || a.gesto) desenharGesto(ctx, a, ax, ay - (a.base === 'lay' ? 66 : 103), this.tempo, this.reduzir.matches);
+            }
+            this.metricas = { total: lista.length, desenhados: desenhadosVis, cortados, avatares: this.avatares.length };
+        } finally {
+            this.sala.liberarIndice();
         }
+        ctx.setTransform(d, 0, 0, d, 0, 0);
+        this.eventos.posDesenho?.(ctx, this);
     }
 
     #cursor() {
@@ -464,8 +672,12 @@ export class Motor {
             if (!g.alvo || g.alvo.lado) return;
             casas = sala.casas(g.info, g.alvo.x, g.alvo.y, g.alvo.dir); z = g.alvo.z; cor = g.alvo.valido ? '#8dff9a' : '#ff6b6b';
         } else {
-            const m = this.alvoEm(...this.mouse)?.movel, c = this.casaEm(...this.mouse);
-            casas = m && !m.lado && this.#lugaresPerto(m, ...this.mouse)[0] || (c ? [c] : []);
+            const [px, py] = this.mouse, hc = this.#hoverCache;
+            let m;
+            if (hc && hc.px === px && hc.py === py && this.tempo - hc.tempo <= .12) m = hc.movel;
+            else { m = this.alvoEm(px, py)?.movel ?? null; this.#hoverCache = { px, py, tempo: this.tempo, movel: m }; }
+            const c = this.casaEm(px, py);
+            casas = m && !m.lado && this.#lugaresPerto(m, px, py)[0] || (c ? [c] : []);
             if (!casas.length) return;
             const a = sala.apoio(...casas[0]); z = a ? a.movel?.z ?? a.z : sala.base(...casas[0]);
         }
@@ -479,12 +691,16 @@ export class Motor {
     // Casa do piso sob um ponto da tela; se duas se sobrepõem, vale a da frente.
     casaEm(px, py) {
         const [mx, my] = this.paraMundo(px, py), s = this.sala;
+        const delta = mx / 32;
         let achada = null;
-        for (let y = 0; y < s.fundo; y++) for (let x = 0; x < s.largura; x++) {
-            const h = s.base(x, y);
-            if (h === null) continue;
-            const [cx, cy] = noMundo(x, y, h);
-            if (Math.abs(mx - cx) / 32 + Math.abs(my - cy) / 16 <= 1 && (!achada || x + y >= achada[0] + achada[1])) achada = [x, y];
+        for (let y = 0; y < s.fundo; y++) {
+            const xMin = Math.max(0, Math.floor(y + delta - 1)), xMax = Math.min(s.largura - 1, Math.ceil(y + delta + 1));
+            for (let x = xMin; x <= xMax; x++) {
+                const h = s.base(x, y);
+                if (h === null) continue;
+                const [cx, cy] = noMundo(x, y, h);
+                if (Math.abs(mx - cx) / 32 + Math.abs(my - cy) / 16 <= 1 && (!achada || x + y >= achada[0] + achada[1])) achada = [x, y];
+            }
         }
         return achada;
     }
@@ -538,10 +754,10 @@ export class Motor {
 
     girar(m = null) {
         const g = this.colocando, v = this.visual((g?.item ?? m)?.classe);
-        if (!v) return false;
+        if (!v || v.direcoes.length < 2 || g?.info.parede) return false;
         const prox = d => v.direcoes[(v.direcoes.indexOf(v.direcao(d)) + 1) % v.direcoes.length];
         const animar = (alvo, dir) => {
-            if (v.direcoes.length > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+            if (v.direcoes.length > 1 && !this.reduzir.matches)
                 this.#giros.set(alvo, { dir, inicio: this.tempo });
         };
         if (g) { animar(g, g.dir ?? 2); g.dir = prox(g.dir ?? 2); this.#mirar(); return true; }
@@ -573,7 +789,15 @@ export class Motor {
             el.setPointerCapture(e.pointerId);
             dedos.set(e.pointerId, ponto(e));
             this.mouse = ponto(e); this.#mirar();
-            this.arrasto = { inicio: ponto(e), camera: { ...this.camera }, moveu: dedos.size > 1, botao: e.button };
+            this.arrasto = { inicio: ponto(e), camera: { ...this.camera }, moveu: dedos.size > 1, botao: e.button, atalho: atalhoMobi(e) };
+            if (e.button === 0 && dedos.size === 1 && atalhoMobi(e) === 'mover' && !this.colocando && !this.marcados && !this.eventos.marcarCasa) {
+                const m = this.alvoEm(...this.mouse)?.movel;
+                if (m) {
+                    e.preventDefault();
+                    this.eventos.atalho?.('mover', m);
+                    this.arrasto.mobi = true;
+                }
+            }
         });
         el.addEventListener('pointermove', e => {
             if (!this.sala) return;
@@ -590,23 +814,41 @@ export class Motor {
             if (!a || !dedos.has(e.pointerId)) return;
             const dx = p[0] - a.inicio[0], dy = p[1] - a.inicio[1];
             if (Math.hypot(dx, dy) > 6) a.moveu = true;
-            if (a.moveu) { this.camera.x = a.camera.x - dx / this.camera.zoom; this.camera.y = a.camera.y - dy / this.camera.zoom; }
+            if (a.moveu && !a.mobi && !this.cameraTravada) { this.camera.x = a.camera.x - dx / this.camera.zoom; this.camera.y = a.camera.y - dy / this.camera.zoom; }
         });
         const soltar = e => {
             dedos.delete(e.pointerId);
             const a = this.arrasto;
             if (dedos.size) return;
             this.arrasto = null;
-            if (e.type === 'pointerup' && a && !a.moveu && a.botao === 0) this.#clique(...ponto(e), e.shiftKey);
+            if (a?.mobi) {
+                if (e.type === 'pointercancel') this.cancelar();
+                else if (a.moveu && this.colocando) {
+                    this.mouse = ponto(e); this.#mirar();
+                    if (this.colocando.alvo?.valido) this.#clique(...this.mouse, null);
+                    else this.cancelar();
+                }
+                return;
+            }
+            if (e.type === 'pointerup' && a && !a.moveu && a.botao === 0) this.#clique(...ponto(e), a.atalho);
         };
-        el.addEventListener('pointerup', soltar);
+        el.addEventListener('pointerup', e => {
+            if (this.colocando?.arrasto && e.button === 0) {
+                this.mouse = ponto(e); this.#mirar();
+                if (this.colocando.alvo?.valido) this.#clique(...this.mouse, null);
+                else { this.cancelar(); this.eventos.cancelouArrasto?.(); }
+                return;
+            }
+            soltar(e);
+        });
         el.addEventListener('pointercancel', soltar);
         el.addEventListener('pointerleave', () => { this.mouse = null; });
         el.addEventListener('wheel', e => {
             e.preventDefault();
-            if (this.sala) this.zoom(e.deltaY < 0 ? 1.25 : .8, ...ponto(e));
+            if (this.sala && !this.cameraTravada) this.zoom(e.deltaY < 0 ? 1.25 : .8, ...ponto(e));
         }, { passive: false });
         el.addEventListener('dblclick', e => {
+            if (atalhoMobi(e)) return;
             const m = this.sala && !this.colocando && this.alvoEm(...ponto(e));
             if (m?.movel) this.eventos.usar?.(m.movel, m.tag);
         });
@@ -620,16 +862,18 @@ export class Motor {
         return this.sala.lugares(m).map(l => [Math.min(...l.map(dist)), l]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
     }
 
-    #clique(px, py, repetir) {
+    #clique(px, py, atalho) {
         const g = this.colocando;
         if (g) {
-            if (g.alvo?.valido) { const { valido, ...lugar } = g.alvo; this.eventos.colocado?.(g, lugar, repetir); }
+            if (atalho === 'girar') { this.girar(); return; }
+            if (g.alvo?.valido) { const { valido, ...lugar } = g.alvo; this.eventos.colocado?.(g, lugar); }
             return;
         }
         const p = this.alvoEm(px, py), m = p?.movel;
         if (this.eventos.marcarCasa) { const c = this.casaEm(px, py); if (c) this.eventos.marcarCasa(c); return; }
         if (m && this.marcados) { this.eventos.marcar?.(m); return; }
-        this.selecionar(m ?? null);
+        if (m && atalho) { this.eventos.atalho?.(atalho, m); return; }
+        if (!m || !this.cliques.get(m)?.semSelecao) this.selecionar(m ?? null);
         this.eventos.clicou?.({ mobi: m, avatar: p?.avatar, casa: !m && !p?.avatar ? this.casaEm(px, py) : null });
         if (p?.avatar) return;
         // Clicar em cadeira, cama ou tapete também leva o avatar até a casa mais próxima do clique.

@@ -56,6 +56,14 @@ function desenharPlaca(ctx, x, y, numero) {
     }
 }
 
+export function normalizarDirPose(base, dir) {
+    const d = ((dir % 8) + 8) % 8;
+    const espelho = d >= 4 && d <= 6;
+    if (base === 'lay') return { dBase: 2, espelho };
+    if (base === 'sit') return { dBase: d === 0 || d === 6 || d === 7 ? 0 : 2, espelho };
+    return { dBase: espelho ? 6 - d : d, espelho };
+}
+
 export class Figurino {
     #libs = new Map(); #prontas = new Map(); #partes = new Map();
     constructor(figura) { this.dados = figura; }
@@ -117,13 +125,15 @@ export class Figurino {
         if (Object.values(partes).flat().some(p => !this.#lib(p.lib).pronta)) return null;
         const c = tela(TELA.w, TELA.h), ctx = c.getContext('2d', { willReadFrequently: true });
         const deitado = pose.base === 'lay';
+        let placaFrente = null;
 
-        const espelhoCorpo = dir >= 4 && dir <= 6;
+        const { espelho: espelhoCorpo } = normalizarDirPose(pose.base, dir);
         for (const t of ORDEM[espelhoCorpo ? 6 - dir : dir]) {
             if (pose.somenteCabeca && !CABECA.includes(t)) continue;
             const tipo = espelhoCorpo ? TROCA[t] ?? t : t, regiao = REGIAO[t], passo = pose.danca?.[REGIAO[tipo]];
             const d = ((regiao === 'head' ? pose.cabeca ?? dir : dir) + (passo?.dd ?? 0) + 8) % 8;
-            const espelho = d >= 4 && d <= 6, dBase = espelho ? 6 - d : d;
+            const norm = normalizarDirPose(passo ? 'std' : pose.base, d);
+            const espelho = norm.espelho, dBase = norm.dBase;
             let acao = passo ? ACAO[passo.acao] ?? 'std' : regiao === 'head' ? 'std' : pose.base, quadro = passo ? passo.quadro : pose.quadro ?? 0;
             if (t === 'ey' && pose.pisca) acao = 'eyb';
             else if (pose.rosto && (t === 'fc' || t === 'ey')) acao = pose.rosto;
@@ -131,12 +141,21 @@ export class Figurino {
             const acoes = deitado ? [DEITADO[acao] ?? 'lay', 'lay'] : [acao, 'std'];
             // Os gestos usam o braço do próprio avatar, inclusive nas direções espelhadas.
             const naBoca = !deitado && (pose.beijo || pose.riso) && DIR.includes(tipo);
+            const beber = !deitado && !naBoca && pose.beber && DIR.includes(tipo);
+            const segurando = !deitado && !naBoca && !beber && pose.item && DIR.includes(tipo);
             const erguido = !deitado && (pose.aceno || pose.placa != null || pose.curtir) && ESQ.includes(tipo);
             for (const p of partes[tipo] ?? []) {
                 let s, virar = false;
-                if (naBoca) s = this.#sprite(p, tipo, ['blw', 'drk'], d, (pose.beijo || 1) - 1);
-                if (erguido) s = this.#sprite(p, tipo, pose.placa != null ? ['sig', 'wav'] : pose.curtir ? ['respect', 'wav'] : ['wav'], d, (pose.aceno || 1) - 1);
-                const seguraPlaca = s && tipo === 'lh' && pose.placa != null;
+                const gestoAcoes = naBoca ? ['blw', 'drk'] : beber ? ['drk', 'crr'] : segurando ? ['crr'] : erguido ? (pose.placa != null ? ['sig', 'wav'] : pose.curtir ? ['respect', 'wav'] : ['wav']) : null;
+                const gestoQ = naBoca ? (pose.beijo || 1) - 1 : erguido ? (pose.aceno || 1) - 1 : 0;
+                if (gestoAcoes) {
+                    s = this.#sprite(p, tipo, gestoAcoes, d, gestoQ);
+                    if (!s && espelho) {
+                        s = this.#sprite(p, TROCA[tipo] ?? tipo, gestoAcoes, dBase, gestoQ);
+                        if (s) virar = true;
+                    }
+                }
+                const seguraPlaca = s && (tipo === 'lh' || virar && (TROCA[tipo] ?? tipo) === 'lh') && pose.placa != null;
                 if (!s) {
                     // Em pé, a sequência de quadros de caminhada não vale para a peça parada.
                     s = this.#sprite(p, espelho ? TROCA[tipo] ?? tipo : tipo, acoes, dBase, quadro);
@@ -152,13 +171,15 @@ export class Figurino {
                     const x = TELA.x + s.x + dx;
                     if (seguraPlaca) {
                         const [maoX, maoY] = centroDaMao(s.imagem.getContext('2d').getImageData(0, 0, s.w, s.h));
-                        desenharPlaca(ctx, x + maoX, y + maoY, pose.placa);
+                        if ([2, 3, 4].includes(dir)) placaFrente = [x + maoX, y + maoY];
+                        else desenharPlaca(ctx, x + maoX, y + maoY, pose.placa);
                     }
                     ctx.drawImage(s.imagem, x, y);
                 }
             }
         }
-        if (this.#prontas.size > 1500) this.#prontas.clear();
+        if (placaFrente) desenharPlaca(ctx, placaFrente[0], placaFrente[1], pose.placa);
+        if (this.#prontas.size >= 2000) this.#prontas.delete(this.#prontas.keys().next().value);
         this.#prontas.set(chave, c);
         return c;
     }

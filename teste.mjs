@@ -1,18 +1,56 @@
 // node teste.mjs
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import { comando } from './publico/chat.js';
-import { CLASSES, GESTOS, acionar, ehWired, mobisDe, operar, pecaDe, planejar, preencherTexto } from './publico/motor/wired.js';
-import { quadroGiro, profSentado } from './publico/motor/motor.js';
-import { centroDaMao } from './publico/motor/avatar.js';
+import { CLASSES, GESTOS, acionar, calcularNivel, ehWired, hojeStr, mobisDe, montarPlacar, operar, pecaDe, planejar, preencherTexto, resolverVariavel } from './publico/motor/wired.js';
+import { quadroGiro, profSentado, profundidadeMobi, noQuadro, atalhoMobi } from './publico/motor/motor.js';
+import { centroDaMao, normalizarDirPose } from './publico/motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './publico/motor/sala.js';
+import { validarPlanta, pintarCasa, ajustarAltura, redimensionarMapa, exportarPlanta, importarPlanta, MAX_LADO } from './publico/motor/planta.js';
+import { ehEsteira, passoEsteiras } from './publico/motor/esteira.js';
+import { ehDado, ehMaquinaOuComida, infoItemMao, itemDeMobi } from './publico/motor/itens-mao.js';
+import { SALAS_PUBLICAS } from './publico/publicas.js';
 import { quadroDaCamada } from './publico/motor/mobi.js';
 import { guardar, tirar } from './publico/motor/inventario.js';
 import { acharSalas } from './publico/motor/navegador.js';
 import { ehTeleporte, entradaDe, acharPar, formarPares } from './publico/motor/teleporte.js';
-import { chat, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
+import { alcanceFala, abafarFala, extrairCorHc, limiteFlood, alternarBloqueio, estaBloqueado, aplicarModeracao, estaSilenciado, estaBanido, removerModeracao, adicionarAmigo, registrarDm, criarGrupo, sairDoGrupo, entrarNoGrupo, criarDenuncia, adicionarNotificacao } from './publico/motor/social.js';
+import { precoDe, valorMobiCredito, comprarItem, resgatarCredito, embrulharPresente, desembrulharPresente, criarTroca, adicionarItemTroca, alternarAceiteTroca, confirmarTroca, taxaMercado, tetoPrecoMercado, filtrarOfertas } from './publico/motor/economia.js';
+import { criarBot, proximaFalaBot, respostaGarcom, criarMascote, decaimentoPet, acariciarPet, alimentarPet, treinarPet } from './publico/motor/companheiros.js';
+import { nivelJogador, registrarProgresso, obterMissoes, resgatarMissao, entrarEquipePortao, iniciarPartida, pisarBanzai, explodirFreeze, encerrarPartida } from './publico/motor/jogos.js';
+import { chat, wiredVar, salasEstado, salasAcesso, interacao, moderacao, mensagens, amizade, economia, eventosSala, conta, salasRede, presenca, trocaRede, definirBanco, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
+import { abrirBanco } from './banco.mjs';
+
+// Pedidos ao servidor: quem é a pessoa vem só da sessão.
+const pedido = (corpo, token = '') => Object.assign(Readable.from([JSON.stringify(corpo)]), {
+    method: 'POST', url: '/x', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
+});
+const consulta = (url, token = '') => ({ method: 'GET', url, headers: { ...(token && { authorization: `Bearer ${token}` }) } });
+async function chamar(fn, req) {
+    let status, payload = '';
+    await fn(req, { writeHead(s) { status = s; return { end(d) { payload = d ?? ''; } }; } });
+    return { status, body: payload ? JSON.parse(payload) : null };
+}
+async function cadastrar(usuario) {
+    const { body } = await chamar(conta, pedido({ acao: 'registrar', usuario, senha: 'teste123', nome: usuario }));
+    return { token: body.token, id: body.conta.id, nome: usuario };
+}
+// Abre o chat de verdade e guarda o que chega para a pessoa.
+async function noChat(pessoa, sala, extra = '') {
+    const lista = [], res = new EventEmitter();
+    let status;
+    res.writeHead = s => { status = s; return res; };
+    res.write = linha => lista.push(JSON.parse(linha.slice(6)));
+    res.end = () => { res.emit('close'); return res; };
+    await chat(consulta(`/chat?sala=${sala}${extra}`, pessoa.token), res);
+    return { status, ...lista.shift(), lista, sair: () => res.emit('close') };
+}
+const salaDe = (pessoa, id, extra = {}) => chamar(salasRede, pedido({ acao: 'salvar', sala: { id, nome: id, planta: 'pequena', moveis: [], ...extra } }, pessoa.token));
 
 assert.deepEqual(comando(' :D '), ['Rir']);
 {
@@ -26,17 +64,16 @@ assert.deepEqual(comando(':sign 0'), ['Placa', 0]);
 assert.deepEqual(comando(':placa 17'), ['Placa', 17]);
 assert.deepEqual(comando(':sign 18'), ['Ajuda']);
 assert.deepEqual(comando('_b'), ['Curtir']);
+assert.deepEqual(comando(':pickall'), ['Recolher tudo']);
+assert.deepEqual(comando(':RECOLHER'), ['Recolher tudo']);
+assert.deepEqual(comando(':recolhertudo'), ['Recolher tudo']);
 assert.equal(comando('oi :D'), undefined);
 assert.equal(comando(':minha-chave'), undefined, 'uma palavra do WIRED continua sendo fala');
 {
-    const entrar = async (nome, sala = 'lobby') => {
-        const eventos = [], res = new EventEmitter();
-        res.writeHead = status => assert.equal(status, 200);
-        res.write = linha => eventos.push(JSON.parse(linha.slice(6)));
-        await chat({ method: 'GET', headers: {}, url: `/chat?nome=${nome}&sala=${sala}` }, res);
-        return { ...eventos.shift(), falas: () => eventos.filter(m => m.texto), sair: () => res.emit('close') };
-    };
-    const a = await entrar('Ana'), b = await entrar('Bia'), c = await entrar('Bia'), d = await entrar('Dani', 'palco');
+    const [ana, bia, dani] = await Promise.all(['ana', 'bia', 'dani'].map(cadastrar));
+    const entrar = async (quem, sala = 'lobby') => { const c = await noChat(quem, sala); return { ...c, falas: () => c.lista.filter(m => m.texto) }; };
+    assert.equal((await noChat({ token: '' }, 'lobby')).status, 401, 'sem conta ninguém entra no chat');
+    const a = await entrar(ana), b = await entrar(bia), c = await entrar(bia), d = await entrar(dani, 'palco');
     const mandar = (modo, texto, para) => {
         const req = Readable.from([JSON.stringify({ chave: a.chave, modo, texto, para })]);
         return chat(Object.assign(req, { method: 'POST', headers: { 'content-type': 'application/json' } }), { writeHead: status => ({ end: () => status }) });
@@ -57,6 +94,7 @@ assert.equal(comando(':minha-chave'), undefined, 'uma palavra do WIRED continua 
 }
 
 assert.deepEqual(quadroGiro(4, 2, 0), { dir: 2, dx: 0, dy: 0 });
+assert.deepEqual([{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }].map(atalhoMobi), [null, 'girar', 'guardar', 'guardar', 'mover']);
 // Camadas reais, de costas: plasto (almofada -3, encosto 133) e os dois lugares do polyfon (almofadas 0 e 1005, encostos 600 e 1201).
 const senta = (x, almofada, encosto) => { const p = profSentado({ x: 0, y: 0, z: 0 }, x, 0) / .707; assert(almofada < p && p < encosto, `lugar ${x}: ${p}`); };
 senta(0, -3, 133); senta(0, 0, 600); senta(1, 1005, 1201);
@@ -211,7 +249,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     assert(passa('user_count_in')); assert(!passa('not_user_count')); assert(passa('triggerer_match', { texto: 'ANA' })); assert(passa('has_altitude', { ids: ['luz'], altura: 0 }));
     const foto = { ids: ['luz'], fotos: { luz: { estado: 0, dir: 0, x: 6, y: 6, z: 0 } } };
     assert(passa('match_snapshot', foto)); luz.estado = 1; assert(!passa('match_snapshot', foto)); assert(passa('match_snapshot', { ...foto, criterios: ['lugar'] })); luz.estado = 0;
-    assert(!passa('has_handitem'), 'condição que não existe não libera a pilha');
+    assert(!passa('inexistente_xyz'), 'condição que não existe não libera a pilha');
     const falha = caixa('cnd_time_less_than', { segundos: 1 }), vale = caixa('cnd_time_more_than', { segundos: 1 });
     assert.equal(nomes({ tipo: 'entrada' }, entra, falha, vale, caixa('xtra_or_eval'), troca).length, 1);
     assert.deepEqual(nomes({ tipo: 'entrada' }, entra, falha, troca, caixa('act_neg_log')), ['neg_log'], 'a negativa roda quando a condição falha');
@@ -256,7 +294,515 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     // Toda peça roda com a configuração padrão, sem erro.
     let n = 0;
     for (const classe of CLASSES) { n++; roda({ tipo: 'entrada' }, entra, { ...caixa(classe.slice(3)) }, troca); const p = pecaDe(classe); if (p.planeja) planos({ ...caixa(classe.slice(3), { ids: ['luz'], ids2: ['piso'] }) }); }
-    assert(n > 130, `${n} peças`);
+    assert.equal(n, 231, `${n} peças`);
+
+    // Catálogo local: todas as 231 caixas WIRED estão implementadas.
+    if (fs.existsSync('cache/dados/moveis.json')) {
+        const todas = JSON.parse(fs.readFileSync('cache/dados/moveis.json', 'utf8'));
+        const faltando = todas.filter(ehWired).filter(x => !pecaDe(x.classe)).map(x => x.classe);
+        assert.deepEqual(faltando, [], 'nenhuma caixa WIRED faltando');
+    }
+
+    // Variáveis avançadas: echo, pointer (com proteção a ciclo), reference + var_share, dailytask, time_util, var_import, nível e placar.
+    const salaOrigem = { id: 'origem', nome: 'Origem', moveis: [
+        { classe: 'wf_var_room', idWired: 'vr', x: 3, y: 3, z: 0, dir: 0, wired: { nome: 'compartilhada' } },
+        { classe: 'wf_xtra_var_share', idWired: 'sh', x: 3, y: 3, z: 1, dir: 0, wired: { chave: 'pub', modo: 0 } },
+    ], varsSala: { vr: { v: 42, criada: 1, mudou: 1 } } };
+    const varRef = caixa('var_reference', { nome: 'ext', sala: 'origem', varNome: 'pub' }, 6);
+    const varPtr = caixa('var_pointer', { nome: 'ptr', alvo: 'var_reference' }, 6);
+    const varCiclo = { ...caixa('var_pointer', { nome: 'loop', alvo: 'var_ciclo' }, 6), idWired: 'var_ciclo' };
+    const varEcho = caixa('var_echo', { nome: 'meuX', origem: 1 }, 6);
+    const varDiaria = caixa('var_dailytask', { nome: 'diaria', meta: 3 }, 6);
+    const varNum = caixa('var_room', { nome: 'hora' }, 6);
+    itens = [piso, luz, varRef, varPtr, varCiclo, varEcho, varDiaria, varNum];
+    const mAdv = () => ({ ...mundo(), salas: [salaOrigem], grupos: ['VIP'], emblemas: ['AURORA'], efeitosUsuario: [2], cameraControlada: true, uiAberta: 'menu1', moedas: { creditos: 500 } });
+    assert.equal(resolverVariavel('var_pointer', varPtr, { pilha: [], habbo: true, vars: {} }, mAdv(), false).cofres[0].vr.v, 42);
+    assert.equal(resolverVariavel('var_pointer', varPtr, { pilha: [], habbo: true, vars: {} }, mAdv(), true).somenteLeitura, true, 'var_share modo 0 é somente leitura');
+    assert.equal(resolverVariavel('var_ciclo', varCiclo, { pilha: [], habbo: true, vars: {} }, mAdv(), false).v, null, 'ciclo de ponteiro não trava');
+    assert.equal(resolverVariavel('var_echo', varEcho, { pilha: [], habbo: true, vars: {} }, mAdv(), false).ler(), 4);
+    assert.deepEqual(calcularNivel(250, { base: 100, crescimento: 0, maxNivel: 10 }), { nivel: 3, xpNoNivel: 50, xpNecessario: 100, progresso: .5 });
+    const wSala = mAdv(); wSala.sala.dados.varsSala = { var_room: { v: 99, criada: 1, mudou: 1 } };
+    assert.deepEqual(montarPlacar(varNum, { ordem: 0, limite: 3 }, wSala), [{ nome: 'Quarto', valor: 99 }]);
+    const vhDiaria = { var_dailytask: { v: 2, criada: 1, mudou: 1, dia: '2020-01-01' } };
+    itens = [piso, luz, varDiaria, entra, caixa('cnd_has_var', { variavel: 'var_dailytask' }), troca];
+    const wd = mAdv(); wd.sala.dados.varsHabbo = vhDiaria;
+    assert.equal(acionar({ tipo: 'entrada' }, wd).efeitos.length, 0, 'dailytask vencida conta como ausente');
+    vhDiaria.var_dailytask.dia = hojeStr(wd.agora);
+    assert.equal(acionar({ tipo: 'entrada' }, wd).efeitos.length, 1, 'dailytask do dia atual passa');
+    itens = [piso, luz, varNum, entra, caixa('xtra_var_time_util', { variavel: 'var_room', parte: 2 }), troca];
+    const wt = mAdv(); acionar({ tipo: 'entrada' }, wt);
+    assert.equal(wt.sala.dados.varsSala.var_room.v, 10, 'time_util extrai a hora');
+    itens = [piso, luz, varNum, entra, caixa('xtra_var_import', { variavel: 'var_room', dados: 'a=77' }), troca];
+    const wi = mAdv(); acionar({ tipo: 'entrada' }, wi);
+    assert.equal(wi.sala.dados.varsSala.var_room.v, 77, 'var_import grava o valor');
+
+    // Projétil (rotate_to_dir) gira o mobi para a direção do movimento.
+    na(6, 6);
+    assert.deepEqual(planos(com('rel_mov', { dx: -1 }), caixa('xtra_rotate_to_dir', { deslocamento: 0 })), ['5,6,6']);
+
+    // Novos gatilhos, condições e seletores.
+    const passaAdv = (cnd, wired, extra = {}) => {
+        itens = [piso, luz, varNum, entra, caixa(`cnd_${cnd}`, wired), troca];
+        return acionar({ tipo: 'entrada' }, { ...mAdv(), ...extra }).efeitos.length === 1;
+    };
+    const bau = { classe: 'luz', idWired: 'bau', x: 2, y: 2, z: 0, dir: 0, bau: { itens: [{ classe: 'chair_plasto', qtd: 3 }] } };
+    const passaBau = (cnd, wired) => { itens = [piso, luz, bau, entra, caixa(`cnd_${cnd}`, wired), troca]; return acionar({ tipo: 'entrada' }, mAdv()).efeitos.length === 1; };
+    assert(passaBau('chest_has_items', { ids: ['bau'], compara: 1, n: 3 }));
+    assert(passaBau('chest_has_item_type', { ids: ['bau'], classe: 'plasto', min: 2 }));
+    assert(!passaBau('chest_has_item_type', { ids: ['bau'], classe: 'mesa', min: 1 }));
+    itens = [piso, luz, bau, varNum, entra, caixa('xtra_scan_chest_furni_by_type', { ids: ['bau'], classe: 'plasto', variavel: 'var_room' }), troca];
+    const ws = mAdv(); acionar({ tipo: 'entrada' }, ws); assert.equal(ws.sala.dados.varsSala.var_room.v, 3);
+
+    eu.handitem = 8; eu.efeitoId = 5;
+    assert(passaAdv('has_handitem', { item: 8 })); assert(!passaAdv('not_has_handitem', { item: 8 }));
+    eu.handitem = 0;
+    assert(!passaAdv('has_handitem', { item: 0 })); assert(passaAdv('not_has_handitem', { item: 0 }));
+    assert(passaAdv('wearing_effect', { efeito: 5 })); assert(!passaAdv('not_wearing_fx', { efeito: 5 }));
+    assert(passaAdv('user_has_effect', { efeito: 2 })); assert(!passaAdv('not_user_has_effect', { efeito: 2 }));
+    assert(passaAdv('wearing_badge', { emblema: 'aurora' })); assert(!passaAdv('not_wearing_b', { emblema: 'aurora' }));
+    assert(passaAdv('actor_in_group', { grupo: 'vip' })); assert(!passaAdv('not_in_group', { grupo: 'vip' }));
+    assert(passaAdv('cine_camera_controlled', {})); assert(!passaAdv('cine_no_camera_control', {}));
+    assert(passaAdv('ui_is_open', { idUi: 'menu1' })); assert(!passaAdv('ui_not_open', { idUi: 'menu1' }));
+    eu.efeitoId = 0;
+
+    // Novos gatilhos: bot, cinema, menu, grupo, transação, UI e rede.
+    assert.equal(nomes({ tipo: 'bot_usuario', bot: 'Guardia' }, caixa('trg_bot_reached_avtr', { bot: 'guardia' }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'bot_mobi', bot: 'Guardia', mobi: piso }, caixa('trg_bot_reached_stf', { ids: ['piso'] }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'pular_camera' }, caixa('trg_cine_skip_camera'), troca).length, 1);
+    assert.equal(nomes({ tipo: 'menu_contexto', idAcao: 'acao1', rotulo: 'Abrir' }, caixa('trg_click_context_menu', { idAcao: 'acao1' }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'grupo', acao: 'entrou', grupo: 'VIP' }, caixa('trg_group_membership', { grupo: 'vip', modo: 1 }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'transacao_ok', idTransacao: 't1' }, caixa('trg_transaction_complete', { idTransacao: 't1' }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'transacao_falha', idTransacao: 't1' }, caixa('trg_transaction_fail', { idTransacao: 't1' }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'ui_fechada', idUi: 'm1' }, caixa('trg_ui_closed', { idUi: 'm1' }), troca).length, 1);
+    assert.equal(nomes({ tipo: 'rede_msg', canal: 'geral', mensagem: 'oi mundo' }, caixa('trg_receive_message', { canal: 'geral', mensagem: 'mundo' }), troca).length, 1);
+    itens = [piso, luz, varNum, caixa('trg_ui_input', { idUi: 'm1', variavel: 'var_room' }), troca];
+    const wu = mAdv(); acionar({ tipo: 'ui_entrada', idUi: 'm1', resposta: '15' }, wu);
+    assert.equal(wu.sala.dados.varsSala.var_room.v, 15, 'ui_input grava resposta numérica na variável');
+    itens = [piso, luz, varNum, caixa('trg_receive_dataframe', { canal: 'dados', chave: 'pts', variavel: 'var_room' }), troca];
+    const wdf = mAdv(); acionar({ tipo: 'rede_df', canal: 'dados', dados: { pts: 88 } }, wdf);
+    assert.equal(wdf.sala.dados.varsSala.var_room.v, 88, 'receive_dataframe grava valor na variável');
+
+    // Seletores de grupo e item de mão.
+    eu.handitem = 19;
+    itens = [piso, luz, entra, caixa('slc_users_group', { grupo: 'vip' }), caixa('act_show_message', { texto: 'ok', fonteHabbo: 'seletor' })];
+    assert.equal(acionar({ tipo: 'entrada' }, mAdv()).efeitos.length, 1);
+    itens = [piso, luz, entra, caixa('slc_users_handitem', { item: 19 }), caixa('act_show_message', { texto: 'ok', fonteHabbo: 'seletor' })];
+    assert.equal(acionar({ tipo: 'entrada' }, mAdv()).efeitos.length, 1);
+    eu.handitem = 0;
+
+    // Múltiplos usuários: seleção em lista, filtros, placar, texto múltiplo e colisão.
+    {
+        const bot1 = { nome: 'Guarda', tipo: 'bot', casa: [2, 2], dir: 0, equipe: 2, grupos: ['Staff'], handitem: 8, vars: { vu: { v: 10, criada: 2, mudou: 2 } } };
+        const pet1 = { nome: 'Rex', tipo: 'pet', casa: [3, 3], dir: 0, equipe: 0, grupos: [], handitem: 0, vars: { vu: { v: 30, criada: 3, mudou: 3 } } };
+        const bia = { nome: 'Bia', casa: [6, 6], dir: 0, equipe: 1, grupos: ['VIP'], handitem: 19, vars: { vu: { v: 50, criada: 1, mudou: 1 } } };
+        const vu = { ...caixa('var_user', { nome: 'pts' }, 6), idWired: 'vu' };
+        const wMulti = extra => {
+            const w = mAdv();
+            w.usuarios = [eu, bot1, pet1, bia];
+            w.pessoas = 4;
+            w.sala.dados.varsHabbo = { vu: { v: 20, criada: 4, mudou: 4 } };
+            return { ...w, ...extra };
+        };
+        const selUsuarios = (...pilha) => {
+            itens = [piso, luz, vu, entra, ...pilha, caixa('act_show_message', { texto: 'ok', fonteHabbo: 'seletor' })];
+            return acionar({ tipo: 'entrada' }, wMulti()).efeitos[0]?.ctx.usuarios ?? [];
+        };
+        assert.deepEqual(selUsuarios(caixa('slc_users_bytype', { tipo: 1 })).map(u => u.nome ?? 'Ana'), ['Ana', 'Bia']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_bytype', { tipo: 2 })).map(u => u.nome), ['Rex']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_bytype', { tipo: 4 })).map(u => u.nome), ['Guarda']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_area', { area: [2, 2, 3, 3] })).map(u => u.nome), ['Guarda', 'Rex']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_byname', { texto: 'bia\nrex' })).map(u => u.nome), ['Rex', 'Bia']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_team', { equipe: 2 })).map(u => u.nome), ['Guarda']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_group', { grupo: 'staff' })).map(u => u.nome), ['Guarda']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_handitem', { item: 19 })).map(u => u.nome), ['Bia']);
+        assert.deepEqual(selUsuarios(caixa('slc_users_bytype', { tipo: 1 }), caixa('xtra_filter_users', { n: 1 })).length, 1);
+        assert.deepEqual(selUsuarios(caixa('slc_users_with_var', { variavel: 'vu' }), caixa('xtra_filter_users_by_var', { variavel: 'vu', ordem: 0, n: 2 })).map(u => u.nome ?? 'Ana'), ['Bia', 'Rex']);
+        itens = [piso, luz, vu, entra, caixa('slc_users_bytype', { tipo: 1 }), caixa('cnd_slc_quantity', { de: 1, compara: 1, n: 2 }), troca];
+        assert.equal(acionar({ tipo: 'entrada' }, wMulti()).efeitos.length, 1, 'slc_quantity conta múltiplos usuários');
+        const campoNomes = caixa('xtra_text_output_username', { nome: 'quem', tipo: 1, separador: ' + ', fonteHabbo: 'seletor' });
+        assert.equal(preencherTexto('$(quem)', { pilha: [campoNomes], usuarios: [bia, bot1], vars: {} }, wMulti()), 'Bia + Guarda');
+        assert.deepEqual(montarPlacar(vu, { ordem: 0, limite: 3 }, wMulti()).map(l => l.nome), ['Bia', 'Rex', 'Ana']);
+        // Outro usuário pisando no mobi é detectado por furnis_hv_avtrs.
+        itens = [piso, luz, vu, entra, caixa('cnd_furnis_hv_avtrs', { ids: ['luz'], todos: 1 }), troca];
+        assert.equal(acionar({ tipo: 'entrada' }, wMulti()).efeitos.length, 1, 'Bia está em cima da luz');
+        // perseguir detecta colisão com outro usuário adjacente.
+        na(6, 5);
+        itens = [piso, luz, com('chase')];
+        const col = [...planejar(com('chase'), { pilha: [com('chase')], habbo: true, vars: {} }, wMulti())];
+        assert.equal(col[0].bate, true); assert.equal(col[0].usuario, bia);
+    }
+
+    // Endpoint /wired-var do servidor.
+    {
+        const { token } = await cadastrar('fios'), ler = () => chamar(wiredVar, consulta('/wired-var?chave=teste1')), gravar = (corpo, quem = token) => chamar(wiredVar, pedido(corpo, quem));
+        assert.equal((await gravar({ chave: 'teste1', valor: 9 }, '')).status, 401);
+        assert.deepEqual(await ler(), { status: 200, body: { chave: 'teste1', valor: 0 } });
+        assert.deepEqual(await gravar({ chave: 'teste1', valor: 123 }), { status: 200, body: { chave: 'teste1', valor: 123 } });
+        assert.deepEqual(await ler(), { status: 200, body: { chave: 'teste1', valor: 123 } });
+        assert.equal((await gravar({ chave: 'ruim!', valor: 1 })).status, 400);
+        assert.equal((await gravar({ chave: 'teste1', valor: 'nao' })).status, 400);
+    }
+
+    // Editor de planta (:floor)
+    {
+        assert.deepEqual(comando(':floor'), ['Planta']);
+        assert.deepEqual(comando(':pickall'), ['Recolher tudo']);
+        const base = { porta: [0, 1], mapa: ['x000', '0000', 'x000'] };
+        assert.equal(validarPlanta(base).ok, true);
+        assert.equal(validarPlanta(base).casas, 9);
+        assert.equal(validarPlanta({ porta: [0, 0], mapa: ['x0'] }).ok, false, 'porta em casa vazia falha');
+        assert.equal(validarPlanta({ porta: [0, 0], mapa: Array(MAX_LADO + 1).fill('0') }).ok, false);
+        const m1 = pintarCasa(base.mapa, 2, 1, '3');
+        assert.equal(m1[1][2], '3');
+        const m2 = ajustarAltura(m1, 2, 1, 1);
+        assert.equal(m2[1][2], '4');
+        const m3 = redimensionarMapa(m2, 6, 4);
+        assert.equal(m3.length, 4); assert.equal(m3[0].length, 6);
+        const exp = exportarPlanta({ porta: [0, 1], mapa: m3 });
+        const imp = importarPlanta(exp, [0, 1]);
+        assert.equal(imp.mapa[1][2], '4');
+        assert.equal(casasDa(imp), 21);
+    }
+
+    // Esteiras (rollers)
+    {
+        const catE = new Map([
+            ['esteira', movel({ cat: 'roller', pisa: 1, empilha: 1, altura: .45 })],
+            ['caixa', movel({ altura: 1 })],
+        ]);
+        assert.equal(ehEsteira(catE.get('esteira')), true);
+        const r1 = { classe: 'esteira', x: 2, y: 2, z: 0, dir: 2 };
+        const r2 = { classe: 'esteira', x: 3, y: 2, z: 0, dir: 2 };
+        const cx = { classe: 'caixa', x: 2, y: 2, z: .45, dir: 0 };
+        const sE = new Sala({ planta: 'pequena', moveis: [r1, r2, cx] }, catE);
+        const av = { casa: [3, 2], caminho: [], de: null };
+        const res = passoEsteiras(sE, [av], () => false);
+        assert.equal(res.moveis.length, 0, 'avatar no destino bloqueia caixa');
+        const sE2 = new Sala({ planta: 'pequena', moveis: [r1, r2, cx] }, catE);
+        const res2 = passoEsteiras(sE2, [], () => false);
+        assert.equal(res2.moveis.length, 1);
+        assert.deepEqual([cx.x, cx.y], [3, 2]);
+        const av2 = { casa: [2, 2], caminho: [], de: null };
+        const res3 = passoEsteiras(new Sala({ planta: 'pequena', moveis: [r1, r2] }, catE), [av2], () => false);
+        assert.equal(res3.avatares.length, 1);
+        assert.deepEqual(res3.avatares[0].para, [3, 2]);
+    }
+
+    // Itens de mão, máquinas, comidas, dados e poses normalizadas
+    {
+        assert.equal(ehDado({ cat: 'fortuna', classe: 'edice' }), true);
+        assert.equal(ehMaquinaOuComida({ cat: 'vending_machine', classe: 'bar_polyfon' }), true);
+        assert.equal(ehMaquinaOuComida({ cat: 'food', classe: 'habbocake' }), true);
+        assert.equal(itemDeMobi({ classe: 'samovar', nome: 'Samovar' }), 1);
+        assert.equal(itemDeMobi({ classe: 'habbocake', nome: 'Bolo' }), 29);
+        assert.equal(infoItemMao(27).tipo, 'flor');
+        assert.deepEqual(normalizarDirPose('lay', 4), { dBase: 2, espelho: true });
+        assert.deepEqual(normalizarDirPose('sit', 3), { dBase: 2, espelho: false });
+        assert.deepEqual(normalizarDirPose('sit', 6), { dBase: 0, espelho: true });
+        assert.deepEqual(normalizarDirPose('std', 5), { dBase: 1, espelho: true });
+    }
+
+    // Espaços públicos válidos no catálogo
+    if (fs.existsSync('cache/dados/moveis.json')) {
+        const todas = new Map(JSON.parse(fs.readFileSync('cache/dados/moveis.json', 'utf8')).map(x => [x.classe, x]));
+        for (const pub of SALAS_PUBLICAS) {
+            assert(PLANTAS[pub.planta], `planta pública ${pub.id}`);
+            for (const [cls] of pub.itens) assert(todas.has(cls), `móvel público faltando: ${cls}`);
+        }
+    }
+
+    // Servidor: salasEstado, salasAcesso (senha, lotação, campainha) e interacao
+    {
+        const [d1, v1] = await Promise.all(['dono1', 'visita1'].map(cadastrar));
+        const entrar = (sala, quem, senha) => chamar(salasAcesso, pedido({ acao: 'entrar', sala, senha, donoId: d1.id }, quem.token));
+        await salaDe(d1, 's-priv', { acesso: 'senha', senha: '123', maxPessoas: 5 });
+        assert.equal((await entrar('s-priv', { token: '' })).status, 401);
+        assert.equal((await entrar('s-priv', v1, 'err')).status, 403, 'mandar o id do dono não abre a sala');
+        assert.equal((await noChat(v1, 's-priv')).status, 403, 'sem a senha não ouve a sala');
+        assert.equal((await chamar(salasRede, consulta('/salas?id=s-priv', v1.token))).status, 403);
+        assert.equal((await entrar('s-priv', v1, '123')).status, 200);
+        const aberta = await chamar(salasRede, consulta('/salas?id=s-priv', v1.token));
+        assert.equal(aberta.status, 200); assert(!('senha' in aberta.body.sala), 'a senha não sai do servidor para visitantes');
+        assert.equal((await entrar('s-priv', d1)).status, 200);
+        assert(!JSON.stringify((await chamar(salasRede, consulta('/salas', v1.token))).body).includes('"senha":'), 'a lista não expõe senha');
+
+        // Campainha + interação ao vivo via SSE
+        await salaDe(d1, 's-camp', { acesso: 'campainha' });
+        assert.equal((await entrar('s-camp', v1)).body.erro, 'ausente', 'sem o dono ninguém abre');
+        const dono = await noChat(d1, 's-camp'), toque = await entrar('s-camp', v1);
+        assert.equal(toque.status, 202);
+        assert(dono.lista.some(e => e.campainha?.id === toque.body.campainha && e.campainha.nome === 'visita1'), 'dono recebeu campainha');
+        const responder = quem => chamar(salasAcesso, pedido({ acao: 'campainha_responder', id: toque.body.campainha, aceitar: true }, quem.token));
+        assert.equal((await responder(v1)).status, 403, 'quem tocou não se atende');
+        assert.equal((await responder(d1)).status, 204);
+        assert.equal((await chamar(salasAcesso, consulta(`/salas-acesso?campainha=${toque.body.campainha}`))).body.status, 'aceito');
+        const vis = await noChat(v1, 's-camp');
+        assert.equal(vis.status, 200);
+        assert.equal((await chamar(salasEstado, consulta('/salas-estado'))).body.lotacao['s-camp'], 2);
+        assert.equal((await chamar(interacao, pedido({ chave: dono.chave, tipo: 'passar_item', para: vis.id, item: 8 }))).status, 204);
+        assert(vis.lista.some(e => e.interacao?.tipo === 'passar_item' && e.interacao.item === 8));
+        dono.sair(); vis.sair();
+    }
+
+    // Regras puras: social/chat/moderação, economia, bots/mascotes e jogos/progressão
+    {
+        // Social & Chat
+        assert.deepEqual(alcanceFala('falar', [0, 0], [5, 5], 10), { visivel: true, distante: false, dist: 5 });
+        assert.deepEqual(alcanceFala('falar', [0, 0], [12, 0], 10), { visivel: true, distante: true, dist: 12 });
+        assert.equal(alcanceFala('falar', [0, 0], [20, 0], 10).visivel, false);
+        assert.equal(alcanceFala('gritar', [0, 0], [30, 30], 5).visivel, true);
+        assert(abafarFala('abcdefghij').endsWith('...'));
+        assert.equal(extrairCorHc('@red@ oi', true).cor, '#b52a40');
+        assert.equal(extrairCorHc('@red@ oi', false).cor, null);
+        assert.equal(limiteFlood('alta').maxMensagens, 3);
+        const blq = alternarBloqueio([], 'Troll');
+        assert(estaBloqueado(blq.lista, 'troll'));
+        const mod = {};
+        aplicarModeracao(mod, 'silenciados', 'Bia', 5, 1000);
+        assert(estaSilenciado(mod, 'bia', 2000));
+        assert(!estaSilenciado(mod, 'bia', 1000 + 6 * 60000));
+        aplicarModeracao(mod, 'banidos', 'Leo', 0, 1000);
+        assert(estaBanido(mod, 'Leo', 99999999));
+        removerModeracao(mod, 'banidos', 'leo');
+        assert(!estaBanido(mod, 'leo', 2000));
+        const stSoc = { nome: 'Ana', grupos: [] };
+        assert(adicionarAmigo(stSoc, { nome: 'Bia' }));
+        registrarDm(stSoc, 'Bia', { de: 'Ana', texto: 'Oi!' });
+        assert.equal(stSoc.mensagensPrivadas.bia.length, 1);
+        const grp = criarGrupo(stSoc, { nome: 'Polícia', criador: 'Ana' });
+        assert(stSoc.grupos.includes('Polícia'));
+        sairDoGrupo(stSoc, grp.id, 'Ana');
+        assert(!stSoc.grupos.includes('Polícia'));
+        entrarNoGrupo(stSoc, grp.id, 'Ana');
+        assert(stSoc.grupos.includes('Polícia'));
+        assert.equal(criarDenuncia({ alvo: 'X', motivo: 'spam' }).status, 'recebida');
+        adicionarNotificacao(stSoc, { texto: 'olá' });
+        assert.equal(stSoc.notificacoes.length, 1);
+
+        // Economia
+        assert.equal(valorMobiCredito('CF_50_goldbar'), 50);
+        assert.equal(precoDe({ classe: 'CF_20_moneybag' }).valor, 20);
+        const cart = { creditos: 100, duckets: 100, diamantes: 10, bcUsados: 0, bcLimite: 5 };
+        const comp = comprarItem(cart, { classe: 'rare_dragonlamp', cat: 'lighting', linha: 'rare' }, 2, { ehHc: true });
+        assert(comp.ok); assert.equal(comp.cashback, 5); assert.equal(cart.creditos, 55);
+        assert.equal(comprarItem(cart, { classe: 'x' }, 6, { usarBc: true }).ok, false, 'respeita limite BC');
+        assert.equal(resgatarCredito(cart, 'CF_10_coin_gold').valor, 10); assert.equal(cart.creditos, 65);
+        const pres = embrulharPresente('throne', 'Ana', 'Bia', 'Feliz dia!');
+        assert.equal(desembrulharPresente(pres).item, 'throne');
+        const tr = criarTroca('Ana', 'Bia');
+        adicionarItemTroca(tr, 'a', 'chair_plasto'); alternarAceiteTroca(tr, 'a'); alternarAceiteTroca(tr, 'b');
+        confirmarTroca(tr, 'a'); confirmarTroca(tr, 'b'); assert(tr.concluida);
+        assert.equal(taxaMercado(100), 1); assert.equal(tetoPrecoMercado(5), 100);
+        assert.equal(filtrarOfertas([{ nome: 'B', preco: 20 }, { nome: 'A', preco: 5 }], { ordem: 'barato' })[0].nome, 'A');
+
+        // Bots e mascotes
+        const bot = criarBot({ nome: 'Beto', funcao: 'garcom', falas: ['Oi', 'Tudo bem?'] });
+        assert.deepEqual([proximaFalaBot(bot), proximaFalaBot(bot), proximaFalaBot(bot)], ['Oi', 'Tudo bem?', 'Oi']);
+        assert.equal(respostaGarcom('quero um café por favor').itemId, 8);
+        const pet = criarMascote({ nome: 'Rex', especie: 'cachorro' });
+        decaimentoPet(pet, 10); assert(pet.fome < 85);
+        assert(acariciarPet(pet).ok && acariciarPet(pet).ok && acariciarPet(pet).ok);
+        assert.equal(acariciarPet(pet).ok, false, 'limite de 3 carinhos por dia');
+        alimentarPet(pet, 30);
+        assert(treinarPet(pet, 'Rex sentar').ok);
+        assert.equal(treinarPet(pet, 'Rex fingir').motivo, 'nivel');
+
+        // Jogos e progressão
+        assert.equal(nivelJogador(250).nivel, 3);
+        const stJ = { xp: 0, moedas: { creditos: 0, duckets: 0, diamantes: 0 } };
+        assert.equal(registrarProgresso(stJ, 'fotografo', 1).length, 1);
+        assert(stJ.emblemasDesbloqueados.includes('FOTO'));
+        const mis = obterMissoes(stJ).find(m => m.id === 'd-foto');
+        assert.equal(mis.atual, 1);
+        assert(resgatarMissao(stJ, 'd-foto').ok);
+        assert.equal(entrarEquipePortao('bb_gate_b'), 3);
+        const part = iniciarPartida('banzai', 60);
+        const patch = { classe: 'bb_patch1', estado: 0 };
+        pisarBanzai(patch, 3, part.placar); pisarBanzai(patch, 3, part.placar); pisarBanzai(patch, 3, part.placar);
+        assert.equal(part.placar[3], 4);
+        assert.equal(pisarBanzai(patch, 1, part.placar).mudou, false, 'piso travado nível 3 não muda');
+        const box = { classe: 'es_box', x: 3, y: 2, estado: 0 };
+        const exp = explodirFreeze([2, 2], [box], [{ casa: [4, 2] }], 1, part.placar);
+        assert.equal(exp.quebrados.length, 1); assert.equal(exp.atingidos.length, 1);
+        assert.equal(encerrarPartida(part).vencedor, 3);
+    }
+
+    // Servidor: moderação (silenciar/banir/denúncia), mensagens fora do quarto, amizade, economia e eventos
+    {
+        const [silvio, vera, zeca] = await Promise.all(['silvio', 'vera', 'zeca'].map(cadastrar));
+        await salaDe(zeca, 's-mod');
+        const moderar = (quem, acao, alvo, minutos) => chamar(moderacao, pedido({ acao, sala: 's-mod', alvo, minutos, donoId: zeca.id }, quem.token));
+        const u1 = await noChat(silvio, 's-mod'), u2 = await noChat(vera, 's-outra');
+        const falar = texto => chamar(chat, pedido({ chave: u1.chave, modo: 'falar', texto }));
+        assert.equal((await moderar({ token: '' }, 'banir', 'silvio')).status, 401);
+        assert.equal((await moderar(vera, 'banir', 'silvio')).status, 403, 'só o dono modera');
+        assert.equal((await moderar(zeca, 'silenciar', 'Silvio', 5)).status, 204);
+        assert.equal((await falar('oi')).status, 403, 'silenciado bloqueado no chat');
+        await chamar(conta, pedido({ acao: 'salvar', estado: { nome: 'Outro' } }, silvio.token));
+        assert.equal((await falar('oi')).status, 403, 'trocar de nome não tira o silêncio');
+        assert.equal((await moderar(zeca, 'dessilenciar', 'Outro')).status, 204);
+        assert.equal((await falar('voltou')).status, 204);
+        assert.equal((await moderar(zeca, 'banir', 'Vera', 0)).status, 204);
+        assert.equal((await chamar(salasAcesso, pedido({ acao: 'entrar', sala: 's-mod' }, vera.token))).status, 403, 'banido não entra');
+        assert.equal((await noChat(vera, 's-mod')).status, 403, 'banido não ouve o chat');
+        assert.equal((await moderar(zeca, 'banir', 'ninguém')).status, 404);
+        assert.equal((await moderar(silvio, 'denunciar', 'Vera')).status, 201);
+        assert.equal((await chamar(mensagens, pedido({ de: 'zeca', para: 'Vera', texto: 'dm fora' }, silvio.token))).body.entregue, 1);
+        assert(u2.lista.some(e => e.dm?.texto === 'dm fora' && e.dm.de === 'Outro'), 'o remetente é o da sessão');
+        assert.equal((await chamar(amizade, pedido({ acao: 'pedir', de: 'zeca', para: 'Vera' }, silvio.token))).body.entregue, 1);
+        assert(u2.lista.some(e => e.amizade?.de === 'Outro'));
+        u1.sair(); u2.sair();
+
+        // Economia no servidor
+        const eco = (quem, corpo) => chamar(economia, pedido(corpo, quem.token));
+        assert.equal((await eco({ token: '' }, { acao: 'comprar', donoId: silvio.id, classe: 'throne' })).status, 401, 'o id de outra pessoa não paga a compra');
+        assert.equal((await eco(silvio, { acao: 'sincronizar' })).body.carteira.creditos, 2500);
+        assert.equal((await eco(silvio, { acao: 'assinar_clube', tipo: 'hc' })).status, 200);
+        assert.equal((await eco(silvio, { acao: 'comprar', classe: 'chair_plasto', cat: 'chair', qtd: 10 })).body.cashback, 2);
+        const an = await eco(silvio, { acao: 'anunciar', classe: 'chair_plasto', nome: 'Cadeira', preco: 10 });
+        assert.equal(an.status, 201);
+        assert.equal((await eco(vera, { acao: 'comprar_mercado', id: an.body.oferta.id })).status, 200);
+        const antes = (await eco(vera, { acao: 'sincronizar' })).body.carteira.creditos;
+        assert.equal((await eco(vera, { acao: 'troca_concluir', creditosA: 0, creditosB: 1e6 })).body.carteira.creditos, antes, 'troca simulada não cria créditos');
+        assert.equal((await eco(vera, { acao: 'presentear', para: 'zeca', classe: 'throne' })).status, 404, 'presente só para quem está no hotel');
+
+        // Eventos
+        const promover = quem => chamar(eventosSala, pedido({ acao: 'promover', salaId: 's-mod', salaNome: 'Festa', titulo: 'Show', dono: 'x' }, quem.token));
+        assert.equal((await promover(vera)).status, 403);
+        assert.equal((await promover(zeca)).body.evento.dono, 'zeca');
+        assert.equal((await chamar(eventosSala, pedido({ acao: 'encerrar', salaId: 's-mod' }, vera.token))).body.eventos.length, 1);
+        assert.equal((await chamar(eventosSala, pedido({ acao: 'encerrar', salaId: 's-mod' }, zeca.token))).body.eventos.length, 0);
+    }
+
+    // Motor gráfico: sobreposição de mobis maiores, tapetes, culling e índice espacial em sala cheia
+    {
+        const div = { x: 2, y: 1, altura: 2, pisa: 0, senta: 0, deita: 0, empilha: 0 };
+        const mesa2 = { x: 2, y: 2, altura: 1, pisa: 0, senta: 0, deita: 0, empilha: 1 };
+        const tap = { x: 2, y: 2, altura: 0, pisa: 1, senta: 0, deita: 0, empilha: 0 };
+        assert(profundidadeMobi({ x: 3, y: 3, z: 0, dir: 0 }, tap) < (3 + 3) * 612, 'tapete abaixo do avatar na mesma casa');
+        assert(profundidadeMobi({ x: 3, y: 3, z: 0, dir: 0 }, div) > (3 + 3) * 612, 'divisória 2x1 acima do avatar de trás');
+        assert(profundidadeMobi({ x: 3, y: 3, z: 0, dir: 0 }, div) < (3 + 4) * 612, 'divisória 2x1 atrás do avatar da frente');
+        const pMesa = profundidadeMobi({ x: 2, y: 2, z: 0, dir: 0 }, mesa2);
+        const pEmCima = profundidadeMobi({ x: 2, y: 2, z: 1, dir: 0 }, { x: 1, y: 1, altura: 1, pisa: 0, senta: 0, deita: 0, empilha: 0 });
+        assert(pEmCima > pMesa, 'item empilhado em mesa 2x2 fica na frente dela');
+
+        const vis = { x0: 0, y0: 0, x1: 200, y1: 150 };
+        assert.equal(noQuadro({ x: 10, y: 10, w: 50, h: 50 }, vis), true);
+        assert.equal(noQuadro({ x: -40, y: 10, w: 50, h: 50 }, vis), true);
+        assert.equal(noQuadro({ x: 250, y: 10, w: 50, h: 50 }, vis), false);
+        assert.equal(noQuadro({ x: 10, y: 200, w: 50, h: 50 }, vis), false);
+
+        const catCheio = new Map([['piso', movel({ altura: 0, pisa: 1, empilha: 1 })], ['bloco', movel()]]);
+        const moveisCheio = [];
+        for (let i = 0; i < 250; i++) moveisCheio.push({ classe: i % 3 ? 'piso' : 'bloco', x: 1 + (i % 28), y: 1 + Math.floor(i / 28) * 2, z: 0, dir: 0 });
+        const sCheia = new Sala({ planta: 'modelo_5', moveis: moveisCheio }, catCheio);
+        const camSem = sCheia.caminho([1, 2], [20, 20]);
+        sCheia.congelarIndice();
+        const t0 = performance.now();
+        for (let i = 0; i < 30; i++) assert.deepEqual(sCheia.em(1 + (i % 10), 1), sCheia.em(1 + (i % 10), 1));
+        const camCom = sCheia.caminho([1, 2], [20, 20]);
+        sCheia.liberarIndice();
+        assert.deepEqual(camCom, camSem, 'índice espacial mantém exatamente o mesmo caminho');
+        assert(performance.now() - t0 < 500, 'pathfinding em sala cheia é rápido');
+    }
+
+    // Banco SQLite em disco: persistência entre reinícios e migração local
+    {
+        const arqDb = path.join(os.tmpdir(), `aurora-teste-${process.pid}-${Date.now()}.sqlite`);
+        let db1 = abrirBanco(arqDb);
+        const local = {
+            nome: 'AuroraGuest', figura: 'hd-180-1.ch-255-92.lg-280-82.sh-305-62', lema: 'Oi!', xp: 340,
+            inventario: { chair_plasto: { n: 4, novos: 1 } },
+            salas: [{ id: 's-mig', nome: 'Quarto Migrado', planta: 'pequena', piso: { cor: '#989865', xadrez: false }, parede: { cor: '#bdbfce' }, moveis: [{ idMobi: 'm1', classe: 'chair_plasto', x: 2, y: 2, z: 0, dir: 0, estado: 0 }] }],
+        };
+        const c1 = db1.criarConta({ usuario: 'alice_db', senha: 'segredo', estadoLocal: local });
+        assert(c1.token && c1.conta.usuario === 'alice_db');
+        assert.equal(c1.estado.xp, 340);
+        assert.equal(c1.estado.inventario.chair_plasto.n, 4);
+        assert.equal(c1.estado.salas[0].nome, 'Quarto Migrado');
+        assert.equal(db1.criarConta({ usuario: 'alice_db', senha: 'outra' }).erro, 'usuario_existe');
+        db1.fechar();
+
+        const db2 = abrirBanco(arqDb);
+        const auth = db2.autenticar({ usuario: 'alice_db', senha: 'segredo' });
+        assert(auth && auth.estado.lema === 'Oi!' && auth.estado.salas[0].moveis[0].idMobi === 'm1');
+        assert.equal(db2.autenticar({ usuario: 'alice_db', senha: 'errada' }), null);
+        db2.fechar();
+        for (const suf of ['', '-wal', '-shm']) try { fs.unlinkSync(arqDb + suf); } catch {}
+    }
+
+    // Contas e multiplayer em tempo real: /conta, /salas, /presenca, /troca e SSE
+    {
+        definirBanco(abrirBanco(':memory:'));
+        const rAlice = await chamar(conta, pedido({ acao: 'registrar', usuario: 'alice', senha: '1234', nome: 'Alice', estadoLocal: { figura: 'hd-180-1.ch-255-92', salas: [{ id: 'sala-alice', nome: 'Casa da Alice', planta: 'pequena', piso: { cor: '#989865', xadrez: false }, parede: { cor: '#bdbfce' }, moveis: [{ idMobi: 'm-luz', classe: 'lamp_basic', x: 3, y: 3, z: 0, dir: 0, estado: 0 }] }] } }));
+        assert.equal(rAlice.status, 201);
+        assert.equal((await chamar(conta, pedido({ acao: 'registrar', usuario: 'alice', senha: '9999' }))).status, 409);
+        assert.equal((await chamar(conta, pedido({ acao: 'entrar', usuario: 'alice', senha: 'errada' }))).status, 401);
+        const rBob = await chamar(conta, pedido({ acao: 'registrar', usuario: 'bob', senha: '1234', nome: 'Bob' }));
+        assert.equal(rBob.status, 201);
+        assert.equal((await chamar(conta, pedido({ acao: 'registrar', usuario: 'falsa', senha: '1234', nome: 'ALICE' }))).status, 409, 'nome do hotel é único');
+        assert.equal((await chamar(conta, pedido({ acao: 'salvar', estado: { nome: 'alice' } }, rBob.body.token))).body.nome, 'Bob', 'não toma o nome de outra pessoa');
+        assert.equal((await chamar(salasRede, pedido({ acao: 'excluir', salaId: 'sala-alice', donoId: rAlice.body.conta.id }, rBob.body.token))).status, 403);
+        assert.equal((await chamar(salasRede, pedido({ acao: 'excluir', salaId: 'sala-alice', donoId: rAlice.body.conta.id }))).status, 401);
+
+        // As salas voltam na ordem em que foram criadas, e um hotel grande cabe
+        const muitos = Array.from({ length: 5000 }, (_, i) => ({ idMobi: `m${i}`, classe: 'chair_plasto', x: 1, y: 1, z: 0, dir: 0, estado: 0 }));
+        const tres = ['b-1', 'b-2', 'b-3'].map(id => ({ id, nome: id, planta: 'pequena', moveis: id === 'b-2' ? muitos : [] }));
+        for (let i = 0; i < 2; i++) assert.equal((await chamar(conta, pedido({ acao: 'salvar', estado: { salas: tres } }, rBob.body.token))).status, 200);
+        assert.deepEqual((await chamar(conta, consulta('/conta', rBob.body.token))).body.estado.salas.map(s => [s.id, s.moveis.length]), [['b-1', 0], ['b-2', 5000], ['b-3', 0]]);
+
+        // Com convite, só cria conta quem tem o código; quem já tem conta continua entrando
+        process.env.CONVITE = 'frase-secreta';
+        const convidar = convite => chamar(conta, pedido({ acao: 'registrar', usuario: 'amiga', senha: 'teste123', nome: 'Amiga', convite })).then(r => r.status);
+        assert.equal((await chamar(conta, consulta('/conta'))).body.convite, true);
+        assert.equal(await convidar(), 403); assert.equal(await convidar('errado'), 403); assert.equal(await convidar(' frase-secreta '), 201);
+        assert.equal((await chamar(conta, pedido({ acao: 'entrar', usuario: 'amiga', senha: 'teste123' }))).status, 200);
+        delete process.env.CONVITE;
+
+        // Cinco senhas erradas seguidas travam a entrada por um minuto
+        const entrar = senha => chamar(conta, pedido({ acao: 'entrar', usuario: 'bob', senha })).then(r => r.status);
+        for (let i = 0; i < 5; i++) assert.equal(await entrar('errada'), 401);
+        assert.equal(await entrar('1234'), 429);
+
+        const listaSalas = await chamar(salasRede, consulta('/salas', rBob.body.token));
+        assert(listaSalas.body.salas.some(s => s.id === 'sala-alice'));
+        const detalhe = await chamar(salasRede, consulta('/salas?id=sala-alice', rBob.body.token));
+        assert.equal(detalhe.body.sala.nome, 'Casa da Alice');
+
+        const sAlice = await noChat(rAlice.body, 'sala-alice', '&figura=hd-180-1.ch-255-92&x=2&y=2');
+        const sBob = await noChat(rBob.body, 'sala-alice', '&figura=hd-180-2.ch-255-90&x=1&y=2');
+        assert.equal((await chamar(presenca, pedido({ chave: sAlice.chave, destino: [4, 4], figura: 'hd-180-1.ch-255-92' }, rAlice.body.token))).status, 204);
+        assert(sBob.lista.some(e => e.avatar?.destino?.[0] === 4 && e.avatar?.figura === 'hd-180-1.ch-255-92'));
+
+        // Dono coloca, gira e recolhe; visitante é bloqueado em edição (403), mas pode usar (200)
+        assert.equal((await chamar(salasRede, pedido({ acao: 'movel', chave: sAlice.chave, sala: 'sala-alice', op: 'colocar', movel: { idMobi: 'm-new', classe: 'chair_plasto', x: 5, y: 5, z: 0, dir: 0, estado: 0 } }, rAlice.body.token))).status, 200);
+        assert(sBob.lista.some(e => e.salaEvento?.op === 'colocar' && e.salaEvento?.movel?.idMobi === 'm-new'));
+        assert.equal((await chamar(salasRede, pedido({ acao: 'movel', chave: sBob.chave, sala: 'sala-alice', op: 'guardar', movelId: 'm-new' }, rBob.body.token))).status, 403);
+        assert.equal((await chamar(salasRede, pedido({ acao: 'movel', chave: sBob.chave, sala: 'sala-alice', op: 'usar', movelId: 'm-luz', estado: 1 }, rBob.body.token))).status, 200);
+        assert(sAlice.lista.some(e => e.salaEvento?.op === 'usar' && e.salaEvento?.estado === 1));
+        const apos = await chamar(salasRede, consulta('/salas?id=sala-alice', rAlice.body.token));
+        assert.equal(apos.body.sala.moveis.find(m => m.idMobi === 'm-luz').estado, 1);
+
+        // Sync WIRED em rede
+        assert.equal((await chamar(presenca, pedido({ chave: sAlice.chave, tipo: 'wired', evento: { tipo: 'rede_msg', canal: 'c1', mensagem: 'vai' } }, rAlice.body.token))).status, 204);
+        assert(sBob.lista.some(e => e.wiredSync?.evento?.canal === 'c1'));
+
+        // Troca ao vivo em 2 etapas com transferência atômica de créditos no banco
+        const tInit = await chamar(trocaRede, pedido({ acao: 'iniciar', chave: sAlice.chave, paraNome: 'Bob' }, rAlice.body.token));
+        assert.equal(tInit.status, 201);
+        const tid = tInit.body.id;
+        await chamar(trocaRede, pedido({ acao: 'creditos', chave: sAlice.chave, id: tid, valor: 100 }, rAlice.body.token));
+        await chamar(trocaRede, pedido({ acao: 'aceitar', chave: sAlice.chave, id: tid }, rAlice.body.token));
+        await chamar(trocaRede, pedido({ acao: 'aceitar', chave: sBob.chave, id: tid }, rBob.body.token));
+        await chamar(trocaRede, pedido({ acao: 'confirmar', chave: sAlice.chave, id: tid }, rAlice.body.token));
+        const tFim = await chamar(trocaRede, pedido({ acao: 'confirmar', chave: sBob.chave, id: tid }, rBob.body.token));
+        assert.equal(tFim.body.concluida, true);
+        const contaAlice = await chamar(conta, consulta('/conta', rAlice.body.token));
+        const contaBob = await chamar(conta, consulta('/conta', rBob.body.token));
+        assert.equal(contaAlice.body.estado.moedas.creditos, 2400);
+        assert.equal(contaBob.body.estado.moedas.creditos, 2600);
+        sAlice.sair(); sBob.sair();
+    }
 }
 {
     // SWF mínimo com um pixel vermelho meio transparente, o nome dele e a posição.

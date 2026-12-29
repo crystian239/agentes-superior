@@ -6,6 +6,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
+import { aplicarModeracao, criarDenuncia, estaBanido, estaSilenciado, limiteFlood, normalizarNome, removerModeracao } from './publico/motor/social.js';
+import { BONUS_HC_DIARIO, PRECO_BC, PRECO_HC, comprarItem, resgatarCredito, taxaMercado, tetoPrecoMercado } from './publico/motor/economia.js';
+import { abrirBanco } from './banco.mjs';
+
+let db = abrirBanco(':memory:');
+export function definirBanco(novo) {
+    try { db?.fechar?.(); } catch {}
+    db = novo;
+    wiredVars.clear();
+    modSalas.clear();
+    liberados.clear();
+    tentativas.clear();
+    trocasAtivas.clear();
+    mercado = [...db.listarMercado()];
+}
 
 const RAIZ = import.meta.dirname;
 const PUBLICO = path.join(RAIZ, 'publico');
@@ -250,21 +265,71 @@ const conexoes = new Map();
 const enviar = (c, dados) => c.res.write(`data: ${JSON.stringify(dados)}\n\n`);
 const presentes = sala => [...conexoes.values()].filter(c => c.sala === sala);
 function atualizarLista(sala) {
-    const lista = presentes(sala), pessoas = lista.map(({ id, nome }) => ({ id, nome }));
+    const lista = presentes(sala);
+    const pessoas = lista.map(({ id, nome, contaId, avatar }) => ({
+        id, nome, contaId,
+        ...(avatar?.figura && { avatar }),
+    }));
     for (const c of lista) enviar(c, { pessoas });
+}
+
+function tokenDaReq(req) {
+    const auth = req.headers?.authorization || '';
+    if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+    try { return new URL(req.url, 'http://x').searchParams.get('token') || ''; } catch { return ''; }
+}
+// Quem é a pessoa vem só da sessão; ids e nomes escritos no pedido não valem como identidade.
+const contaDaReq = req => db.obterSessao(tokenDaReq(req))?.conta;
+const contaOu401 = (req, res) => {
+    const c = contaDaReq(req);
+    if (!c) jsonResp(res, 401, { erro: 'Entre na sua conta.' });
+    return c;
+};
+// Do nome digitado para o id: primeiro quem está online (a segunda aba de alguém aparece como "Ana #2"), depois o cadastro.
+const idPeloNome = nome => {
+    const chave = normalizarNome(nome);
+    return [...conexoes.values()].find(c => normalizarNome(c.nome) === chave)?.contaId ?? db.contaPorNome(nome)?.id;
+};
+function enviarPara(contaId, dados) {
+    const abas = [...conexoes.values()].filter(c => c.contaId === contaId);
+    for (const c of abas) enviar(c, dados);
+    return abas.length;
+}
+
+// As regras de cada sala ficam no banco, junto da sala; as públicas não estão lá e são abertas.
+const liberados = new Set();   // `sala:conta` de quem acertou a senha ou teve a campainha atendida
+const ehDono = (sala, contaId) => !!contaId && db.obterSala(sala)?.donoId === contaId;
+function barreira(sala, contaId) {
+    const reg = db.obterSala(sala), acesso = reg?.dados.acesso || 'aberta';
+    if (!reg || reg.donoId === contaId) return null;
+    if (estaBanido(obterModSala(sala), contaId)) return 'banido';
+    return acesso === 'aberta' || acesso !== 'invisivel' && liberados.has(`${sala}:${contaId}`) ? null : acesso;
 }
 
 export async function chat(req, res) {
     const fim = status => res.writeHead(status).end();
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return fim(403);
     if (req.method === 'GET') {
-        const p = new URL(req.url, 'http://x').searchParams, sala = p.get('sala'), nome = p.get('nome')?.trim();
-        if (!sala || !/^[\w-]{1,64}$/.test(sala) || !nome || nome.length > 18 || /\p{Cc}/u.test(nome)) return fim(400);
+        const p = new URL(req.url, 'http://x').searchParams, sala = p.get('sala'), dela = contaDaReq(req);
+        if (!dela) return fim(401);
+        if (!sala || !/^[\w-]{1,64}$/.test(sala)) return fim(400);
+        if (barreira(sala, dela.id)) return fim(403);
         const chave = crypto.randomUUID(), id = crypto.randomUUID();
         const nomes = new Set(presentes(sala).map(c => c.nome.toLowerCase()));
-        let apelido = nome;
-        for (let i = 2; nomes.has(apelido.toLowerCase()); i++) apelido = `${nome} #${i}`;
-        const c = { res, id, sala, nome: apelido, recentes: [] };
+        let apelido = dela.nome;
+        for (let i = 2; nomes.has(apelido.toLowerCase()); i++) apelido = `${dela.nome} #${i}`;
+        const figuraParam = p.get('figura')?.slice(0, 200) || '';
+        const xParam = Number(p.get('x')), yParam = Number(p.get('y')), dirParam = Number(p.get('dir'));
+        const avatar = {
+            figura: figuraParam,
+            lema: (p.get('lema') || '').slice(0, 38),
+            x: Number.isFinite(xParam) ? xParam : 0,
+            y: Number.isFinite(yParam) ? yParam : 0,
+            z: 0,
+            dir: Number.isFinite(dirParam) ? ((Math.round(dirParam) % 8) + 8) % 8 : 2,
+            base: 'std', danca: 0, noChao: false, dormindo: false, handitem: 0, efeitoId: 0,
+        };
+        const c = { res, id, chave, sala, nome: apelido, contaId: dela.id, recentes: [], avatar };
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
         conexoes.set(chave, c);
         res.on('close', () => { conexoes.delete(chave); atualizarLista(sala); });
@@ -282,17 +347,585 @@ export async function chat(req, res) {
         }
         corpo = JSON.parse(corpo);
     } catch { return fim(400); }
-    const { chave, modo, texto, para } = corpo ?? {}, c = conexoes.get(chave);
+    const { chave, modo, texto, para, x, y } = corpo ?? {}, c = conexoes.get(chave);
     if (!c) return fim(401);
+    if (estaSilenciado(obterModSala(c.sala), c.contaId)) return fim(403);
     if (!['falar', 'gritar', 'sussurrar'].includes(modo) || typeof texto !== 'string' || !texto.trim() || texto.length > 120 || /\p{Cc}/u.test(texto)) return fim(400);
     const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
     if (modo === 'sussurrar' ? !alvo || alvo === c : para != null) return fim(409);
-    const agora = Date.now();
-    c.recentes = c.recentes.filter(m => agora - m.hora < 5000);
-    if (c.recentes.length >= 5 || c.recentes.filter(m => m.texto === texto.trim().toLowerCase()).length >= 2) return fim(429);
+    const agora = Date.now(), lim = limiteFlood(db.obterSala(c.sala)?.dados.chatCfg?.protecao);
+    c.recentes = c.recentes.filter(m => agora - m.hora < lim.janelaMs);
+    if (c.recentes.length >= lim.maxMensagens || c.recentes.filter(m => m.texto === texto.trim().toLowerCase()).length >= lim.maxRepetidas) return fim(429);
     c.recentes.push({ texto: texto.trim().toLowerCase(), hora: agora });
-    for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome });
+    const pos = typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? { x, y } : {};
+    for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome, ...pos });
     return fim(204);
+}
+
+const wiredVars = new Map();
+const campainhas = new Map();     // id -> { id, sala, contaId, status }
+const modSalas = new Map();       // salaId -> { silenciados: {}, banidos: {} }, pelo id da conta
+const denunciasServidor = [];
+const tentativas = new Map();    // usuário -> { erros, ate }
+const eventosAtivos = [];
+const trocasAtivas = new Map();
+let mercado = [...db.listarMercado()];
+
+const obterModSala = salaId => {
+    if (!modSalas.has(salaId)) modSalas.set(salaId, db.lerModeracao(salaId));
+    return modSalas.get(salaId);
+};
+
+async function lerJson(req, res, limite = 1024) {
+    if (req.headers['content-type'] !== 'application/json') { res.writeHead(415).end(); return null; }
+    let corpo = '';
+    try {
+        req.setEncoding('utf8');
+        for await (const parte of req) {
+            corpo += parte;
+            if (corpo.length > limite) { res.writeHead(413).end(); return null; }
+        }
+        return JSON.parse(corpo);
+    } catch { res.writeHead(400).end(); return null; }
+}
+
+const jsonResp = (res, status, corpo) => {
+    if (corpo === undefined) return res.writeHead(status).end();
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(corpo));
+};
+
+export async function wiredVar(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method === 'GET') {
+        const chave = new URL(req.url, 'http://x').searchParams.get('chave')?.trim();
+        if (!chave || !/^[\w.-]{1,64}$/.test(chave)) return jsonResp(res, 400);
+        const valor = wiredVars.has(chave) ? wiredVars.get(chave) : db.lerWiredVar(chave);
+        return jsonResp(res, 200, { chave, valor });
+    }
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    if (!contaOu401(req, res)) return;
+    const corpo = await lerJson(req, res, 512);
+    if (!corpo) return;
+    const { chave, valor } = corpo;
+    if (typeof chave !== 'string' || !/^[\w.-]{1,64}$/.test(chave) || typeof valor !== 'number' || !Number.isFinite(valor)) return jsonResp(res, 400);
+    if (!wiredVars.has(chave) && wiredVars.size >= 500) wiredVars.delete(wiredVars.keys().next().value);
+    wiredVars.set(chave, valor);
+    db.gravarWiredVar(chave, valor);
+    return jsonResp(res, 200, { chave, valor });
+}
+
+export function salasEstado(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'GET') return jsonResp(res, 405);
+    const lotacao = {};
+    for (const c of conexoes.values()) lotacao[c.sala] = (lotacao[c.sala] ?? 0) + 1;
+    return jsonResp(res, 200, { lotacao });
+}
+
+export async function salasAcesso(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method === 'GET') {
+        const id = new URL(req.url, 'http://x').searchParams.get('campainha');
+        const c = id && campainhas.get(id);
+        if (!c) return jsonResp(res, 404);
+        return jsonResp(res, 200, { status: c.status });
+    }
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    const corpo = await lerJson(req, res, 1024);
+    if (!corpo) return;
+    const { acao, sala } = corpo;
+    if (acao === 'entrar') {
+        if (!sala || !/^[\w-]{1,64}$/.test(sala)) return jsonResp(res, 400);
+        const reg = db.obterSala(sala), maxPessoas = reg?.dados.maxPessoas || 50, motivo = barreira(sala, dela.id);
+        if (motivo === 'banido' || motivo === 'invisivel') return jsonResp(res, 403, { erro: motivo });
+        if (presentes(sala).length >= maxPessoas) return jsonResp(res, 409, { erro: 'lotada', maxPessoas });
+        if (motivo === 'senha') {
+            if (!reg.dados.senha || corpo.senha !== reg.dados.senha) return jsonResp(res, 403, { erro: 'senha' });
+            liberados.add(`${sala}:${dela.id}`);
+        }
+        if (motivo === 'campainha') {
+            const donos = presentes(sala).filter(c => c.contaId === reg.donoId);
+            if (!donos.length) return jsonResp(res, 403, { erro: 'ausente' });
+            const id = crypto.randomUUID();
+            campainhas.set(id, { id, sala, contaId: dela.id, status: 'pendente' });
+            if (campainhas.size > 200) campainhas.delete(campainhas.keys().next().value);
+            for (const c of donos) enviar(c, { campainha: { id, nome: dela.nome, sala } });
+            return jsonResp(res, 202, { campainha: id });
+        }
+        return jsonResp(res, 200, { ok: true });
+    }
+    if (acao === 'campainha_responder') {
+        const pedido = typeof corpo.id === 'string' ? campainhas.get(corpo.id) : null;
+        if (!pedido) return jsonResp(res, 404);
+        if (!ehDono(pedido.sala, dela.id)) return jsonResp(res, 403, { erro: 'proibido' });
+        pedido.status = corpo.aceitar ? 'aceito' : 'recusado';
+        if (corpo.aceitar) liberados.add(`${pedido.sala}:${pedido.contaId}`);
+        return jsonResp(res, 204);
+    }
+    return jsonResp(res, 400);
+}
+
+export async function interacao(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const corpo = await lerJson(req, res, 512);
+    if (!corpo) return;
+    const { chave, tipo, para, item } = corpo, c = conexoes.get(chave);
+    if (!c) return jsonResp(res, 401);
+    if (!['respeitar', 'passar_item', 'acenar', 'beijar'].includes(tipo)) return jsonResp(res, 400);
+    const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
+    if (!alvo || alvo === c) return jsonResp(res, 409);
+    const payload = { interacao: { tipo, deId: c.id, deNome: c.nome, paraId: alvo.id, paraNome: alvo.nome, ...(item != null && { item: Number(item) || 0 }) } };
+    for (const a of sala) enviar(a, payload);
+    return jsonResp(res, 204);
+}
+
+export async function moderacao(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    if (req.method === 'GET') {
+        const sala = new URL(req.url, 'http://x').searchParams.get('sala');
+        if (!ehDono(sala, dela.id)) return jsonResp(res, 403, { erro: 'proibido' });
+        const m = obterModSala(sala), agora = Date.now();
+        const ativos = mapa => Object.values(mapa ?? {}).filter(e => e.expira === 0 || e.expira > agora);
+        return jsonResp(res, 200, { silenciados: ativos(m.silenciados), banidos: ativos(m.banidos) });
+    }
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const corpo = await lerJson(req, res, 2048);
+    if (!corpo) return;
+    const { acao, sala, alvo, minutos = 5, motivo = '' } = corpo;
+    if (acao === 'denunciar') {
+        if (!alvo) return jsonResp(res, 400);
+        const den = criarDenuncia({ alvo, categoria: corpo.categoria, motivo, sala: sala ?? '', evidencias: corpo.evidencias, autor: dela.nome });
+        den.autorId = dela.id;
+        denunciasServidor.unshift(den);
+        if (denunciasServidor.length > 200) denunciasServidor.length = 200;
+        db.inserirDenuncia(den);
+        return jsonResp(res, 201, { id: den.id, status: den.status });
+    }
+    if (!sala || !/^[\w-]{1,64}$/.test(sala) || !alvo) return jsonResp(res, 400);
+    if (!ehDono(sala, dela.id)) return jsonResp(res, 403, { erro: 'proibido' });
+    const id = idPeloNome(alvo), m = obterModSala(sala);
+    if (!id) return jsonResp(res, 404, { erro: 'Pessoa não encontrada.' });
+    if (id === dela.id) return jsonResp(res, 400, { erro: 'Você é o dono desta sala.' });
+    const avisarAlvo = extra => { for (const c of presentes(sala)) if (c.contaId === id) enviar(c, { moderacao: { acao, sala, alvo, motivo, ...extra } }); };
+    const tipo = { silenciar: 'silenciados', dessilenciar: 'silenciados', banir: 'banidos', desbanir: 'banidos' }[acao];
+    if (acao === 'expulsar') avisarAlvo();
+    else if (acao === 'dessilenciar' || acao === 'desbanir') removerModeracao(m, tipo, id);
+    else if (tipo) {
+        const min = Number(minutos) || (acao === 'banir' ? 0 : 5);
+        aplicarModeracao(m, tipo, id, min);
+        m[tipo][id].nome = String(alvo);
+        avisarAlvo(acao === 'silenciar' ? { minutos: min } : {});
+        if (acao === 'banir') {
+            liberados.delete(`${sala}:${id}`);
+            for (const c of presentes(sala)) if (c.contaId === id) c.res.end();
+        }
+    } else return jsonResp(res, 400);
+    if (tipo) db.gravarModeracao(sala, m);
+    return jsonResp(res, 204);
+}
+
+export async function mensagens(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    const corpo = await lerJson(req, res, 1024);
+    if (!corpo) return;
+    const { para, texto } = corpo;
+    if (!para || typeof texto !== 'string' || !texto.trim() || texto.length > 200) return jsonResp(res, 400);
+    const dm = { de: dela.nome, para: String(para).trim(), texto: texto.trim(), hora: Date.now() };
+    return jsonResp(res, 200, { entregue: enviarPara(idPeloNome(para), { dm }), dm });
+}
+
+export async function amizade(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    const corpo = await lerJson(req, res, 512);
+    if (!corpo) return;
+    const { acao, para } = corpo;
+    if (!['pedir', 'aceitar', 'recusar'].includes(acao) || !para) return jsonResp(res, 400);
+    return jsonResp(res, 200, { entregue: enviarPara(idPeloNome(para), { amizade: { acao, de: dela.nome, para } }) });
+}
+
+const resumoCarteira = c => ({ creditos: c.creditos, duckets: c.duckets, diamantes: c.diamantes, hcAte: c.hcAte, bcAte: c.bcAte, bcUsados: c.bcUsados, bcLimite: c.bcLimite, vendas: c.vendas, totalItens: Object.values(c.itens).reduce((s, n) => s + n, 0) });
+
+export async function economia(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    if (req.method === 'GET') return jsonResp(res, 200, { carteira: resumoCarteira(db.obterCarteira(dela.id)), mercado: [...mercado] });
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const corpo = await lerJson(req, res, 2048);
+    if (!corpo) return;
+    const { acao } = corpo, donoId = dela.id, c = db.obterCarteira(donoId), agora = Date.now();
+    if (acao === 'sincronizar') return jsonResp(res, 200, { carteira: resumoCarteira(c), mercado: [...mercado] });
+    if (acao === 'comprar') {
+        const info = { classe: String(corpo.classe || ''), cat: String(corpo.cat || ''), linha: String(corpo.linha || '') };
+        if (!info.classe) return jsonResp(res, 400);
+        const qtd = Math.max(1, Math.min(100, Math.floor(Number(corpo.qtd) || 1)));
+        const usarBc = !!corpo.usarBc && c.bcAte > agora;
+        const r = comprarItem(c, info, qtd, { usarBc, ehHc: c.hcAte > agora });
+        if (!r.ok) return jsonResp(res, 409, { erro: r.erro, carteira: resumoCarteira(c) });
+        if (!usarBc) c.itens[info.classe] = (c.itens[info.classe] ?? 0) + qtd;
+        db.salvarCarteira(donoId, c);
+        return jsonResp(res, 200, { ...r, carteira: resumoCarteira(c) });
+    }
+    if (acao === 'resgatar_credito') {
+        const r = resgatarCredito(c, corpo.classe);
+        if (!r.ok) return jsonResp(res, 400);
+        db.salvarCarteira(donoId, c);
+        return jsonResp(res, 200, { ...r, carteira: resumoCarteira(c) });
+    }
+    if (acao === 'assinar_clube') {
+        const tipo = corpo.tipo === 'bc' ? 'bc' : 'hc', preco = tipo === 'bc' ? PRECO_BC : PRECO_HC;
+        if (c.creditos < preco) return jsonResp(res, 409, { erro: `Saldo insuficiente (${c.creditos}/${preco}).`, carteira: resumoCarteira(c) });
+        c.creditos -= preco;
+        const trintaDias = 30 * 864e5;
+        if (tipo === 'hc') c.hcAte = Math.max(agora, c.hcAte) + trintaDias;
+        else { c.bcAte = Math.max(agora, c.bcAte) + trintaDias; c.bcLimite += 250; }
+        db.salvarCarteira(donoId, c);
+        return jsonResp(res, 200, { ok: true, tipo, carteira: resumoCarteira(c) });
+    }
+    if (acao === 'bonus_hc') {
+        const hoje = new Date(agora).toISOString().slice(0, 10);
+        if (c.hcAte <= agora) return jsonResp(res, 403, { erro: 'Assine o Habbo Club primeiro.' });
+        if (c.bonusDia === hoje) return jsonResp(res, 409, { erro: 'Bônus diário já resgatado hoje.' });
+        c.bonusDia = hoje; c.creditos += BONUS_HC_DIARIO;
+        db.salvarCarteira(donoId, c);
+        return jsonResp(res, 200, { ok: true, valor: BONUS_HC_DIARIO, carteira: resumoCarteira(c) });
+    }
+    if (acao === 'anunciar') {
+        const preco = Math.floor(Number(corpo.preco) || 0), classe = String(corpo.classe || ''), nome = String(corpo.nome || classe).slice(0, 60);
+        const teto = tetoPrecoMercado(c.vendas);
+        if (!classe || preco < 1 || preco > teto) return jsonResp(res, 400, { erro: `Preço deve ficar entre 1 e ${teto} créditos.` });
+        const taxa = taxaMercado(preco);
+        if (c.creditos < taxa) return jsonResp(res, 409, { erro: `Saldo insuficiente para a taxa de ${taxa}c.` });
+        c.creditos -= taxa;
+        db.salvarCarteira(donoId, c);
+        const oferta = { id: `mkt-${Date.now()}-${Math.floor(Math.random() * 1000)}`, classe, nome, vendedor: dela.nome, vendedorId: donoId, preco, criada: agora };
+        mercado.unshift(oferta);
+        db.inserirOferta(oferta);
+        return jsonResp(res, 201, { oferta, taxa, carteira: resumoCarteira(c), mercado: [...mercado] });
+    }
+    if (acao === 'comprar_mercado') {
+        const idx = mercado.findIndex(o => o.id === corpo.id);
+        if (idx < 0) return jsonResp(res, 404, { erro: 'Oferta não encontrada.' });
+        const o = mercado[idx];
+        if (c.creditos < o.preco) return jsonResp(res, 409, { erro: `Saldo insuficiente (${c.creditos}/${o.preco}).` });
+        c.creditos -= o.preco;
+        c.itens[o.classe] = (c.itens[o.classe] ?? 0) + 1;
+        db.salvarCarteira(donoId, c);
+        const vend = db.obterCarteira(o.vendedorId);   // o próprio hotel vende e não tem carteira
+        if (vend) {
+            vend.creditos += o.preco; vend.vendas++;
+            db.salvarCarteira(o.vendedorId, vend);
+        }
+        mercado.splice(idx, 1);
+        db.removerOferta(o.id);
+        return jsonResp(res, 200, { ok: true, oferta: o, carteira: resumoCarteira(c), mercado: [...mercado] });
+    }
+    if (acao === 'cancelar_mercado') {
+        const idx = mercado.findIndex(o => o.id === corpo.id && o.vendedorId === donoId);
+        if (idx < 0) return jsonResp(res, 404);
+        const [removida] = mercado.splice(idx, 1);
+        db.removerOferta(removida.id);
+        return jsonResp(res, 200, { ok: true, oferta: removida, mercado: [...mercado] });
+    }
+    if (acao === 'presentear') {
+        const { para, classe, mensagem = '' } = corpo;
+        if (!para || !classe) return jsonResp(res, 400);
+        // Só uma aba recebe: cada aba que recebe guarda o móvel no inventário.
+        const id = idPeloNome(para), aba = [...conexoes.values()].find(x => x.contaId === id);
+        if (!aba) return jsonResp(res, 404, { erro: `${para} não está no hotel agora.` });
+        enviar(aba, { presente: { de: dela.nome, para, classe, mensagem: String(mensagem).slice(0, 120) } });
+        return jsonResp(res, 204);
+    }
+    if (acao === 'troca_concluir') {
+        // Troca com quem não está online: é simulada, então só tira créditos, nunca cria.
+        const credA = Math.max(0, Math.floor(Number(corpo.creditosA) || 0));
+        if (c.creditos < credA) return jsonResp(res, 409, { erro: 'Saldo insuficiente para os créditos da troca.' });
+        c.creditos -= credA;
+        c.vendas++;
+        db.salvarCarteira(donoId, c);
+        return jsonResp(res, 200, { ok: true, carteira: resumoCarteira(c) });
+    }
+    return jsonResp(res, 400);
+}
+
+// ---------- Contas, Salas em rede, Presença e Trocas ao vivo
+
+const LIMITE_ESTADO = 8_000_000;   // hotel inteiro de uma pessoa: milhares de móveis e as 12 fotos do álbum
+
+export async function conta(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method === 'GET') {
+        const dela = contaDaReq(req);
+        if (!dela) return jsonResp(res, 200, { autenticado: false, convite: !!process.env.CONVITE });
+        return jsonResp(res, 200, { autenticado: true, conta: dela, estado: db.carregarEstadoConta(dela.id) });
+    }
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const corpo = await lerJson(req, res, LIMITE_ESTADO);
+    if (!corpo) return;
+    const { acao } = corpo;
+    if (acao === 'registrar') {
+        // Com CONVITE definido, só cria conta quem recebeu o código.
+        if (process.env.CONVITE && String(corpo.convite ?? '').trim() !== process.env.CONVITE) return jsonResp(res, 403, { erro: 'Código de convite errado. Peça o código ao dono do hotel.' });
+        const r = db.criarConta({ usuario: corpo.usuario, senha: corpo.senha, nome: corpo.nome, estadoLocal: corpo.estadoLocal });
+        if (r.erro === 'usuario_existe') return jsonResp(res, 409, { erro: 'Este nome de usuário já existe.' });
+        if (r.erro === 'nome_existe') return jsonResp(res, 409, { erro: 'Já existe alguém com esse nome no hotel.' });
+        if (r.erro) return jsonResp(res, 400, { erro: r.erro === 'senha_curta' ? 'A senha deve ter pelo menos 4 caracteres.' : 'Usuário inválido (3 a 18 caracteres: a-z, 0-9, _, ., -).' });
+        return jsonResp(res, 201, r);
+    }
+    if (acao === 'entrar') {
+        const usuario = String(corpo.usuario ?? '').trim().toLowerCase().slice(0, 18), agora = Date.now();
+        const t = tentativas.get(usuario) ?? { erros: 0, ate: 0 };
+        if (t.ate > agora) return jsonResp(res, 429, { erro: 'Muitas senhas erradas. Espere um minuto e tente de novo.' });
+        const r = db.autenticar({ usuario, senha: corpo.senha });
+        if (!r) {
+            if (tentativas.size > 1000) tentativas.clear();
+            const erros = t.erros + 1;
+            tentativas.set(usuario, erros >= 5 ? { erros: 0, ate: agora + 60_000 } : { erros, ate: 0 });
+            return jsonResp(res, 401, { erro: 'Usuário ou senha incorretos.' });
+        }
+        tentativas.delete(usuario);
+        return jsonResp(res, 200, r);
+    }
+    if (acao === 'sair') {
+        db.encerrarSessao(tokenDaReq(req));
+        return jsonResp(res, 204);
+    }
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    if (acao === 'salvar') {
+        const r = db.salvarEstadoConta(dela.id, corpo.estado);
+        if (!r) return jsonResp(res, 400);
+        if (r.nome !== dela.nome) for (const c of conexoes.values()) if (c.contaId === dela.id) {
+            c.nome = r.nome;
+            for (const outro of presentes(c.sala)) if (outro !== c) enviar(outro, { avatar: { id: c.id, nome: c.nome } });
+            atualizarLista(c.sala);
+        }
+        return jsonResp(res, 200, { ok: true, nome: r.nome });
+    }
+    if (acao === 'migrar') {
+        const r = db.migrarEstadoLocal(dela.id, corpo.estadoLocal);
+        return jsonResp(res, 200, r);
+    }
+    return jsonResp(res, 400);
+}
+
+const OPS_DONO_SALA = new Set(['colocar', 'mover', 'girar', 'guardar', 'recolher_tudo', 'decorar', 'planta']);
+
+export async function salasRede(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    if (req.method === 'GET') {
+        const id = new URL(req.url, 'http://x').searchParams.get('id');
+        if (id) {
+            const reg = db.obterSala(id);
+            if (!reg) return jsonResp(res, 404, { erro: 'Sala não encontrada.' });
+            const erro = barreira(id, dela.id), { senha, ...semSenha } = reg.dados;
+            if (erro) return jsonResp(res, 403, { erro });
+            return jsonResp(res, 200, { sala: reg.donoId === dela.id ? reg.dados : semSenha });
+        }
+        const lotacao = {};
+        for (const c of conexoes.values()) lotacao[c.sala] = (lotacao[c.sala] ?? 0) + 1;
+        const salas = db.listarSalas(dela.id).map(s => ({ ...s, lotacao: lotacao[s.id] ?? 0 }));
+        return jsonResp(res, 200, { salas });
+    }
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const corpo = await lerJson(req, res, LIMITE_ESTADO);
+    if (!corpo) return;
+    const { acao } = corpo;
+    if (acao === 'salvar') {
+        if (!corpo.sala) return jsonResp(res, 400);
+        const r = db.salvarSala(dela.id, dela.nome, corpo.sala);
+        if (r.erro === 'proibido') return jsonResp(res, 403, { erro: 'Você não é dono desta sala.' });
+        if (!r.ok) return jsonResp(res, 400, { erro: r.erro });
+        const { senha, ...semSenha } = r.sala;
+        const origem = corpo.chave && conexoes.get(corpo.chave);
+        for (const c of presentes(r.id)) if (c !== origem) enviar(c, { salaEvento: { op: 'atualizada', sala: semSenha } });
+        return jsonResp(res, 200, { ok: true, id: r.id });
+    }
+    if (acao === 'excluir') {
+        if (!corpo.salaId) return jsonResp(res, 400);
+        const r = db.excluirSala(dela.id, String(corpo.salaId));
+        if (r.erro === 'proibido') return jsonResp(res, 403);
+        if (!r.ok) return jsonResp(res, 404);
+        return jsonResp(res, 204);
+    }
+    if (acao === 'movel') {
+        const c = corpo.chave && conexoes.get(corpo.chave);
+        if (!c) return jsonResp(res, 401);
+        const { op } = corpo;
+        if (!op) return jsonResp(res, 400);
+        const reg = db.obterSala(c.sala);
+        if (reg && OPS_DONO_SALA.has(op) && c.contaId !== reg.donoId) return jsonResp(res, 403, { erro: 'Apenas o dono pode editar esta sala.' });
+        if (reg) db.aplicarOperacaoSala(c.sala, op, corpo);
+        const evt = {
+            op, deId: c.id, deNome: c.nome,
+            ...(corpo.movel && { movel: corpo.movel }),
+            ...(corpo.movelId && { movelId: corpo.movelId }),
+            ...(typeof corpo.indice === 'number' && { indice: corpo.indice }),
+            ...(corpo.lugar && { lugar: corpo.lugar }),
+            ...(corpo.estado != null && { estado: corpo.estado }),
+            ...(corpo.dir != null && { dir: corpo.dir }),
+            ...(corpo.x != null && { x: corpo.x }),
+            ...(corpo.y != null && { y: corpo.y }),
+            ...(corpo.z != null && { z: corpo.z }),
+            ...(corpo.decoracao && { decoracao: corpo.decoracao }),
+            ...(corpo.planta && { planta: corpo.planta }),
+            ...(Array.isArray(corpo.moveis) && { moveis: corpo.moveis }),
+        };
+        for (const outro of presentes(c.sala)) if (outro !== c) enviar(outro, { salaEvento: evt });
+        return jsonResp(res, 200, { ok: true });
+    }
+    return jsonResp(res, 400);
+}
+
+export async function presenca(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const corpo = await lerJson(req, res, 4096);
+    if (!corpo) return;
+    const c = corpo.chave && conexoes.get(corpo.chave);
+    if (!c) return jsonResp(res, 401);
+    if (corpo.tipo === 'wired') {
+        const destinoSala = corpo.salaDestino || c.sala;
+        for (const outro of presentes(destinoSala)) if (outro !== c) enviar(outro, { wiredSync: { deId: c.id, sala: c.sala, evento: corpo.evento } });
+        return jsonResp(res, 204);
+    }
+    const av = c.avatar ??= {};
+    for (const k of ['x', 'y', 'z', 'dir', 'danca', 'placa', 'handitem', 'bebendo', 'efeitoId', 'aceno']) {
+        if (typeof corpo[k] === 'number' && Number.isFinite(corpo[k])) av[k] = corpo[k];
+    }
+    for (const k of ['noChao', 'dormindo']) if (typeof corpo[k] === 'boolean') av[k] = corpo[k];
+    if (typeof corpo.figura === 'string' && corpo.figura.length <= 200) av.figura = corpo.figura;
+    if (typeof corpo.lema === 'string') av.lema = corpo.lema.slice(0, 38);
+    if (typeof corpo.base === 'string' && ['std', 'wlk', 'sit', 'lay'].includes(corpo.base)) av.base = corpo.base;
+    if (corpo.gesto === null || typeof corpo.gesto === 'string') av.gesto = corpo.gesto ? corpo.gesto.slice(0, 24) : null;
+    const payload = { avatar: { id: c.id, nome: c.nome, ...av } };
+    if (Array.isArray(corpo.destino) && corpo.destino.length === 2 && corpo.destino.every(Number.isFinite)) {
+        payload.avatar.destino = [corpo.destino[0], corpo.destino[1]];
+    }
+    for (const outro of presentes(c.sala)) if (outro !== c) enviar(outro, payload);
+    return jsonResp(res, 204);
+}
+
+function notificarTroca(t) {
+    const view = {
+        id: t.id, sala: t.sala, concluida: t.concluida, cancelada: t.cancelada,
+        a: { id: t.a.id, nome: t.a.nome, itens: t.a.itens, creditos: t.a.creditos, aceito: t.a.aceito, confirmado: t.a.confirmado },
+        b: { id: t.b.id, nome: t.b.nome, itens: t.b.itens, creditos: t.b.creditos, aceito: t.b.aceito, confirmado: t.b.confirmado },
+    };
+    for (const p of [t.a, t.b]) {
+        const conn = conexoes.get(p.chave);
+        if (conn) enviar(conn, { troca: view });
+    }
+}
+
+export async function trocaRede(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const corpo = await lerJson(req, res, 2048);
+    if (!corpo) return;
+    const c = corpo.chave && conexoes.get(corpo.chave);
+    if (!c) return jsonResp(res, 401);
+    const { acao } = corpo;
+    if (acao === 'iniciar') {
+        const alvo = [...conexoes.values()].find(x => x.contaId !== c.contaId && (x.id === corpo.paraId || (corpo.paraNome && normalizarNome(x.nome) === normalizarNome(corpo.paraNome))));
+        if (!alvo) return jsonResp(res, 404, { erro: 'Usuário não encontrado online.' });
+        const t = {
+            id: `trd-${crypto.randomUUID()}`, sala: c.sala, concluida: false, cancelada: false,
+            a: { chave: c.chave, id: c.id, contaId: c.contaId, nome: c.nome, itens: [], creditos: 0, aceito: false, confirmado: false },
+            b: { chave: alvo.chave, id: alvo.id, contaId: alvo.contaId, nome: alvo.nome, itens: [], creditos: 0, aceito: false, confirmado: false },
+        };
+        trocasAtivas.set(t.id, t);
+        notificarTroca(t);
+        return jsonResp(res, 201, { id: t.id });
+    }
+    const t = trocasAtivas.get(corpo.id);
+    if (!t || t.concluida || t.cancelada) return jsonResp(res, 404, { erro: 'Troca não encontrada.' });
+    const eu = t.a.chave === c.chave ? t.a : t.b.chave === c.chave ? t.b : null;
+    if (!eu) return jsonResp(res, 403);
+    const outro = eu === t.a ? t.b : t.a;
+    if (acao === 'cancelar') {
+        t.cancelada = true;
+        notificarTroca(t);
+        trocasAtivas.delete(t.id);
+        return jsonResp(res, 200, { ok: true });
+    }
+    const zerarAceite = () => { t.a.aceito = t.b.aceito = t.a.confirmado = t.b.confirmado = false; };
+    if (acao === 'adicionar' && typeof corpo.classe === 'string' && eu.itens.length < 9) {
+        eu.itens.push(corpo.classe); zerarAceite();
+    } else if (acao === 'remover' && typeof corpo.indice === 'number') {
+        eu.itens.splice(corpo.indice, 1); zerarAceite();
+    } else if (acao === 'creditos') {
+        eu.creditos = Math.max(0, Math.floor(Number(corpo.valor) || 0)); zerarAceite();
+    } else if (acao === 'aceitar') {
+        eu.aceito = !eu.aceito; eu.confirmado = false;
+    } else if (acao === 'confirmar') {
+        if (!t.a.aceito || !t.b.aceito) return jsonResp(res, 409, { erro: 'Ambos precisam aceitar antes de confirmar.' });
+        eu.confirmado = true;
+        if (t.a.confirmado && t.b.confirmado) {
+            const ca = db.obterCarteira(t.a.contaId), cb = db.obterCarteira(t.b.contaId);
+            if (ca.creditos < t.a.creditos || cb.creditos < t.b.creditos) {
+                zerarAceite(); notificarTroca(t);
+                return jsonResp(res, 409, { erro: 'Saldo insuficiente para concluir a troca.' });
+            }
+            ca.creditos += t.b.creditos - t.a.creditos; ca.vendas++; db.salvarCarteira(t.a.contaId, ca);
+            cb.creditos += t.a.creditos - t.b.creditos; cb.vendas++; db.salvarCarteira(t.b.contaId, cb);
+            t.concluida = true;
+            notificarTroca(t);
+            trocasAtivas.delete(t.id);
+            return jsonResp(res, 200, { ok: true, concluida: true });
+        }
+    }
+    notificarTroca(t);
+    return jsonResp(res, 200, { ok: true });
+}
+
+export async function eventosSala(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    const agora = Date.now();
+    for (let i = eventosAtivos.length - 1; i >= 0; i--) if (eventosAtivos[i].expira <= agora) eventosAtivos.splice(i, 1);
+    if (req.method === 'GET') return jsonResp(res, 200, { eventos: [...eventosAtivos] });
+    if (req.method !== 'POST') return jsonResp(res, 405);
+    const dela = contaOu401(req, res);
+    if (!dela) return;
+    const corpo = await lerJson(req, res, 1024);
+    if (!corpo) return;
+    if (corpo.acao === 'promover') {
+        if (!corpo.salaId || !corpo.titulo) return jsonResp(res, 400);
+        if (!ehDono(corpo.salaId, dela.id)) return jsonResp(res, 403, { erro: 'Só o dono promove eventos na sala.' });
+        const ev = {
+            id: `evt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            salaId: String(corpo.salaId).slice(0, 64),
+            salaNome: String(corpo.salaNome || 'Sala').slice(0, 60),
+            titulo: String(corpo.titulo).trim().slice(0, 60),
+            desc: String(corpo.desc || '').trim().slice(0, 160),
+            categoria: String(corpo.categoria || 'Festas').slice(0, 30),
+            dono: dela.nome,
+            expira: agora + Math.max(5, Math.min(180, Number(corpo.minutos) || 60)) * 60000,
+        };
+        const velho = eventosAtivos.findIndex(e => e.salaId === ev.salaId);
+        if (velho >= 0) eventosAtivos.splice(velho, 1);
+        eventosAtivos.unshift(ev);
+        return jsonResp(res, 201, { evento: ev, eventos: [...eventosAtivos] });
+    }
+    if (corpo.acao === 'encerrar') {
+        const i = eventosAtivos.findIndex(e => (e.id === corpo.id || e.salaId === corpo.salaId) && ehDono(e.salaId, dela.id));
+        if (i >= 0) eventosAtivos.splice(i, 1);
+        return jsonResp(res, 200, { eventos: [...eventosAtivos] });
+    }
+    return jsonResp(res, 400);
 }
 
 async function atender(req, res) {
@@ -300,6 +933,19 @@ async function atender(req, res) {
     try { caminho = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
     try {
         if (caminho === '/chat') return await chat(req, res);
+        if (caminho === '/wired-var') return await wiredVar(req, res);
+        if (caminho === '/salas-estado') return salasEstado(req, res);
+        if (caminho === '/salas-acesso') return await salasAcesso(req, res);
+        if (caminho === '/interacao') return await interacao(req, res);
+        if (caminho === '/moderacao') return await moderacao(req, res);
+        if (caminho === '/mensagens') return await mensagens(req, res);
+        if (caminho === '/amizade') return await amizade(req, res);
+        if (caminho === '/economia') return await economia(req, res);
+        if (caminho === '/eventos') return await eventosSala(req, res);
+        if (caminho === '/conta') return await conta(req, res);
+        if (caminho === '/salas') return await salasRede(req, res);
+        if (caminho === '/presenca') return await presenca(req, res);
+        if (caminho === '/troca') return await trocaRede(req, res);
         let arquivo;
         if (caminho.startsWith('/assets/')) arquivo = await obter(caminho.slice(8));
         else if (/^\/dados\/(moveis|figura|dancas|efeitos)\.json$/.test(caminho)) arquivo = path.join(DADOS, path.basename(caminho));
@@ -321,15 +967,18 @@ async function atender(req, res) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+    definirBanco(abrirBanco(path.join(CACHE, 'hotel.sqlite')));
     await atualizarDados();
     if (process.argv.includes('--baixar-tudo')) await baixarTudo();
     else {
-        const porta = +process.env.PORT || 3000;
+        const porta = +process.env.PORT || 3000, host = process.env.HOST || '127.0.0.1';
+        // Pela internet, conexão parada costuma cair: um sinal vazio mantém o chat aberto.
+        setInterval(() => { for (const c of conexoes.values()) c.res.write(':\n\n'); }, 25_000);
         http.createServer(atender)
             .on('error', e => {
                 console.error(e.code === 'EADDRINUSE' ? `A porta ${porta} já está em uso: feche o outro servidor ou defina a variável PORT.` : e);
                 process.exit(1);
             })
-            .listen(porta, '127.0.0.1', () => console.log(`Motor em http://127.0.0.1:${porta}`));
+            .listen(porta, host, () => console.log(`Motor em http://${host}:${porta} · cadastro ${process.env.CONVITE ? 'só com convite' : 'aberto a todos'}`));
     }
 }

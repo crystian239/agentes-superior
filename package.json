@@ -5,6 +5,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "dev": "node --watch-path=servidor.mjs servidor.mjs",
+    "hospedar": "node --env-file=.env servidor.mjs",
     "baixar-tudo": "node servidor.mjs --baixar-tudo",
     "test": "node teste.mjs"
   }
