@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
-<canvas id="cena" aria-label="Sala isométrica: clique no chão para andar"></canvas>
+<canvas id="cena" tabindex="0" aria-label="Sala isométrica. Clique no chão para andar. Clique no avatar ou pressione Enter para ver ações." aria-controls="gestos" aria-expanded="false"></canvas>
 <div id="baloes" role="log" aria-label="Conversa"></div>
 <header id="titulo"><strong></strong><small></small><button id="configurar">Configurar sala</button></header>
 <p id="aviso" role="status"></p>
@@ -101,15 +101,44 @@
   <button id="excluir">Excluir sala</button>
 </section>
 
+<section id="gestos" class="janela painel" hidden aria-label="Ações do avatar">
+  <header><h2></h2><button class="fechar" aria-label="Fechar ações">×</button></header>
+  <div id="expressoes"></div>
+  <details><summary>Mostrar placa</summary><div id="placas"></div></details>
+  <button data-painel="roupas">Mudar visual</button>
+</section>
+
+<section id="historico" class="janela painel" hidden aria-label="Histórico do chat">
+  <header><h2>Histórico da sala</h2><button class="fechar" aria-label="Fechar histórico">×</button></header>
+  <p id="presenca" role="status"></p>
+  <div id="mensagens" tabindex="0" aria-label="Últimas mensagens da sala"></div>
+  <details id="comandos">
+    <summary>Comandos e atalhos</summary>
+    <p>Use <kbd>Enter</kbd> para falar ou <kbd>Shift + Enter</kbd> para gritar no modo Falar. Clique em um nome no histórico para sussurrar.</p>
+    <p><code>:sit</code> sentar · <code>:stand</code> levantar · <code>:idle</code> dormir ou acordar · <code>:jump</code> pular</p>
+    <p><code>:kiss</code> beijo · <code>:laugh</code> ou <code>:D</code> rir · <code>o/</code> acenar · <code>_b</code> curtir</p>
+    <p><code>:dance 1</code> a <code>4</code> para dançar, <code>0</code> para parar. Use <code>:sign 0</code> a <code>17</code> para mostrar uma placa.</p>
+    <p><code>:help</code> abre esta ajuda. O histórico guarda até 100 mensagens por sala nesta aba e some ao recarregar.</p>
+  </details>
+</section>
+
 <footer>
+  <nav aria-label="Hotel">
   <button data-painel="salas">Navegador</button>
   <button data-painel="catalogo">Catálogo</button>
   <button data-painel="inventario">Inventário<b id="novos"></b></button>
   <button data-painel="roupas">Visual</button>
-  <form id="fala"><input maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off"><button>Falar</button></form>
-  <button id="acenar">Acenar</button>
-  <button id="dancar">Dançar</button>
-  <button id="centralizar" title="Centralizar a câmera">Centralizar</button>
+  </nav>
+  <form id="fala">
+    <select id="modo" aria-label="Modo de conversa">
+      <option value="falar">Falar</option><option value="gritar">Gritar</option><option value="sussurrar">Sussurrar</option>
+    </select>
+    <select id="destino" aria-label="Destinatário do sussurro" hidden></select>
+    <input maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off">
+    <button type="submit">Enviar</button>
+    <button type="button" data-painel="historico" title="Histórico e comandos">Histórico</button>
+  </form>
+  <button id="centralizar" title="Centralizar a câmera" aria-label="Centralizar a câmera">Centralizar</button>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

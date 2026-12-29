@@ -17,6 +17,44 @@ const ACAO = { Default: 'std', Move: 'wlk', CarryItem: 'crr', UseItem: 'drk', Wa
 const DEITADO = { std: 'lay', spk: 'lsp', sml: 'lsm', agr: 'lag', srp: 'lsr', sad: 'lsa', eyb: 'ley' };
 const ESPELHO = 64;
 export const TELA = { w: 160, h: 176, x: 48, y: 136 };   // origem do corpo dentro da imagem composta
+export const PLACAS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '♥', '☠', '!', '⚽', '☺', '🟥', '🟨'];
+
+export function centroDaMao({ data, width, height }) {
+    let soma = 0, n = 0, topo = -1;
+    for (let y = 0; y < height; y++) {
+        if (topo >= 0 && y >= topo + 6) break;
+        for (let x = 0; x < width; x++) {
+            if (data[(y * width + x) * 4 + 3] < 128) continue;
+            if (topo < 0) topo = y;
+            soma += x;
+            n++;
+        }
+    }
+    return n ? [Math.round(soma / n), topo + 4] : [Math.floor(width / 2), 4];
+}
+
+function desenharPlaca(ctx, x, y, numero) {
+    ctx.fillStyle = '#473524';
+    ctx.fillRect(x - 1, y - 15, 4, 18);
+    ctx.fillStyle = '#ce9c57';
+    ctx.fillRect(x, y - 15, 2, 18);
+    ctx.fillStyle = '#3c3025';
+    ctx.fillRect(x - 13, y - 34, 28, 23);
+    ctx.fillStyle = '#d5ad72';
+    ctx.fillRect(x - 12, y - 33, 26, 21);
+    ctx.fillStyle = '#fff5db';
+    ctx.fillRect(x - 10, y - 31, 22, 17);
+    if (numero >= 16) {
+        ctx.fillStyle = numero === 16 ? '#d43737' : '#e4b923';
+        ctx.fillRect(x - 4, y - 29, 10, 13);
+    } else {
+        ctx.fillStyle = [11, 13].includes(numero) ? '#b52a40' : '#38302c';
+        ctx.font = 'bold 13px Verdana';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(PLACAS[numero], x + 1, y - 22);
+    }
+}
 
 export class Figurino {
     #libs = new Map(); #prontas = new Map(); #partes = new Map();
@@ -71,7 +109,7 @@ export class Figurino {
         }
     }
 
-    // pose: { base: std|wlk|sit|lay, quadro, cabeca, aceno, rosto, fala, pisca, danca }
+    // pose: { base: std|wlk|sit|lay, quadro, cabeca, aceno, beijo, placa, riso, curtir, rosto, fala, pisca, danca }
     compor(figura, dir, pose) {
         const chave = JSON.stringify([figura, dir, pose]);
         if (this.#prontas.has(chave)) return this.#prontas.get(chave);
@@ -90,21 +128,33 @@ export class Figurino {
             else if (pose.rosto && (t === 'fc' || t === 'ey')) acao = pose.rosto;
             else if (pose.fala && regiao === 'head') { acao = 'spk'; quadro = pose.fala - 1; }
             const acoes = deitado ? [DEITADO[acao] ?? 'lay', 'lay'] : [acao, 'std'];
-            const nativo = pose.aceno && !deitado && ESQ.includes(tipo);
+            // Os gestos usam o braço do próprio avatar, inclusive nas direções espelhadas.
+            const naBoca = !deitado && (pose.beijo || pose.riso) && DIR.includes(tipo);
+            const erguido = !deitado && (pose.aceno || pose.placa != null || pose.curtir) && ESQ.includes(tipo);
             for (const p of partes[tipo] ?? []) {
-                // Aceno tem desenho próprio nas 8 direções; o resto é espelhado.
-                let s = nativo ? this.#sprite(p, tipo, ['wav'], d, pose.aceno - 1) : null, virar = false;
+                let s, virar = false;
+                if (naBoca) s = this.#sprite(p, tipo, ['blw', 'drk'], d, (pose.beijo || 1) - 1);
+                if (erguido) s = this.#sprite(p, tipo, pose.placa != null ? ['sig', 'wav'] : pose.curtir ? ['respect', 'wav'] : ['wav'], d, (pose.aceno || 1) - 1);
+                const seguraPlaca = s && tipo === 'lh' && pose.placa != null;
                 if (!s) {
                     // Em pé, a sequência de quadros de caminhada não vale para a peça parada.
                     s = this.#sprite(p, espelho ? TROCA[tipo] ?? tipo : tipo, acoes, dBase, quadro);
                     virar = espelho;
                 }
                 if (!s) continue;
-                const y = TELA.y + s.y + (passo?.dy ?? 0), dx = passo?.dx ?? 0;
+                const riso = !deitado && pose.riso && (regiao === 'head' || naBoca) ? pose.riso - 1 + (naBoca ? 2 : 0) : 0;
+                const y = TELA.y + s.y + (passo?.dy ?? 0) - riso, dx = passo?.dx ?? 0;
                 if (virar) {
                     ctx.save(); ctx.translate(TELA.x + ESPELHO - s.x + dx, y); ctx.scale(-1, 1);
                     ctx.drawImage(s.imagem, 0, 0); ctx.restore();
-                } else ctx.drawImage(s.imagem, TELA.x + s.x + dx, y);
+                } else {
+                    const x = TELA.x + s.x + dx;
+                    if (seguraPlaca) {
+                        const [maoX, maoY] = centroDaMao(s.imagem.getContext('2d').getImageData(0, 0, s.w, s.h));
+                        desenharPlaca(ctx, x + maoX, y + maoY, pose.placa);
+                    }
+                    ctx.drawImage(s.imagem, x, y);
+                }
             }
         }
         if (this.#prontas.size > 1500) this.#prontas.clear();

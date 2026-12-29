@@ -150,7 +150,7 @@ export function ligarWired({ motor, eu, estado, novo, icone, salvar, avisar, bal
 
     function executar(m, ctx, sala) {
         const w = cfg(m), { dados } = sala, { moveis } = dados, alvos = mobisDe(m, ctx, { moveis }).filter(a => moveis.includes(a)), sorteado = alvos[Math.floor(Math.random() * alvos.length)];
-        const falar = () => { const t = preencherTexto(w.texto, ctx, mundo()); if (t) balao(t, true); };
+        const falar = () => { const t = preencherTexto(w.texto, ctx, mundo()); if (t) balao(t); };
         const v = acharVariavel(w.variavel, moveis), donos = v ? cofres(v, m, ctx, mundo()) : [];
         const avisarVariavel = (i, modo, antes, depois) => v.classe !== 'wf_var_context' && disparar({ tipo: 'variavel', id: w.variavel, modo, antes, depois, habbo: ctx.habbo, mobi: v.classe === 'wf_var_furni' ? alvos[i] : undefined });
         piscar(m);

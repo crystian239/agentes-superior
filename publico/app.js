@@ -1,8 +1,9 @@
-import { Motor, Avatar, noMundo } from './motor/motor.js';
+import { Motor, Avatar, noMundo, PLACAS } from './motor/motor.js';
 import { Figurino, TELA } from './motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa } from './motor/sala.js';
 import { Mobi } from './motor/mobi.js';
-import { ehWired, pecaDe } from './motor/wired.js';
+import { ehWired, pecaDe, GESTOS } from './motor/wired.js';
+import { ligarChat } from './chat.js';
 import { ligarWired, ehRelogio } from './wired.js';
 import { guardar, tirar } from './motor/inventario.js';
 import { simples, acharSalas } from './motor/navegador.js';
@@ -75,7 +76,11 @@ const motor = new Motor($('#cena'), figurino, dancas, {
     andar: (x, y) => !viajando && !wired.congelado && motor.andar(eu, x, y),
     selecao: mostrarMovel,
     passo: (de, para) => wired.pisou(motor.sala.apoio(...de)?.movel, motor.sala.apoio(...para)?.movel),
-    clicou: alvo => wired.disparar({ tipo: 'clique', ...alvo }),
+    clicou: alvo => {
+        wired.disparar({ tipo: 'clique', ...alvo });
+        if (alvo.avatar === eu && !motor.marcados) alternarGestos();
+        else if (!$('#gestos').hidden) abrirPainel(null);
+    },
     usar,
     falha: classe => avisar(`${catalogo.get(classe)?.nome ?? classe} não tem desenho disponível.`),
     colocado: (g, lugar) => {
@@ -104,7 +109,11 @@ function entrar(i, chegada) {
     motor.entrar(s, [eu]); enquadrar();
     // Entra andando pela porta.
     if (!chegada && s.apoio(s.porta[0] + 1, s.porta[1])) motor.andar(eu, s.porta[0] + 1, s.porta[1]);
-    mostrarTitulo(); marcarDanca(); salvar();
+    if (!$('#gestos').hidden) abrirPainel(null);
+    // As salas iniciais compartilham o chat inclusive em navegadores com salvamentos antigos.
+    dados.id ??= { ampla: 'Lobby Aurora', palco: 'Palco do Sol', pequena: 'Quarto Tranquilo' }[dados.planta] === dados.nome ? dados.planta : crypto.randomUUID();
+    chat.entrar(dados);
+    mostrarTitulo(); salvar();
     wired.entrou();
 }
 
@@ -162,7 +171,7 @@ async function chegarPerto(m) {
 // ---------- WIRED
 
 const wired = ligarWired({
-    motor, eu, estado, novo, icone, salvar, avisar, balao, abrirPainel, teleportar: teleportarWired, viajando: () => viajando,
+    motor, eu, estado, novo, icone, salvar, avisar, balao: texto => chat.balao({ texto, modo: 'wired' }), abrirPainel, teleportar: teleportarWired, viajando: () => viajando,
     entrar: i => { pedidoDeViagem++; entrar(i); },
     premiar: classe => { guardar(estado.inventario, classe, 1); contarNovos(); salvar(); avisar(`Você ganhou: ${catalogo.get(classe).nome}. Está no inventário.`); },
 });
@@ -245,6 +254,7 @@ const acoes = {
 $$('[data-acao]').forEach(b => { b.onclick = () => motor.selecionado && acoes[b.dataset.acao](motor.selecionado); });
 
 addEventListener('keydown', e => {
+    if (e.target === $('#cena') && ['Enter', ' '].includes(e.key)) { e.preventDefault(); if (!e.repeat) alternarGestos(); return; }
     if (e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
     const m = motor.selecionado;
     if (e.key === 'Escape') { motor.cancelar(); motor.selecionar(null); abrirPainel(null); }
@@ -257,10 +267,12 @@ addEventListener('keydown', e => {
 
 function abrirPainel(id) {
     wired.fechar();
+    if ($('#gestos').contains(document.activeElement)) $('#cena').focus();
+    $('#cena').setAttribute('aria-expanded', id === 'gestos');
     $$('.painel').forEach(p => { p.hidden = p.id !== id; });
     $$('[data-painel]').forEach(b => b.setAttribute('aria-expanded', b.dataset.painel === id));
     vitrine.sala = null; exposto = null;
-    if (id) { motor.cancelar(); $('#movel').hidden = true; ({ catalogo: abrirCatalogo, inventario: abrirInventario, roupas: listarRoupas, salas: listarSalas, ficha: mostrarFicha })[id](); }
+    if (id) { motor.cancelar(); $('#movel').hidden = true; ({ catalogo: abrirCatalogo, inventario: abrirInventario, roupas: listarRoupas, salas: listarSalas, ficha: mostrarFicha, gestos: mostrarGestos, historico: chat.mostrar })[id](); }
 }
 $$('[data-painel]').forEach(b => { b.onclick = () => abrirPainel($(`#${b.dataset.painel}`).hidden ? b.dataset.painel : null); });
 $$('.fechar').forEach(b => { b.onclick = () => abrirPainel(null); });
@@ -482,7 +494,10 @@ $('#sortear').onclick = () => {
         return [t, { tipo: t, id: c.id, cores: Array.from({ length: canais(c) }, () => um(paletaDe(t)).id) }];
     }))).then(listarRoupas);
 };
-$('#nome').onchange = e => { estado.nome = e.target.value.trim() || 'Visitante'; e.target.value = estado.nome; salvar(); };
+$('#nome').onchange = e => {
+    estado.nome = eu.nome = e.target.value = e.target.value.trim() || 'Visitante';
+    chat.entrar(motor.sala.dados); salvar();
+};
 
 // ---------- Navegador de salas
 
@@ -574,7 +589,7 @@ $('#dados-sala').onsubmit = e => {
     if (!nome) return avisar('Dê um nome para a sala.');
     const dados = { nome, desc: campos.desc.value.trim(), categoria: campos.categoria.value, etiquetas: campos.etiquetas.value.split(',').map(t => t.trim()).filter(Boolean).slice(0, 2) };
     if (naFicha) { Object.assign(naFicha, dados); mostrarTitulo(); salvar(); return abrirPainel('salas'); }
-    estado.salas.push(Object.assign(montar(nome, modelo, '#989865', '#bdbfce', []), dados));
+    estado.salas.push(Object.assign(montar(nome, modelo, '#989865', '#bdbfce', []), dados, { id: crypto.randomUUID() }));
     abrirPainel(null); entrar(estado.salas.length - 1);
 };
 $('#excluir').onclick = () => {
@@ -593,37 +608,64 @@ $('#decorar').oninput = () => {
 
 // ---------- Fala e gestos
 
-const ROSTOS = [[/>:\(|😠/, 'agr'], [/:-?\(|😢/, 'sad'], [/:-?o\b|😮/i, 'srp'], [/:-?[)D]|😀|🙂/, 'sml']];
-$('#fala').onsubmit = e => {
-    e.preventDefault();
-    const campo = $('#fala input'), texto = campo.value.trim();
-    if (!texto) return;
-    campo.value = '';
-    eu.fala = Math.min(4, .6 + texto.length * .06);
-    const { ocultar } = wired.disparar({ tipo: 'fala', fala: texto });
-    const r = ROSTOS.find(([re]) => re.test(texto));
-    if (r) { eu.rosto = r[1]; eu.rostoAte = motor.tempo + 4; }
-    if (!ocultar) balao(texto);
-};
-
-// O balão do WIRED não traz o nome de ninguém e só quem ativou vê.
-function balao(texto, wired) {
-    const [wx, wy] = noMundo(eu.x, eu.y, eu.z), [x, y] = motor.paraTela(wx, wy - 108);
-    const b = novo('div', { className: wired ? 'wired' : '' }, wired ? '' : novo('strong', { textContent: `${estado.nome}: ` }), texto);
-    $('#baloes').append(b);
-    const meia = b.offsetWidth / 2, alt = b.offsetHeight + 3;
-    b.style.left = `${Math.max(meia + 4, Math.min(innerWidth - meia - 4, x))}px`;
-    b.style.top = `${Math.max(alt, y)}px`;
-    [...$('#baloes').children].filter(o => o !== b).forEach(o => { o.style.top = `${parseFloat(o.style.top) - alt}px`; });
-    setTimeout(() => { b.style.opacity = 0; setTimeout(() => b.remove(), 400); }, 6000);
+const chat = ligarChat({ motor, eu, wired, novo, avisar, abrirPainel, agir });
+function alternarGestos() {
+    if ($('#gestos').hidden) motor.selecionar(null);
+    abrirPainel($('#gestos').hidden ? 'gestos' : null);
 }
-const marcarDanca = () => { $('#dancar').textContent = eu.danca ? `Dança ${eu.danca}` : 'Dançar'; $('#dancar').setAttribute('aria-pressed', !!eu.danca); };
-$('#acenar').onclick = () => { eu.aceno = 2; wired.disparar({ tipo: 'acao', acao: 0 }); };
-$('#dancar').onclick = () => {
-    if (eu.base !== 'std') return avisar('Fique em pé e parado para dançar.');
-    eu.danca = (eu.danca + 1) % (dancas.length + 1); marcarDanca();
-    if (eu.danca) wired.disparar({ tipo: 'acao', acao: 1, danca: eu.danca });
-};
+
+function posicionarGestos() {
+    const menu = $('#gestos');
+    if (menu.hidden) return;
+    const [x, y] = motor.paraTela(...noMundo(eu.x, eu.y, eu.z)), lado = 33 * motor.camera.zoom;
+    const esquerda = x + lado + menu.offsetWidth < motor.largura ? x + lado : x - lado - menu.offsetWidth;
+    menu.style.left = `${Math.max(8, Math.min(esquerda, motor.largura - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(y - menu.offsetHeight / 2 - lado, motor.altura - menu.offsetHeight - 8))}px`;
+}
+new ResizeObserver(posicionarGestos).observe($('#gestos'));
+addEventListener('resize', posicionarGestos);
+
+function mostrarGestos() {
+    const menu = $('#gestos'), levantar = eu.noChao || ['sit', 'lay'].includes(eu.base);
+    menu.querySelector('h2').textContent = eu.nome;
+    menu.querySelector('details').open = false;
+    const botoes = ['Acenar', 'Dançar', levantar ? 'Levantar' : 'Sentar', eu.dormindo ? 'Acordar' : 'Dormir', 'Beijo', 'Rir', 'Pular', 'Curtir'];
+    $('#expressoes').replaceChildren(...botoes.map(g => novo('button', {
+        textContent: g === 'Dançar' && eu.danca ? `Dança ${eu.danca} ›` : g,
+        onclick: () => agir(g),
+    })));
+    if (eu.danca) $('#expressoes').append(novo('button', { textContent: 'Parar dança', onclick: () => agir('Dançar', 0) }));
+    posicionarGestos();
+    $('#expressoes button').focus({ preventScroll: true });
+}
+$('#placas').append(...PLACAS.map((p, i) => novo('button', { textContent: p, ariaLabel: `Placa ${i} · ${p}`, onclick: () => agir('Placa', i) })));
+
+function agir(gesto, n) {
+    if (!$('#gestos').hidden) abrirPainel(null);
+    if (viajando || eu.de || eu.caminho.length) return avisar('Espere o avatar parar.');
+    if (gesto === 'Placa' && eu.base === 'lay') return avisar('Sente-se ou levante-se para mostrar uma placa.');
+    const emPe = eu.base === 'std' && !eu.noChao;
+    if (['Sentar', 'Dançar', 'Pular'].includes(gesto) && !emPe) return avisar('Levante-se primeiro.');
+    if (gesto === 'Dormir' && eu.dormindo) gesto = 'Acordar';
+    if (gesto === 'Levantar' && !eu.noChao) {
+        if (emPe) return;
+        const saidas = motor.sala.lugar(...eu.casa).flatMap(([x, y]) => vizinhas({ x, y }));
+        if (wired.congelado || !saidas.some(c => motor.sala.apoio(...c)?.base === 'std' && motor.andar(eu, ...c))) return avisar('Não dá para levantar aqui.');
+    }
+    eu.dormindo = gesto === 'Dormir';
+    eu.gesto = null; eu.aceno = 0;
+    if (gesto === 'Acenar') eu.aceno = 2;
+    else if (gesto === 'Dançar') eu.danca = n ?? (eu.danca + 1) % (dancas.length + 1);
+    else if (gesto === 'Sentar') { eu.noChao = true; eu.danca = 0; }
+    else if (gesto === 'Levantar') eu.levantar();
+    else if (eu.dormindo) { eu.danca = 0; eu.fala = 0; }
+    else if (gesto !== 'Acordar') {
+        eu.gesto = gesto; eu.placa = n;
+        eu.restante = gesto === 'Pular' ? 1 : gesto === 'Placa' ? 5 : 2;
+        eu.danca = 0;
+    }
+    if (gesto !== 'Dançar' || eu.danca) wired.disparar({ tipo: 'acao', acao: GESTOS.indexOf(gesto), danca: eu.danca });
+}
 $('#centralizar').onclick = enquadrar;
 
 await figurino.carregar(eu.figura);

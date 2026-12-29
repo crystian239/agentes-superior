@@ -245,10 +245,61 @@ async function baixarTudo() {
 
 const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.nitro': 'application/octet-stream' };
 
+// Cada aba recebe uma chave privada para enviar e um identificador público para receber sussurros.
+const conexoes = new Map();
+const enviar = (c, dados) => c.res.write(`data: ${JSON.stringify(dados)}\n\n`);
+const presentes = sala => [...conexoes.values()].filter(c => c.sala === sala);
+function atualizarLista(sala) {
+    const lista = presentes(sala), pessoas = lista.map(({ id, nome }) => ({ id, nome }));
+    for (const c of lista) enviar(c, { pessoas });
+}
+
+export async function chat(req, res) {
+    const fim = status => res.writeHead(status).end();
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return fim(403);
+    if (req.method === 'GET') {
+        const p = new URL(req.url, 'http://x').searchParams, sala = p.get('sala'), nome = p.get('nome')?.trim();
+        if (!sala || !/^[\w-]{1,64}$/.test(sala) || !nome || nome.length > 18 || /\p{Cc}/u.test(nome)) return fim(400);
+        const chave = crypto.randomUUID(), id = crypto.randomUUID();
+        const nomes = new Set(presentes(sala).map(c => c.nome.toLowerCase()));
+        let apelido = nome;
+        for (let i = 2; nomes.has(apelido.toLowerCase()); i++) apelido = `${nome} #${i}`;
+        const c = { res, id, sala, nome: apelido, recentes: [] };
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+        conexoes.set(chave, c);
+        res.on('close', () => { conexoes.delete(chave); atualizarLista(sala); });
+        enviar(c, { chave, id });
+        return atualizarLista(sala);
+    }
+    if (req.method !== 'POST') return fim(405);
+    if (req.headers['content-type'] !== 'application/json') return fim(415);
+    let corpo = '';
+    try {
+        req.setEncoding('utf8');
+        for await (const parte of req) {
+            corpo += parte;
+            if (corpo.length > 2048) return fim(413);
+        }
+        corpo = JSON.parse(corpo);
+    } catch { return fim(400); }
+    const { chave, modo, texto, para } = corpo ?? {}, c = conexoes.get(chave);
+    if (!c) return fim(401);
+    if (!['falar', 'gritar', 'sussurrar'].includes(modo) || typeof texto !== 'string' || !texto.trim() || texto.length > 120 || /\p{Cc}/u.test(texto)) return fim(400);
+    const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
+    if (modo === 'sussurrar' ? !alvo || alvo === c : para != null) return fim(409);
+    const agora = Date.now();
+    c.recentes = c.recentes.filter(m => agora - m.hora < 5000);
+    if (c.recentes.length >= 5 || c.recentes.filter(m => m.texto === texto.trim().toLowerCase()).length >= 2) return fim(429);
+    c.recentes.push({ texto: texto.trim().toLowerCase(), hora: agora });
+    for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome });
+    return fim(204);
+}
+
 async function atender(req, res) {
     let caminho;
     try { caminho = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
     try {
+        if (caminho === '/chat') return await chat(req, res);
         let arquivo;
         if (caminho.startsWith('/assets/')) arquivo = await obter(caminho.slice(8));
         else if (/^\/dados\/(moveis|figura|dancas|efeitos)\.json$/.test(caminho)) arquivo = path.join(DADOS, path.basename(caminho));

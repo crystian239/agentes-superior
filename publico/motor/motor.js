@@ -1,6 +1,7 @@
 import { tela } from './nitro.js';
 import { Mobi, QPS } from './mobi.js';
 import { TELA } from './avatar.js';
+export { PLACAS } from './avatar.js';
 import { direcaoPara, COLCHAO } from './sala.js';
 
 const PAREDE = 115, ALTURA_PORTA = 84, ESPESSURA = .25, PASSO = .5;   // PASSO: segundos por casa
@@ -53,6 +54,33 @@ export class Avatar {
         Object.assign(this, { nome, figura, x, y, z: 0, dir, casa: [x, y], caminho: [], base: 'std', andou: 0, danca: 0, aceno: 0, fala: 0, rosto: null, rostoAte: 0 });
     }
     parar() { this.caminho = []; }
+    levantar() { this.noChao = this.dormindo = false; this.danca = 0; this.gesto = null; }
+}
+
+function desenharGesto(ctx, a, x, y, tempo, reduzir) {
+    const t = reduzir ? 0 : tempo;
+    ctx.save();
+    ctx.textAlign = 'center'; ctx.font = 'bold 14px Verdana'; ctx.lineWidth = 3;
+    ctx.strokeStyle = '#14232a'; ctx.fillStyle = '#fff';
+    if (a.dormindo) {
+        for (let i = 0; i < 3; i++) {
+            const f = (t * .6 + i / 3) % 1, dx = Math.round(10 * f), dy = Math.round(25 * f);
+            ctx.font = `bold ${10 + Math.round(6 * f)}px Verdana`;
+            ctx.globalAlpha = Math.min(1, (1 - f) * 4);
+            ctx.strokeText('z', x + dx, y - dy); ctx.fillText('z', x + dx, y - dy);
+        }
+    } else if (a.gesto === 'Beijo' && a.restante < 1.55) {
+        const f = reduzir ? .6 : 1 - a.restante / 1.55;
+        x += Math.round([1, 1, 1, 0, -1, -1, -1, 0][a.dir] * (19 + 28 * f));
+        y += Math.round(51 - 43 * f);
+        ctx.globalAlpha = Math.min(1, a.restante * 3);
+        ctx.fillStyle = '#a82149';
+        ctx.fillRect(x - 5, y - 4, 4, 1); ctx.fillRect(x + 1, y - 4, 4, 1);
+        for (const [i, w] of [6, 6, 5, 4, 3, 2, 1].entries()) ctx.fillRect(x - w, y + i - 3, w * 2, 1);
+        ctx.fillStyle = '#ff567a'; ctx.fillRect(x - 5, y - 3, 10, 2); ctx.fillRect(x - 3, y - 1, 6, 2);
+        ctx.fillStyle = '#fff'; ctx.fillRect(x - 4, y - 3, 2, 1);
+    }
+    ctx.restore();
 }
 
 export function quadroGiro(dir, anterior, segundos) {
@@ -97,6 +125,7 @@ export class Motor {
     aparencias = new WeakMap();  // móvel -> { alfa, atravessa, cor, forca } postos pelo WIRED
     constructor(canvas, figurino, dancas, eventos) {
         Object.assign(this, { canvas, figurino, dancas, eventos, ctx: canvas.getContext('2d') });
+        this.reduzir = matchMedia('(prefers-reduced-motion: reduce)');
         this.sala = null; this.avatares = []; this.tempo = 0;
         this.camera = { x: 0, y: 0, zoom: 1 };
         this.mouse = null; this.colocando = null; this.selecionado = null; this.desenhados = [];
@@ -121,7 +150,7 @@ export class Motor {
         this.sala = sala; this.avatares = avatares;
         this.colocando = null; this.selecionar(null);
         this.pintarSala();
-        avatares.forEach(a => this.#pousar(a));
+        avatares.forEach(a => { a.levantar(); this.#pousar(a); });
         this.centralizar();
     }
 
@@ -220,7 +249,8 @@ export class Motor {
         if (this.sala.lugar(x, y).some(c => c[0] === a.casa[0] && c[1] === a.casa[1])) { a.parar(); return true; }
         const c = this.sala.caminho(a.casa, [x, y], (i, j) => this.ocupada(i, j, a), this.#tomadas(a));
         // No meio de um passo, termina a casa atual antes de seguir a rota nova.
-        a.caminho = c; a.danca = c.length ? 0 : a.danca;
+        a.caminho = c;
+        if (c.length) a.levantar();
         return c.length > 0;
     }
 
@@ -232,7 +262,7 @@ export class Motor {
         a.base = p?.base ?? 'std';
         a.z = p?.z ?? this.sala.base(...a.casa) ?? 0;
         if (p?.movel && a.base !== 'std') a.dir = a.base === 'lay' ? (p.movel.dir % 4 === 0 ? 4 : 2) : p.movel.dir;
-        if (a.base !== 'std') a.danca = 0;
+        if (a.base !== 'std') { a.danca = 0; a.noChao = false; }
         a.de = null;
     }
 
@@ -249,7 +279,7 @@ export class Motor {
     // Leva o avatar direto para outra casa, sem andar.
     levar(a, casa, ms, curva) {
         const de = [a.x, a.y, a.z];
-        a.parar(); a.casa = casa; this.#pousar(a);
+        a.parar(); a.levantar(); a.casa = casa; this.#pousar(a);
         if (ms) this.deslizar(a, de, ms, curva);
     }
 
@@ -269,6 +299,7 @@ export class Motor {
         this.tempo += dt;
         for (const a of this.avatares) {
             for (const k of ['aceno', 'fala']) a[k] = Math.max(0, a[k] - dt);
+            if (a.gesto && (a.restante -= dt) <= 0) a.gesto = null;
             let resto = dt;
             while (resto > 0) {
                 if (!a.de) {
@@ -302,14 +333,25 @@ export class Motor {
 
     #pose(a) {
         const tick = Math.floor(this.tempo * QPS), p = { base: a.base, quadro: a.base === 'wlk' ? Math.floor(a.andou * 8) % 4 : 0 };
+        if (a.noChao) p.base = 'sit';
         if (a.danca && a.base === 'std') {
             const d = this.dancas[a.danca - 1];
             p.danca = d[Math.floor(tick / 2) % d.length];
         }
         if (a.aceno) p.aceno = Math.floor(tick / 4) % 2 + 1;
-        if (a.rosto && this.tempo < a.rostoAte) p.rosto = a.rosto;
+        if (a.gesto === 'Placa') p.placa = a.placa;
+        if (a.gesto === 'Curtir') p.curtir = true;
+        if (a.gesto === 'Beijo' && a.restante > .9) {
+            p.beijo = a.restante > 1.55 ? 1 : 2;
+            p.rosto = 'blw'; p.pisca = 1;
+        } else if (a.gesto === 'Rir') {
+            const r = Math.floor((2 - a.restante) * QPS) % 6;
+            p.rosto = 'sml';
+            if (a.restante > .25) p.riso = this.reduzir.matches || r >= 2 ? 1 : 2;
+            if (r < 3 && p.riso) p.pisca = 1;
+        } else if (a.rosto && this.tempo < a.rostoAte) p.rosto = a.rosto;
         else if (a.fala) p.fala = Math.floor(tick / 4) % 2 + 1;
-        if (this.tempo % 4 < .12) p.pisca = 1;
+        if (a.dormindo || this.tempo % 4 < .12) p.pisca = 1;
         return p;
     }
 
@@ -376,17 +418,19 @@ export class Motor {
 
         const lista = this.sala.dados.moveis.filter(m => m !== this.colocando?.movel).flatMap(m => this.#pecas(m));
         for (const a of this.avatares) {
-            const imagem = this.figurino.compor(a.figura, a.dir, this.#pose(a));
+            const imagem = this.figurino.compor(a.figura, a.noChao ? Math.round(a.dir / 2) * 2 % 8 : a.dir, this.#pose(a));
             if (!imagem) continue;
             const [ax, ay, az, pulo] = this.#onde(a);
             let [x, y] = noMundo(ax, ay, az), prof = profundidade(ax, ay, az) + PROF_PE;
             y -= pulo;
-            if (a.base === 'sit') { y += SENTADO.y; prof = profSentado(this.sala.apoio(...a.casa).movel, a.x, a.y); }
+            if (a.noChao) y += SENTADO.y;
+            else if (a.base === 'sit') { y += SENTADO.y; prof = profSentado(this.sala.apoio(...a.casa).movel, a.x, a.y); }
             else if (a.base === 'lay') {
                 x += a.dir === 2 ? DEITADO.x : -DEITADO.x; y += DEITADO.y;
                 const { movel: m } = this.sala.apoio(...a.casa), cama = profundidade(m.x, m.y, m.z), lado = a.x + a.y - m.x - m.y;
                 prof = cama + PROF_DEITADO + lado * PROF_CASA;
             }
+            if (a.gesto === 'Pular' && !this.reduzir.matches) y -= 112 * a.restante * (1 - a.restante);
             lista.push({ imagem, w: TELA.w, h: TELA.h, x: Math.round(x) - TELA.x - 32, y: Math.round(y) - TELA.y, alfa: 1, prof, avatar: a });
             const e = a.efeito, q = e && this.tempo < e.ate && this.efeitos[e.nome]?.[Math.floor((this.tempo - e.desde) * QPS / 2)];
             if (q) lista.push({ ...q, x: Math.round(x) - 32 + q.x, y: Math.round(y) + q.y, alfa: 1, soma: true, furado: true, prof: prof + .1 });
@@ -408,6 +452,9 @@ export class Motor {
         if (this.mouse && !this.arrasto?.moveu) this.#cursor();
         for (; i < lista.length; i++) pintar(lista[i]);
         ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+        for (const p of lista) if (p.avatar?.dormindo || p.avatar?.gesto) {
+            desenharGesto(ctx, p.avatar, p.x + TELA.x + 32, p.y + TELA.y - (p.avatar.base === 'lay' ? 66 : 103), this.tempo, this.reduzir.matches);
+        }
     }
 
     #cursor() {

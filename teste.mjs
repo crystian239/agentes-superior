@@ -1,14 +1,60 @@
 // node teste.mjs
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
-import { CLASSES, acionar, ehWired, mobisDe, operar, pecaDe, planejar, preencherTexto } from './publico/motor/wired.js';
+import { comando } from './publico/chat.js';
+import { CLASSES, GESTOS, acionar, ehWired, mobisDe, operar, pecaDe, planejar, preencherTexto } from './publico/motor/wired.js';
 import { quadroGiro, profSentado } from './publico/motor/motor.js';
+import { centroDaMao } from './publico/motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './publico/motor/sala.js';
 import { quadroDaCamada } from './publico/motor/mobi.js';
 import { guardar, tirar } from './publico/motor/inventario.js';
 import { acharSalas } from './publico/motor/navegador.js';
 import { ehTeleporte, entradaDe, acharPar, formarPares } from './publico/motor/teleporte.js';
-import { lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
+import { chat, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
+
+assert.deepEqual(comando(' :D '), ['Rir']);
+{
+    const width = 12, height = 12, data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 2; y < 8; y++) for (let x = 7; x < 10; x++) data[(y * width + x) * 4 + 3] = 255;
+    data[(10 * width + 1) * 4 + 3] = 255;
+    assert.deepEqual(centroDaMao({ width, height, data }), [8, 6]);
+}
+assert.deepEqual(comando(':DANÇAR 4'), ['Dançar', 4]);
+assert.deepEqual(comando(':sign 0'), ['Placa', 0]);
+assert.deepEqual(comando(':placa 17'), ['Placa', 17]);
+assert.deepEqual(comando(':sign 18'), ['Ajuda']);
+assert.deepEqual(comando('_b'), ['Curtir']);
+assert.equal(comando('oi :D'), undefined);
+assert.equal(comando(':minha-chave'), undefined, 'uma palavra do WIRED continua sendo fala');
+{
+    const entrar = async (nome, sala = 'lobby') => {
+        const eventos = [], res = new EventEmitter();
+        res.writeHead = status => assert.equal(status, 200);
+        res.write = linha => eventos.push(JSON.parse(linha.slice(6)));
+        await chat({ method: 'GET', headers: {}, url: `/chat?nome=${nome}&sala=${sala}` }, res);
+        return { ...eventos.shift(), falas: () => eventos.filter(m => m.texto), sair: () => res.emit('close') };
+    };
+    const a = await entrar('Ana'), b = await entrar('Bia'), c = await entrar('Bia'), d = await entrar('Dani', 'palco');
+    const mandar = (modo, texto, para) => {
+        const req = Readable.from([JSON.stringify({ chave: a.chave, modo, texto, para })]);
+        return chat(Object.assign(req, { method: 'POST', headers: { 'content-type': 'application/json' } }), { writeHead: status => ({ end: () => status }) });
+    };
+    assert.equal(await mandar('sussurrar', 'privada', b.id), 204);
+    assert.equal(await mandar('sussurrar', 'outra sala', d.id), 409);
+    assert.equal(await mandar('sussurrar', 'sem alvo'), 409);
+    assert.equal(await mandar('gritar', 'todos'), 204);
+    assert.deepEqual([a, b, c, d].map(p => p.falas().map(m => m.texto)), [['privada', 'todos'], ['privada', 'todos'], ['todos'], []]);
+    assert(!('chave' in b.falas()[0]));
+    b.sair();
+    assert.equal(await mandar('sussurrar', 'saiu', b.id), 409);
+    assert.equal(await mandar('falar', 'x'.repeat(121)), 400);
+    assert.equal(await mandar('falar', 'todos'), 204);
+    assert.equal(await mandar('falar', 'TODOS'), 429);
+    a.sair(); c.sair(); d.sair();
+    assert.equal(await mandar('falar', 'sessão encerrada'), 401);
+}
 
 assert.deepEqual(quadroGiro(4, 2, 0), { dir: 2, dx: 0, dy: 0 });
 // Camadas reais, de costas: plasto (almofada -3, encosto 133) e os dois lugares do polyfon (almofadas 0 e 1005, encostos 600 e 1201).
@@ -133,6 +179,12 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     const nomes = (...a) => roda(...a).efeitos.map(e => e.m.classe.slice(7));
     const entra = caixa('trg_enter_room'), tempo = caixa('trg_periodically'), troca = caixa('act_toggle_state', { ids: ['luz'] }), recado = caixa('act_show_message', { texto: 'oi' });
     const passa = (cnd, wired) => nomes({ tipo: 'entrada' }, entra, caixa(`cnd_${cnd}`, wired), troca).length === 1;
+    const riso = { acao: GESTOS.indexOf('Rir') };
+    assert.equal(nomes({ tipo: 'acao', ...riso }, caixa('trg_user_performs_action', riso), troca).length, 1);
+    eu.gesto = 'Rir';
+    assert(passa('user_performs_action', riso));
+    eu.gesto = null;
+    assert(!passa('user_performs_action', riso));
 
     const pisa = caixa('trg_walks_on_furni', { ids: ['piso'] }), fala = texto => caixa('trg_says_something', texto);
     assert.deepEqual(nomes({ tipo: 'entrou', mobi: piso }, pisa, troca, recado), ['toggle_state', 'show_message']);

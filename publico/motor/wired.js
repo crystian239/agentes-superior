@@ -30,7 +30,8 @@ const UNIDADES = [['1000', 'Segundos'], ['60000', 'Minutos'], ['3600000', 'Horas
 const TIME = opcao('equipe', 'Escolha um time', EQUIPES.map((n, i) => [i, n]).slice(1), 1);
 const TIME_OU_QUALQUER = opcao('equipe', 'Escolha um time', [[0, 'Qualquer Equipe'], ...TIME.itens]);
 const NOME = texto('texto', 'Digite o nome:', 18);
-const ACAO = opcao('acao', 'Ação:', ['Acenar', 'Dançar']);
+export const GESTOS = ['Acenar', 'Dançar', 'Sentar', 'Levantar', 'Dormir', 'Acordar', 'Beijo', 'Rir', 'Pular', 'Placa', 'Curtir'];
+const ACAO = opcao('acao', 'Ação:', GESTOS);
 const VARIAVEL = lista('variavel', 'Selecione uma variável:', 'variaveis');
 const ALTURA = numero('altura', 'Selecionar altura:', 0, 40, 0, .01);
 const RELOGIO = [numero('minutos', 'Minutos:', 0, 99, 0), numero('segundos', 'Segundos:', 0, 59.5, 0, .5)];
@@ -162,7 +163,7 @@ const GATILHOS = {
     click_furni: { habbo: 1, mobis: 1, campos: [], se: noMobi('clique') },
     click_tile: { habbo: 1, mobis: 1, campos: [aviso('Sem nenhum mobi escolhido, vale qualquer casa vazia do piso.')], se: (w, e, m) => e.tipo === 'clique' && (m.wired?.ids?.length ? inclui(m, e) : !!e.casa) },
     click_user: { habbo: 1, campos: [], se: (w, e) => e.tipo === 'clique' && !!e.avatar },
-    user_performs_action: { habbo: 1, campos: [ACAO, regua('danca', 'Filtrar por Dança: {v} (0 vale qualquer uma)', 0, 4, 1, 0)], se: (w, e) => e.tipo === 'acao' && e.acao === w.acao && (!w.acao || !w.danca || w.danca === e.danca) },
+    user_performs_action: { habbo: 1, campos: [ACAO, regua('danca', 'Filtrar por Dança: {v} (0 vale qualquer uma)', 0, 4, 1, 0)], se: (w, e) => e.tipo === 'acao' && e.acao === w.acao && (w.acao !== 1 || !w.danca || w.danca === e.danca) },
     collision: { habbo: 1, campos: [], se: doTipo('batida') },
     score_achieved: { habbo: 1, campos: [regua('pontos', 'Time precisa marcar: {v} pontos', 1, 1000, 1, 10)], se: (w, e) => e.tipo === 'pontos' && e.antes < w.pontos && e.depois >= w.pontos },
     game_starts: { campos: [], se: doTipo('jogo') },
@@ -179,7 +180,18 @@ const bateFoto = (w, { alvos }) => alvos.every(a => {
     const f = w.fotos?.[a.idWired], c = w.criterios;
     return !f || (!c.includes('estado') || f.estado === (a.estado ?? 0)) && (!c.includes('dir') || f.dir === a.dir) && (!c.includes('lugar') || f.x === a.x && f.y === a.y) && (!c.includes('altura') || f.z === a.z);
 });
-const fazendo = (w, { mundo: { eu } }) => w.acao ? eu.danca > 0 && (!w.danca || w.danca === eu.danca) : eu.aceno > 0;
+function fazendo(w, { mundo: { eu } }) {
+    const acao = GESTOS[w.acao];
+    switch (acao) {
+        case 'Acenar': return eu.aceno > 0;
+        case 'Dançar': return eu.danca > 0 && (!w.danca || w.danca === eu.danca);
+        case 'Sentar': return eu.noChao || eu.base === 'sit';
+        case 'Levantar': return !eu.noChao && eu.base === 'std';
+        case 'Dormir': return eu.dormindo;
+        case 'Acordar': return !eu.dormindo;
+        default: return !!acao && eu.gesto === acao;
+    }
+}
 const comHabbo = (a, { sala, eu }) => sala.em(...eu.casa).includes(a);
 const algumOuTodos = (todos, l, f) => todos ? l.every(f) : l.some(f);
 const rankDe = (placar, e) => 1 + placar.filter((p, i) => i && p > placar[e]).length;
