@@ -1,5 +1,6 @@
 // node teste.mjs
 import assert from 'node:assert/strict';
+import { efeitosWired } from './publico/motor/wired.js';
 import { quadroGiro, profSentado } from './publico/motor/motor.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './publico/motor/sala.js';
 import { quadroDaCamada } from './publico/motor/mobi.js';
@@ -119,4 +120,22 @@ assert.deepEqual([a.nome, a.linha, a.senta, a.parede, b.parede, b.nome], ['A & B
 const f = lerFigura('<palette id="1"><color id="14" index="0" club="0" selectable="1">F5DA88</color></palette><settype type="hd" paletteid="1"><set id="180" gender="M" selectable="1"><part id="2" type="hd" colorable="1" index="0" colorindex="1"/></set></settype>', '<lib id="corpo" revision="9"><part id="2" type="hd"/></lib>');
 assert.equal(f.partes['hd:2'], 'corpo'); assert.equal(f.tipos.hd.conjuntos[0].partes[0].cor, 1);
 assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), arquivoLocal('roupas/shirt_F_x.nitro', '/1/a').toLowerCase());
+{
+    const piso = { classe: 'tapete', idWired: 'piso' }, luz = { classe: 'luz', idWired: 'luz' };
+    const caixa = (classe, ids) => ({ classe, x: 2, y: 3, wired: { ids } });
+    const passo = caixa('wf_trg_walks_on_furni', ['piso']);
+    const fala = caixa('wf_trg_says_something', []);
+    fala.wired.texto = 'Luz';
+    const condicao = caixa('wf_cnd_trggrer_on_frn', ['piso']);
+    const efeito = caixa('wf_act_toggle_state', ['luz']);
+    const itens = [piso, luz, passo, fala, condicao, efeito];
+    assert.deepEqual(efeitosWired(itens, { entrou: piso }, piso)[0].alvos, [luz]);
+    assert.equal(efeitosWired(itens, { fala: 'LUZ' }, piso).length, 1);
+    assert.equal(efeitosWired(itens, { fala: 'LUZ' }, null).length, 0);
+    assert.equal(efeitosWired(itens, { saiu: piso }, piso).length, 0);
+    luz.x = 8;
+    assert.deepEqual(efeitosWired(itens, { entrou: piso }, piso)[0].alvos, [luz]);
+    efeito.x++;
+    assert.equal(efeitosWired(itens, { entrou: piso }, piso).length, 0);
+}
 console.log('ok');

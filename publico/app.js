@@ -2,6 +2,7 @@ import { Motor, Avatar, noMundo } from './motor/motor.js';
 import { Figurino, TELA } from './motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa } from './motor/sala.js';
 import { Mobi } from './motor/mobi.js';
+import { camposWired, efeitosWired } from './motor/wired.js';
 import { guardar, tirar } from './motor/inventario.js';
 import { simples, acharSalas } from './motor/navegador.js';
 import { ehTeleporte, entradaDe, acharPar, formarPares } from './motor/teleporte.js';
@@ -70,6 +71,10 @@ let viajando = false;   // o boneco está em um teleporte e não obedece a cliqu
 const motor = new Motor($('#cena'), figurino, dancas, {
     andar: (x, y) => !viajando && motor.andar(eu, x, y),
     selecao: mostrarMovel,
+    passo: (de, para) => {
+        const saiu = motor.sala.apoio(...de)?.movel, entrou = motor.sala.apoio(...para)?.movel;
+        if (saiu !== entrou) disparar({ saiu, entrou });
+    },
     usar,
     falha: classe => avisar(`${catalogo.get(classe)?.nome ?? classe} não tem desenho disponível.`),
     colocado: (g, lugar) => {
@@ -88,6 +93,7 @@ window.motor = motor;   // para inspecionar pelo console
 
 // "chegada" é o teleporte de onde o boneco sai; sem ela, ele entra pela porta.
 function entrar(i, chegada) {
+    $('#mensagens-wired').replaceChildren();
     estado.atual = i;
     const dados = estado.salas[i], s = new Sala(dados, catalogo);
     dados.visitas = (dados.visitas ?? 0) + 1; dados.ultima = Date.now();
@@ -96,6 +102,8 @@ function entrar(i, chegada) {
     // Entra andando pela porta.
     if (!chegada && s.apoio(s.porta[0] + 1, s.porta[1])) motor.andar(eu, s.porta[0] + 1, s.porta[1]);
     mostrarTitulo(); marcarDanca(); salvar();
+    relogios = new WeakMap();
+    disparar({ entrada: true });
 }
 
 // Mostra a sala inteira ou, se ela não cabe e o boneco ficaria fora da tela, o boneco no centro.
@@ -120,13 +128,127 @@ function mostrarMovel(m) {
     const i = catalogo.get(m.classe), v = motor.visual(m.classe);
     const tele = i.cat === 'teleport', par = acharPar(estado.salas, m);
     $('#movel h2').textContent = i.nome; $('#movel p').textContent = !tele ? i.desc : par ? `Leva para: ${par.sala === estado.atual ? 'esta sala' : estado.salas[par.sala].nome}` : 'O par deste teleporte está no inventário.';
-    $('[data-acao=usar]').disabled = !v || !tele && v.estados.length < 2;
+    $('[data-acao=usar]').textContent = m.classe.startsWith('wf_') ? 'Configurar' : 'Usar';
+    $('[data-acao=usar]').disabled = !m.classe.startsWith('wf_') && (!v || !tele && v.estados.length < 2);
     $('[data-acao=girar]').disabled = !v || v.direcoes.length < 2 || !!m.lado;
 }
 
 function usar(m) {
+    if (m.classe.startsWith('wf_')) return configurarWired(m);
     if (catalogo.get(m.classe).cat === 'teleport') return teleportar(m);
     if (motor.usar(m)) { motor.assentar(); salvar(); }
+    disparar({ usado: m });
+}
+
+let relogios = new WeakMap();
+setInterval(() => {
+    if (!motor.sala) return;
+    const repetir = new Set(), agora = performance.now();
+    for (const m of motor.sala.dados.moveis) {
+        if (m.classe !== 'wf_trg_periodically' || !(m.wired?.segundos >= 1)) continue;
+        const prazo = relogios.get(m);
+        if (prazo > agora) continue;
+        if (prazo != null) repetir.add(m);
+        relogios.set(m, agora + m.wired.segundos * 1000);
+    }
+    if (repetir.size) disparar({ repetir });
+}, 200);
+
+async function disparar(evento) {
+    const sala = motor.sala, { moveis } = sala.dados;
+    for (const efeito of efeitosWired(moveis, evento, sala.apoio(...eu.casa)?.movel)) {
+        if (efeito.classe === 'wf_act_show_message') {
+            const caixa = novo('div', {}, novo('strong', { textContent: 'WIRED · Só para você' }), efeito.texto);
+            $('#mensagens-wired').append(caixa);
+            setTimeout(() => caixa.remove(), 6000);
+        }
+        if (efeito.classe === 'wf_act_teleport_to' && !viajando) teleportarWired(sala, efeito);
+        if (efeito.classe === 'wf_act_toggle_state') {
+            for (const alvo of efeito.alvos) {
+                if (!motor.visual(alvo.classe)) {
+                    try { await Mobi.abrir(alvo.classe); } catch { continue; }
+                    if (motor.sala !== sala) return;
+                }
+                if (moveis.includes(alvo) && motor.usar(alvo)) salvar();
+            }
+        }
+    }
+}
+
+async function teleportarWired(sala, { alvos, rapido }) {
+    const duracao = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : rapido ? 160 : 420;
+    viajando = true;
+    pedidoDeViagem++;
+    eu.parar();
+    try {
+        if (duracao) {
+            eu.brilho = { inicio: performance.now(), duracao, rapido };
+            await espera(duracao);
+        }
+        if (motor.sala !== sala) return;
+        const destinos = alvos.filter(a => sala.dados.moveis.includes(a) && sala.lugares(a).length);
+        if (!destinos.length) return avisar('WIRED: selecione um destino livre onde seja possível pisar ou sentar.');
+        const alvo = destinos[Math.floor(Math.random() * destinos.length)];
+        eu.de = null;
+        eu.casa = sala.lugares(alvo)[0][0];
+        motor.assentar();
+        const [x, y] = motor.paraTela(...noMundo(eu.x, eu.y, eu.z));
+        if (x < 40 || y < 100 || x > motor.largura - 40 || y > motor.altura - 20) enquadrar();
+        if (duracao) {
+            eu.brilho = { inicio: performance.now(), duracao, rapido, chegada: true };
+            await espera(duracao);
+        }
+    } finally {
+        delete eu.brilho;
+        viajando = false;
+    }
+}
+
+function configurarWired(m) {
+    const sala = motor.sala, janela = $('#wired'), form = janela.querySelector('form');
+    const pilha = sala.em(m.x, m.y).filter(a => a.classe.startsWith('wf_'));
+    const lista = novo('select', { ariaLabel: 'Peça da pilha' });
+    pilha.forEach((a, i) => lista.add(new Option((i + 1) + '. ' + sala.info(a).nome, i, false, a === m)));
+    const opcoes = novo('div'), salvarBotao = novo('button', { textContent: 'Salvar', type: 'submit' });
+    form.replaceChildren(novo('h2', { textContent: 'Configurar pilha WIRED' }), lista, opcoes,
+        novo('section', {}, novo('button', { type: 'button', textContent: 'Fechar', onclick: () => janela.close() }), salvarBotao));
+    lista.onchange = () => {
+        const p = pilha[lista.selectedIndex], tipo = camposWired.get(p.classe), cfg = p.wired ?? {};
+        opcoes.replaceChildren(novo('p', { textContent: sala.info(p).desc }));
+        salvarBotao.disabled = !tipo;
+        if (!tipo) return opcoes.append('Esta peça ainda não tem suporte.');
+        const alvos = new Map();
+        if (tipo === 'alvos' || tipo === 'destino') {
+            if (tipo === 'destino') opcoes.append(novo('label', {}, novo('input', { type: 'checkbox', name: 'rapido', checked: !!cfg.rapido }), ' Teletransporte rápido'));
+            opcoes.append(tipo === 'destino' ? 'Escolha até 5 destinos. Um deles será sorteado.' : 'Selecione de 1 a 5 mobis');
+            for (const a of sala.dados.moveis) {
+                if (a.classe.startsWith('wf_') || a.lado || sala.info(a).cat === 'teleport') continue;
+                if (tipo === 'destino' && !sala.lugares(a).length) continue;
+                const check = novo('input', { type: 'checkbox', name: 'alvo', checked: !!a.idWired && cfg.ids?.includes(a.idWired) });
+                alvos.set(check, a);
+                opcoes.append(novo('label', {}, check, sala.info(a).nome + ' (' + [a.x, a.y, a.z].join(', ') + ')'));
+            }
+            if (!alvos.size) { opcoes.append(novo('p', { textContent: 'Coloque primeiro um mobi compatível na sala.' })); salvarBotao.disabled = true; }
+        } else if (tipo === 'entrada') opcoes.append('Ativar ao entrar na sala.');
+        else if (tipo === 'segundos') opcoes.append(novo('label', {}, 'Intervalo em segundos ', novo('input', { type: 'number', name: 'segundos', min: 1, max: 3600, required: true, value: cfg.segundos ?? 5 })));
+        else opcoes.append(novo('label', {}, tipo + ' ', novo('input', { name: 'texto', required: true, maxLength: 200, pattern: '.*\\S.*', value: cfg.texto ?? '' })));
+        form.onsubmit = e => {
+            e.preventDefault();
+            if (salvarBotao.disabled) return;
+            const selecionados = [...alvos].filter(([c]) => c.checked).map(([, a]) => a);
+            if (alvos.size && (!selecionados.length || selecionados.length > 5)) {
+                const c = alvos.keys().next().value;
+                c.setCustomValidity('Escolha de 1 a 5 mobis.'); c.reportValidity(); c.setCustomValidity(''); return;
+            }
+            const dados = new FormData(form);
+            p.wired = { ids: selecionados.map(a => a.idWired ??= crypto.randomUUID()) };
+            if (tipo === 'destino') p.wired.rapido = dados.has('rapido');
+            if (dados.has('texto')) p.wired.texto = dados.get('texto').trim();
+            if (dados.has('segundos')) p.wired.segundos = Number(dados.get('segundos'));
+            relogios.delete(p); salvar(); janela.close();
+        };
+    };
+    lista.onchange(); janela.showModal();
 }
 
 // ---------- Teleportes: 0 é fechado, 1 aberto e 2 em viagem
@@ -183,6 +305,7 @@ const acoes = {
 $$('[data-acao]').forEach(b => { b.onclick = () => motor.selecionado && acoes[b.dataset.acao](motor.selecionado); });
 
 addEventListener('keydown', e => {
+    if ($('#wired').open) return;
     if (e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
     const m = motor.selecionado;
     if (e.key === 'Escape') { motor.cancelar(); motor.selecionar(null); abrirPainel(null); }
@@ -270,7 +393,8 @@ const indice = (() => {
     const paginas = [...linhas].map(([linha, itens]) => ({ nome: nomeDaLinha(linha), itens, grupo: GRUPOS.find(([, re]) => re.test(linha))?.[0] ?? 'Móveis por linha' }))
         .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     const doGrupo = g => paginas.filter(p => p.grupo === g);
-    return [['Móveis por tipo', porTipo(TIPOS_DE_MOVEL)], ['Móveis por linha', doGrupo('Móveis por linha')], ...GRUPOS.map(([g]) => [g, doGrupo(g)]), ['Wired', porTipo(TIPOS_DE_WIRED)]].filter(([, p]) => p.length);
+    const wired = [{ nome: 'Peças funcionais', itens: aVenda.filter(m => camposWired.has(m.classe)) }, ...porTipo(TIPOS_DE_WIRED)];
+    return [['Móveis por tipo', porTipo(TIPOS_DE_MOVEL)], ['Móveis por linha', doGrupo('Móveis por linha')], ...GRUPOS.map(([g]) => [g, doGrupo(g)]), ['Wired', wired]].filter(([, p]) => p.length);
 })();
 
 let paginaAtual = null, escolhido = null;
@@ -528,6 +652,7 @@ $('#fala').onsubmit = e => {
     if (!texto) return;
     campo.value = '';
     eu.fala = Math.min(4, .6 + texto.length * .06);
+    disparar({ fala: texto });
     const r = ROSTOS.find(([re]) => re.test(texto));
     if (r) { eu.rosto = r[1]; eu.rostoAte = motor.tempo + 4; }
     const [wx, wy] = noMundo(eu.x, eu.y, eu.z), [x, y] = motor.paraTela(wx, wy - 108);

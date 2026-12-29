@@ -107,7 +107,7 @@ Modelos de planta, em casas [N]:
 | Chat | falar, com balão | sussurrar, gritar, histórico, comandos |
 | Menus | botões na barra; painel do mobi | menu sobre o avatar, placas, beijo, rir, dormir |
 | Visual | peças, cores, gênero, sortear | guarda-roupa |
-| Mobis | estados e portões, teleportes em par | esteira, bebida, dado, wired |
+| Mobis | estados e portões, teleportes em par, WIRED básico | esteira, bebida, dado, demais peças WIRED |
 | Outras pessoas | não: um jogador por navegador | contas, amigos, trocas, contador de pessoas |
 
 ## O que não consegui confirmar

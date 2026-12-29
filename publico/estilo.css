@@ -1,5 +1,11 @@
 :root { --fundo: #000; --chapa: #e9e6dc; --chapa2: #d4cfc0; --tinta: #1b2a30; --linha: #14232a; --teal: #2f7f86; --mostarda: #f0b429; --fraco: #56666c; }
 * { box-sizing: border-box; }
+#wired { width: min(440px, 95vw); background: var(--chapa); color: var(--tinta); border: 3px solid var(--linha); border-radius: 10px; }
+#wired::backdrop { background: #0007; }
+#wired form, #wired form > div { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+#wired form > div { max-height: 48vh; overflow: auto; padding: 8px; background: white; }
+#wired input, #wired select { max-width: 100%; }
+#wired section { display: flex; justify-content: space-between; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: var(--fundo); color: var(--tinta); font: 13px/1.4 Verdana, "DejaVu Sans", sans-serif; }
 #cena { position: fixed; inset: 0 0 56px; width: 100%; height: calc(100% - 56px); touch-action: none; cursor: pointer; }
@@ -86,6 +92,13 @@ footer button { white-space: nowrap; flex: none; }
 #excluir { align-self: start; color: #a11; }
 
 #baloes { position: fixed; inset: 0 0 56px; overflow: hidden; pointer-events: none; }
+#mensagens-wired { position: fixed; bottom: 68px; left: 50%; translate: -50%; width: min(340px, 88vw); display: grid; gap: 5px; pointer-events: none; }
+#mensagens-wired div { background: #fff9db; border: 2px solid var(--linha); border-radius: 10px; box-shadow: 0 3px #0005; padding: 7px 12px; overflow-wrap: anywhere; }
+#mensagens-wired strong { display: block; font-size: 11px; color: #205c64; }
+@media (prefers-reduced-motion: no-preference) {
+    #mensagens-wired div { animation: mensagemWired 6s ease-out forwards; }
+    @keyframes mensagemWired { 0% { opacity: 0; transform: translateY(10px); } 4%, 93% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; } }
+}
 #baloes div { position: absolute; translate: -50% -100%; background: #fff; border: 2px solid var(--linha); border-radius: 10px; padding: 3px 10px; max-width: min(320px, 80vw); width: max-content; overflow-wrap: anywhere; transition: top .15s, opacity .4s; }
 @media (max-width: 700px) { .painel { bottom: 40%; } #catalogo, #inventario, #salas, #ficha { bottom: 72px; } #catalogo { flex-direction: column-reverse; max-height: none; } #compra { gap: 6px; padding: 6px 8px; font-size: 12px; } #compra input { width: 58px; } #caderno { flex: 1 1 0; } #indice { width: auto; flex: 0 0 30%; margin: 0 0 9px; border-left: 2px solid #000; border-radius: 10px; } #caderno #vitrine canvas { height: 110px; } #movel { width: auto; left: 14px; } footer { gap: 5px; padding: 0 6px; } footer button { padding: 5px 7px; font-size: 12px; } }
 @media (max-height: 640px) { #caderno #vitrine canvas { height: 100px; } }

@@ -65,6 +65,29 @@ export function quadroGiro(dir, anterior, segundos) {
     };
 }
 
+function desenharBrilho(ctx, p, { inicio, duracao, rapido, chegada }) {
+    const t = Math.min(1, (performance.now() - inicio) / duracao);
+    const intensidade = chegada ? 1 - t : t;
+    ctx.save();
+    ctx.globalAlpha = 1 - intensidade ** 3;
+    ctx.drawImage(p.imagem, p.x, p.y);
+    ctx.globalAlpha = Math.min(1, intensidade * 4);
+    for (let i = 0; i < 24; i++) {
+        const fase = (i * .381966 + t) % 1;
+        const r = Math.round(6 * Math.sin(Math.PI * fase));
+        if (!r) continue;
+        const x = p.x + TELA.x + 32 + (i * 37 % 55) - 27;
+        const y = p.y + TELA.y - (i * 23 % 88) - Math.round(12 * fase);
+        ctx.fillStyle = rapido ? '#46caff' : '#ffcf46';
+        ctx.fillRect(x - r, y - 1, 2 * r + 1, 3);
+        ctx.fillRect(x - 1, y - r, 3, 2 * r + 1);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x - r + 1, y, 2 * r - 1, 1);
+        ctx.fillRect(x, y - r + 1, 1, 2 * r - 1);
+    }
+    ctx.restore();
+}
+
 export class Motor {
     #giros = new WeakMap();
     constructor(canvas, figurino, dancas, eventos) {
@@ -243,9 +266,11 @@ export class Motor {
                 const f = a.t / PASSO;
                 [a.x, a.y, a.z] = a.de.map((v, i) => v + (a.para[i] - v) * f);
                 if (a.t >= PASSO - 1e-9) {
+                    const origem = a.de;
                     a.de = null;
                     if (!a.caminho.length) { this.#pousar(a); }
                     else [a.x, a.y] = a.casa;
+                    this.eventos.passo?.(origem, a.casa);
                 }
             }
         }
@@ -296,7 +321,7 @@ export class Motor {
             const l = v.limites(v.direcao(m.dir)), [cx, cy] = this.#pontoParede(m);
             x = Math.round(cx - l.x - l.w / 2); y = Math.round(cy - l.y - l.h / 2); prof = -1e6 + (m.ordem ?? 0) * 100;
         } else { [x, y] = noMundo(m.x, m.y, m.z); prof = profundidade(m.x, m.y, m.z); }
-        return camadas.map(c => ({ ...c, ...extra, alfa: c.alfa * (extra?.alfa ?? 1), x: x + c.x + (c.sombra ? 0 : dx), y: y + c.y + (c.sombra ? 0 : dy), prof: prof + c.z * PROF_CAMADA, furado: furado && c.furado, movel: m }));
+        return camadas.map(c => ({ ...c, ...extra, alfa: c.alfa * (extra?.alfa ?? 1), x: x + c.x + dx, y: y + c.y + dy, prof: prof + c.z * PROF_CAMADA, furado: furado && c.furado, movel: m }));
     }
 
     #pontoParede({ lado, linha, pos, alt }) {
@@ -333,7 +358,8 @@ export class Motor {
         const pintar = p => {
             ctx.globalAlpha = p.alfa;
             ctx.globalCompositeOperation = p.soma ? 'lighter' : 'source-over';
-            ctx.drawImage(p.imagem, p.x, p.y);
+            if (p.avatar?.brilho) desenharBrilho(ctx, p, p.avatar.brilho);
+            else ctx.drawImage(p.imagem, p.x, p.y);
         };
         let i = 0;
         for (; i < lista.length && lista[i].prof < -5e5; i++) pintar(lista[i]);
