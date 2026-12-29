@@ -11,6 +11,8 @@ partial class Janela
 {
     readonly Dictionary<string, string> estacaoPreferida = [];
     readonly Dictionary<string, (Movel Pc, int EstadoOriginal)> pcsAtivos = [];
+    DateTimeOffset proximaRotinaLivre = DateTimeOffset.UtcNow.AddSeconds(25);
+    CancellationTokenSource? rotinaLivreCts;
 
     static readonly Regex ClasseComputador = new(
         @"(?i)(^|_)(computer|comp|laptop|notebook|desktop|monitor|terminal|pc|imac|macintosh|typewriter|typing|workstation|screen_pc|flatscreen_pc)(_|$|\d)",
@@ -29,27 +31,28 @@ partial class Janela
         "imac",
     ];
 
-    static readonly Regex ClasseCafe = new(
-        @"(?i)(^|_)(coffee|espresso|cafe|cafeteira|water|cooler|bebedouro|vending|fridge|geladeira|soda|tea|kettle|drink)(_|$|\d)",
+    // Só vale em máquina ou comida do catálogo: "Mesa de Café", piscina e tigela de água não dão bebida.
+    static readonly Regex Bebida = new(
+        @"coffee|cafe|espresso|samovar|tea|chaleira|fridge|geladeira|freezer|cooler|bebedouro|soda|drink|(^|_| )bar(_| |$)",
         RegexOptions.Compiled);
-
-    static readonly string[] NomesCafe =
-    [
-        "cafeteira",
-        "espresso",
-        "bebedouro",
-        "geladeira",
-        "chaleira",
-        "maquina de cafe",
-        "maquina de bebida",
-        "cafe",
-    ];
 
     static readonly Regex ClasseMesa = new(
         @"(?i)(^|_)(table|desk|mesa|escrivaninha|office_?table|conf_?table|work_?table|counter|balcao)(_|$|\d)",
         RegexOptions.Compiled);
 
     static readonly string[] NomesMesa = ["mesa", "escrivaninha", "balcao", "bancada"];
+
+    static readonly Regex ClasseSofa = new(@"(?i)(^|_)(sofa|couch|loveseat|armchair|poltrona|lounge)(_|$|\d)", RegexOptions.Compiled);
+    static readonly string[] NomesSofa = ["sofa", "poltrona", "diva", "pufe", "puff"];
+
+    static readonly Regex ClasseTv = new(@"(?i)(^|_)(tv|television|arcade|console|game|fliperama)(_|$|\d)", RegexOptions.Compiled);
+    static readonly string[] NomesTv = ["tv", "televisao", "televisor", "fliperama", "arcade", "videogame", "console"];
+
+    static readonly Regex ClasseEstante = new(@"(?i)(^|_)(bookcase|bookshelf|library|shelf|estante|livro)(_|$|\d)", RegexOptions.Compiled);
+    static readonly string[] NomesEstante = ["estante", "livraria", "biblioteca", "livro", "prateleira"];
+
+    static readonly Regex ClassePlanta = new(@"(?i)(^|_)(plant|flower|tree|bonsai|vase|bush|planta|flor|vaso)(_|$|\d)", RegexOptions.Compiled);
+    static readonly string[] NomesPlanta = ["planta", "flor", "vaso", "bonsai", "arvore", "cacto"];
 
     static string SemAcento(string s)
     {
@@ -70,13 +73,8 @@ partial class Janela
         return ClasseComputador.IsMatch(info.Classe);
     }
 
-    static bool EhCafeOuBebida(Mobilia? info)
-    {
-        if (info is null || info.Parede || info.Senta || info.Deita) return false;
-        string nome = SemAcento(info.Nome);
-        if (NomesCafe.Any(nome.Contains)) return true;
-        return ClasseCafe.IsMatch(info.Classe);
-    }
+    internal static bool EhCafeOuBebida(Mobilia? info) =>
+        info is { Parede: false, Senta: false, Deita: false, Cat: "vending_machine" or "food" } && Bebida.IsMatch(SemAcento($"{info.Classe} {info.Nome}"));
 
     static bool EhMesa(Mobilia? info)
     {
@@ -84,6 +82,13 @@ partial class Janela
         string nome = SemAcento(info.Nome);
         if (NomesMesa.Any(nome.Contains)) return true;
         return ClasseMesa.IsMatch(info.Classe);
+    }
+
+    static bool EhTipo(Mobilia? info, Regex classe, string[] nomes)
+    {
+        if (info is null || info.Parede) return false;
+        string nome = SemAcento(info.Nome);
+        return nomes.Any(nome.Contains) || classe.IsMatch(info.Classe);
     }
 
     /// <summary>Retorna a mesa/balcão em que o computador está apoiado, ou nulo se estiver no chão.</summary>
@@ -326,8 +331,8 @@ partial class Janela
         if (b.Base == "sit") await Task.Delay(2200, ct);
     }
 
-    /// <summary>Reúne vários agentes em volta de uma mesa com cadeiras ou à frente do quadro.</summary>
-    async Task ReunirAgentesAsync(Sala sala, IReadOnlyList<AgenteSala> participantes, CancellationToken ct)
+    /// <summary>Reúne vários agentes no lugar escolhido; sem escolha, na mesa com mais cadeiras ou à frente do quadro.</summary>
+    async Task ReunirAgentesAsync(Sala sala, IReadOnlyList<AgenteSala> participantes, CancellationToken ct, LocalReuniao? local = null)
     {
         if (WindowState == WindowState.Minimized || participantes.Count < 2) return;
         var bonecos = participantes
@@ -336,51 +341,17 @@ partial class Janela
             .Select(x => (x.Ag, Boneco: x.Boneco!))
             .ToList();
         if (bonecos.Count < 2) return;
-
-        // 1. Prefere uma mesa com mais cadeiras em volta.
-        Movel? alvo = sala.Moveis
-            .Where(m => m.Lado is null && EhMesa(sala.Info(m)))
-            .OrderByDescending(m => sala.Moveis
-                .Where(c => c.Lado is null && sala.Info(c).Senta)
-                .SelectMany(sala.Lugares)
-                .Count(l => Adjacente(sala.Casas(m), l[0], aceitarDiagonal: true)))
-            .FirstOrDefault();
-
-        var destinos = new List<(int X, int Y)>();
-        if (alvo is not null)
-        {
-            var casasMesa = sala.Casas(alvo).ToList();
-            destinos = sala.Moveis
-                .Where(c => c.Lado is null && sala.Info(c).Senta)
-                .SelectMany(sala.Lugares)
-                .Select(l => l[0])
-                .Where(p => Adjacente(casasMesa, p, aceitarDiagonal: true))
-                .Distinct()
-                .ToList();
-        }
-
-        // 2. Sem mesa com cadeiras suficientes, reúne em frente ao quadro.
-        if (destinos.Count < 2 && AcharQuadroNaSala(sala) is { Lado: null } quadro)
-        {
-            alvo = quadro;
-            destinos = RepositorioQuadro.PosicoesFrente(sala, quadro);
-        }
-
-        if (alvo is null || destinos.Count == 0) return;
+        local ??= LocaisDeReuniao(sala).FirstOrDefault();
+        if (local is null) return;
 
         var usados = new HashSet<(int X, int Y)>();
         foreach (var (ag, b) in bonecos)
         {
             DesligarPcDoAgente(ag);
-            var vaga = destinos.FirstOrDefault(p => !usados.Contains(p) && !motor.Ocupada(p.X, p.Y, b));
-            if (vaga == default && !destinos.Contains(b.Casa)) continue;
-            if (vaga != default)
-            {
-                usados.Add(vaga);
-                b.Levantar();
-                b.Estado = "Indo para reunião";
-                if (b.Casa != vaga) motor.Andar(b, vaga.X, vaga.Y);
-            }
+            b.Levantar();
+            b.Estado = "Indo para reunião";
+            foreach (var p in local.Vagas)
+                if (!usados.Contains(p) && !motor.Ocupada(p.X, p.Y, b) && (b.Casa == p || motor.Andar(b, p.X, p.Y))) { usados.Add(p); break; }
         }
 
         for (int i = 0; i < 100; i++)
@@ -391,8 +362,183 @@ partial class Janela
 
         foreach (var (_, b) in bonecos)
         {
-            b.Dir = RepositorioQuadro.DirecaoParaQuadro(sala, alvo, b.Casa);
+            motor.Encarar(b, local.X, local.Y, local.Largura, local.Fundo);
             b.Estado = "Em reunião";
+        }
+    }
+
+    /// <summary>Sistema aleatório de vida no escritório: sem gastar tokens, agentes ociosos descansam, pegam café, olham o quadro ou passeiam.</summary>
+    void PulsoRotinaLivre()
+    {
+        if (motor?.Sala is not Sala sala || memoriaAgentes is null || WindowState == WindowState.Minimized) return;
+        if (conversaAtivaCts is not null || decisaoAtiva is not null || projetoAtivo is not null || agentesRodando.Count > 0 || emPv.Count > 0)
+        {
+            rotinaLivreCts?.Cancel();
+            return;
+        }
+        if (rotinaLivreCts is not null || DateTimeOffset.UtcNow < proximaRotinaLivre) return;
+
+        var ociosos = memoriaAgentes.ListarDaSala(sala.Id)
+            .Select(a => (Ag: a, Boneco: motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + a.Id)))
+            .Where(x => x.Boneco is { Caminho.Count: 0, De: null, Estado: null })
+            .Select(x => (x.Ag, Boneco: x.Boneco!))
+            .ToList();
+        if (ociosos.Count == 0)
+        {
+            proximaRotinaLivre = DateTimeOffset.UtcNow.AddSeconds(15);
+            return;
+        }
+
+        proximaRotinaLivre = DateTimeOffset.UtcNow.AddSeconds(Random.Shared.Next(28, 60));
+        var escolhido = ociosos[Random.Shared.Next(ociosos.Count)];
+        _ = ExecutarRotinaLivreAsync(sala, escolhido.Ag, escolhido.Boneco, ociosos.Select(x => x.Boneco).ToList());
+    }
+
+    async Task ExecutarRotinaLivreAsync(Sala sala, AgenteSala ag, Boneco b, List<Boneco> colegas)
+    {
+        using var cts = new CancellationTokenSource();
+        rotinaLivreCts = cts;
+        try
+        {
+            var acoes = new List<Func<CancellationToken, Task>>();
+
+            // 1. Café / bebida (se houver na sala)
+            if (sala.Moveis.Any(m => m.Lado is null && EhCafeOuBebida(sala.Info(m))))
+                acoes.Add(ct => PausaCafeAsync(ag, ct));
+
+            // 2. Sofá / poltrona -> "Relaxando" (e cadeira comum -> "Descansando")
+            bool PertoDePc((int X, int Y) p) => sala.Moveis.Any(pc => pc.Lado is null && EhComputador(sala.Info(pc)) && MesaDoComputador(sala, pc) is Movel mesa && (Adjacente(sala.Casas(pc), p, true) || Adjacente(sala.Casas(mesa), p, false)));
+            var assentosLivres = sala.Moveis
+                .Where(m => m.Lado is null && sala.Info(m).Senta)
+                .SelectMany(m => sala.Lugares(m).Select(l => (Mobi: m, Pos: l[0])))
+                .Where(x => !motor.Ocupada(x.Pos.X, x.Pos.Y, b) && !PertoDePc(x.Pos))
+                .ToList();
+            if (assentosLivres.Count > 0)
+            {
+                var sofaz = assentosLivres.Where(x => EhTipo(sala.Info(x.Mobi), ClasseSofa, NomesSofa)).ToList();
+                var pool = sofaz.Count > 0 && Random.Shared.Next(2) == 0 ? sofaz : assentosLivres;
+                var escolhido = pool[Random.Shared.Next(pool.Count)];
+                bool ehSofa = EhTipo(sala.Info(escolhido.Mobi), ClasseSofa, NomesSofa);
+                string texto = ehSofa ? "Relaxando" : "Descansando";
+                acoes.Add(async ct =>
+                {
+                    b.Levantar();
+                    b.Estado = ehSofa ? "Indo relaxar no sofá" : "Indo descansar";
+                    if (b.Casa != escolhido.Pos && !motor.Andar(b, escolhido.Pos.X, escolhido.Pos.Y)) return;
+                    for (int i = 0; i < 120 && (b.Caminho.Count > 0 || b.De is not null); i++) await Task.Delay(50, ct);
+                    if (b.Base == "sit")
+                    {
+                        b.Estado = texto;
+                        await Task.Delay(Random.Shared.Next(3200, 5600), ct);
+                    }
+                });
+            }
+
+            // 2b. Cama -> "Tirando um cochilo"
+            var camasLivres = sala.Moveis
+                .Where(m => m.Lado is null && sala.Info(m).Deita)
+                .SelectMany(m => sala.Lugares(m).Select(l => l[0]))
+                .Where(p => !motor.Ocupada(p.X, p.Y, b))
+                .ToList();
+            if (camasLivres.Count > 0)
+            {
+                var camaAlvo = camasLivres[Random.Shared.Next(camasLivres.Count)];
+                acoes.Add(async ct =>
+                {
+                    b.Levantar();
+                    b.Estado = "Indo descansar";
+                    if (b.Casa != camaAlvo && !motor.Andar(b, camaAlvo.X, camaAlvo.Y)) return;
+                    for (int i = 0; i < 120 && (b.Caminho.Count > 0 || b.De is not null); i++) await Task.Delay(50, ct);
+                    if (b.Base == "lay")
+                    {
+                        b.Estado = "Tirando um cochilo";
+                        await Task.Delay(Random.Shared.Next(3800, 6200), ct);
+                    }
+                });
+            }
+
+            // 2c. Móveis de pausa (TV, estante, planta): vai até o móvel, vira para ele e mostra o status
+            void AdicionarVisitaMobi(Func<Mobilia?, bool> ehTipo, string indo, string fazendo)
+            {
+                var lista = sala.Moveis.Where(m => m.Lado is null && ehTipo(sala.Info(m))).ToList();
+                if (lista.Count == 0) return;
+                var mobi = lista[Random.Shared.Next(lista.Count)];
+                acoes.Add(async ct =>
+                {
+                    var casas = sala.Casas(mobi).ToList();
+                    if (casas.Count == 0) return;
+                    int x = casas.Min(c => c.X), y = casas.Min(c => c.Y);
+                    int l = casas.Max(c => c.X) - x + 1, f = casas.Max(c => c.Y) - y + 1;
+                    b.Levantar();
+                    b.Estado = indo;
+                    if (!motor.AndarAte(b, x, y, l, f)) return;
+                    for (int i = 0; i < 120 && (b.Caminho.Count > 0 || b.De is not null); i++) await Task.Delay(50, ct);
+                    b.Dir = RepositorioQuadro.DirecaoParaQuadro(sala, mobi, b.Casa);
+                    b.Estado = fazendo;
+                    await Task.Delay(Random.Shared.Next(2600, 4600), ct);
+                });
+            }
+            AdicionarVisitaMobi(i => EhTipo(i, ClasseTv, NomesTv), "Indo ver TV", "Relaxando na TV");
+            AdicionarVisitaMobi(i => EhTipo(i, ClasseEstante, NomesEstante), "Indo até a estante", "Lendo um pouco");
+            AdicionarVisitaMobi(i => EhTipo(i, ClassePlanta, NomesPlanta), "Indo até a planta", "Olhando as plantas");
+
+            // 3. Dar uma olhada no quadro
+            if (AcharQuadroNaSala(sala) is { Lado: null })
+                acoes.Add(async ct =>
+                {
+                    await IrAteQuadroAsync(ag, "Dando uma olhada no quadro", ct);
+                    await Task.Delay(1800, ct);
+                });
+
+            // 4. Cumprimentar outro colega ocioso
+            var outros = colegas.Where(c => c != b).ToList();
+            if (outros.Count > 0)
+            {
+                var amigo = outros[Random.Shared.Next(outros.Count)];
+                acoes.Add(async ct =>
+                {
+                    b.Levantar();
+                    b.Estado = "Cumprimentando";
+                    IrAoLado(b, amigo);
+                    for (int i = 0; i < 100 && (b.Caminho.Count > 0 || b.De is not null); i++) await Task.Delay(50, ct);
+                    Encararem(b, amigo);
+                    b.Aceno = 1.1;
+                    amigo.Aceno = 0.9;
+                    await Task.Delay(1400, ct);
+                });
+            }
+
+            // 5. Passear até uma casa livre por perto (só se não houver móveis de pausa)
+            if (acoes.Count == 0)
+            acoes.Add(async ct =>
+            {
+                var livres = new List<(int X, int Y)>();
+                for (int dx = -4; dx <= 4; dx++)
+                    for (int dy = -4; dy <= 4; dy++)
+                    {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = b.Casa.X + dx, ny = b.Casa.Y + dy;
+                        if (sala.Apoio(nx, ny)?.Base == "std" && !motor.Ocupada(nx, ny, b))
+                            livres.Add((nx, ny));
+                    }
+                if (livres.Count == 0) return;
+                var destino = livres[Random.Shared.Next(livres.Count)];
+                b.Levantar();
+                b.Estado = "Dando uma volta";
+                if (!motor.Andar(b, destino.X, destino.Y)) return;
+                for (int i = 0; i < 120 && (b.Caminho.Count > 0 || b.De is not null); i++) await Task.Delay(50, ct);
+                await Task.Delay(1000, ct);
+            });
+
+            var escolhida = acoes[Random.Shared.Next(acoes.Count)];
+            await escolhida(cts.Token);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(rotinaLivreCts, cts)) rotinaLivreCts = null;
+            if (!agentesRodando.ContainsKey(ag.Id) && b.Estado is "Pegando um café" or "Indo relaxar no sofá" or "Indo descansar" or "Relaxando" or "Descansando" or "Tirando um cochilo" or "Indo ver TV" or "Relaxando na TV" or "Indo até a estante" or "Lendo um pouco" or "Indo até a planta" or "Olhando as plantas" or "Dando uma olhada no quadro" or "Dando uma olhada" or "Cumprimentando" or "Dando uma volta")
+                b.Estado = null;
         }
     }
 }

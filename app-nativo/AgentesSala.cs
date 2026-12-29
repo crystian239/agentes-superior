@@ -18,6 +18,7 @@ sealed class AgenteSala
     public string SalaNome { get; set; } = "";
     public string Provedor { get; set; } = "claude";
     public string Modelo { get; set; } = "";
+    public string Raciocinio { get; set; } = "";   // vazio = o padrão da CLI
     public string Cargo { get; set; } = "";
     public string Figura { get; set; } = MemoriaAgente.FiguraPadrao("claude");
     public string Lema { get; set; } = "";
@@ -760,7 +761,7 @@ sealed class MemoriaAgente
                     .FirstOrDefault() ?? "";
                 if (primeiraInstr.Length > 80) primeiraInstr = primeiraInstr[..80] + "…";
                 string desc = primeiraInstr.Length > 0 ? $" — {primeiraInstr}" : "";
-                string limite = c.Provedor is "ollama" or "lmstudio" ? "; não mexe em arquivos" : "";
+                string limite = Apis.SemFerramentas(c.Provedor) ? "; não mexe em arquivos" : "";
                 sb.AppendLine($"- {c.Nome} (@{c.Apelido}{cargo}, {c.Provedor}{mod}{limite}){desc}");
                 var feitos = Feitos(c.Id, pedido);
                 sb.AppendLine(feitos.Count == 0 ? "  Ainda não fez nada aqui." : $"  Já fez: {string.Join(" | ", feitos)}");
@@ -834,7 +835,7 @@ sealed class MemoriaAgente
             sb.AppendLine("Esta conversa ficou grande e vai recomeçar depois desta resposta. Atenda ao pedido normalmente, sem comentar isso, e no fim da resposta final escreva entre [RESUMO] e [/RESUMO] um recado para você mesmo, que ninguém mais lê: o que a pessoa quer, o que foi decidido e feito, arquivos e caminhos importantes, o que falhou e o que falta. Até 1500 caracteres, sem senhas nem dados sensíveis.");
             sb.AppendLine();
         }
-        if (agente.Provedor is not ("ollama" or "lmstudio"))
+        if (!Apis.SemFerramentas(agente.Provedor))
         {
             sb.AppendLine("[Passos do trabalho]");
             sb.AppendLine("Se o pedido precisar de ferramentas ou de mais de uma etapa, escreva antes de cada etapa um recado de uma frase curta: o que descobriu ou terminou e o que vai fazer agora, como em \"Achei a data em duas fontes, agora vou escrever o texto.\" A pessoa e os colegas leem. Não é para pensar em voz alta: nada de dúvida, hipótese, plano que mudou nem @nome no recado. Conte só o que aconteceu de verdade. Em conversa simples, vá direto à resposta, sem recado.");
@@ -896,7 +897,7 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
             resumir: cheia,
             quadro: quadro);
         if (agente.PastaSessao is not null)
-            prompt = (agente.Provedor is "ollama" or "lmstudio"
+            prompt = (Apis.SemFerramentas(agente.Provedor)
                 ? "Você não tem ferramentas de escrita. Não afirme que salvou arquivos.\n"
                 : "O diretório atual é a pasta vinculada e compartilhada do quarto. Trabalhe nela, respeite os arquivos dos colegas e confira os arquivos no disco antes de dizer que os criou. Use caminhos relativos na resposta.\n") + MemoriaAgente.PedirDiario(trabalho, agente, autor) + "\n" + prompt;
 
@@ -918,6 +919,7 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
             {
                 "ollama" => await ExecutarOllamaAsync(agente, texto, ct),
                 "lmstudio" => await ExecutarLmStudioAsync(agente, texto, ct),
+                _ when Apis.De(agente.Provedor) is not null => await Apis.ExecutarAsync(agente, texto, ct),
                 _ => await ExecutarCliAsync(agente, texto, trabalho, aoPasso, s => novaSessao = s, ct, aoPensar: Pensar, aoMedir: (t, j) => (tokens, janela) = (t, j)),
             };
             if (!string.IsNullOrWhiteSpace(novaSessao) && novaSessao != agente.SessaoId)
@@ -1004,13 +1006,14 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
         try
         {
             string antes = memoria.LerArquivo(agente.Id, "MEMORY.md"), pedido = memoria.MontarPedidoOrganizar(agente, pedidos), trabalho = memoria.PastaTrabalho(agente.Id);
-            var solto = new AgenteSala { Id = agente.Id, Nome = agente.Nome, Provedor = agente.Provedor, Modelo = agente.Modelo };   // sem sessão: não entra na conversa
+            var solto = new AgenteSala { Id = agente.Id, Nome = agente.Nome, Provedor = agente.Provedor, Modelo = agente.Modelo, Raciocinio = agente.Raciocinio };   // sem sessão: não entra na conversa
             using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limite.CancelAfter(TimeSpan.FromMinutes(3));
             string resposta = agente.Provedor switch
             {
                 "ollama" => await ExecutarOllamaAsync(solto, pedido, limite.Token),
                 "lmstudio" => await ExecutarLmStudioAsync(solto, pedido, limite.Token),
+                _ when Apis.De(agente.Provedor) is not null => await Apis.ExecutarAsync(solto, pedido, limite.Token),
                 _ => await ExecutarCliAsync(solto, pedido, trabalho, null, _ => { }, limite.Token),
             };
             limite.Token.ThrowIfCancellationRequested();
@@ -1119,6 +1122,7 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
         string resposta;
         if (agente.Provedor == "ollama") resposta = await ExecutarOllamaAsync(agente, prompt, limite.Token);
         else if (agente.Provedor == "lmstudio") resposta = await ExecutarLmStudioAsync(agente, prompt, limite.Token);
+        else if (Apis.De(agente.Provedor) is not null) resposta = await Apis.ExecutarAsync(agente, prompt, limite.Token);
         else
         {
             var pasta = Directory.CreateTempSubdirectory("Aurora-");
@@ -1144,7 +1148,7 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
 
         string? modelo = string.IsNullOrWhiteSpace(agente.Modelo) ? null : agente.Modelo.Trim();
         string? sessao = string.IsNullOrWhiteSpace(agente.SessaoId) ? null : agente.SessaoId.Trim();
-        var (args, stdinTexto, streaming) = MontarComando(agente.Provedor, prompt, modelo, decisao ? null : sessao, decisao);
+        var (args, stdinTexto, streaming) = MontarComando(agente.Provedor, prompt, modelo, decisao ? null : sessao, decisao, agente.Raciocinio);
 
         var inicio = Assinaturas.MontarProcesso(exe, args, oculto: true);
         inicio.WorkingDirectory = trabalho;
@@ -1227,9 +1231,15 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return default; }
     }
 
-    static (string[] Args, string? Stdin, bool Streaming) MontarComando(string provedor, string prompt, string? modelo, string? sessao, bool decisao)
+    // Só as CLIs em que a opção foi conferida; nas outras o nível salvo é ignorado.
+    public static bool AceitaRaciocinio(string? provedor) => provedor is "claude" or "codex" or "antigravity";
+    public static readonly (string Valor, string Nome)[] Raciocinios = [("", "Padrão"), ("low", "Baixo"), ("medium", "Médio"), ("high", "Alto"), ("xhigh", "Muito alto"), ("max", "Máximo")];
+
+    internal static (string[] Args, string? Stdin, bool Streaming) MontarComando(string provedor, string prompt, string? modelo, string? sessao, bool decisao, string raciocinio = "")
     {
         var args = new List<string>();
+        // Valor fora da lista (arquivo editado à mão) não vira argumento de linha de comando.
+        string? nivel = raciocinio.Length > 0 && Raciocinios.Any(r => r.Valor == raciocinio) ? raciocinio : null;
         if (decisao && provedor is not ("claude" or "codex" or "antigravity"))
             throw new InvalidOperationException($"Decisões autônomas indisponíveis para {provedor}.");
         switch (provedor)
@@ -1240,6 +1250,7 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
                     "--setting-sources", "", "--strict-mcp-config",
                     "--tools", "Read,Write,Edit,Glob,Grep,WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"]);
                 if (modelo is not null) args.AddRange(["--model", modelo]);
+                if (nivel is not null) args.AddRange(["--effort", nivel]);
                 if (sessao is not null) args.AddRange(["--resume", sessao]);
                 return ([.. args], prompt, true);
 
@@ -1248,6 +1259,7 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
                     "-c", "windows.sandbox=\"elevated\"", "--sandbox", decisao ? "read-only" : "workspace-write"]);
                 if (decisao) args.AddRange(["--ephemeral", "--no-subagents", "--disable", "shell_tool", "--disable", "unified_exec"]);
                 if (modelo is not null) args.AddRange(["-m", modelo]);
+                if (nivel is not null) args.AddRange(["-c", $"model_reasoning_effort=\"{nivel}\""]);
                 if (sessao is not null) args.AddRange(["resume", sessao]);
                 args.Add("-");
                 return ([.. args], prompt, true);
@@ -1256,6 +1268,7 @@ sealed class ExecutorAgente(MemoriaAgente memoria)
                 args.AddRange(["--input-format", "stream-json", "--output-format", "stream-json", "--mode", decisao ? "plan" : "accept-edits", "--sandbox"]);
                 if (decisao) args.Add("--disable-slash-commands");
                 if (modelo is not null) args.AddRange(["--model", modelo]);
+                if (nivel is not null) args.AddRange(["--effort", nivel]);
                 if (sessao is not null) args.AddRange(["--conversation", sessao]);
                 args.AddRange(["-p", ""]);
                 string ev = JsonSerializer.Serialize(new { @event = "user", message = new { content = prompt } }) + "\n";

@@ -655,6 +655,29 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         assert(u2.lista.some(e => e.amizade?.de === 'Outro'));
         u1.sair(); u2.sair();
 
+        // Amigos: o que chega para quem está fora fica guardado, e só amizade dos dois lados mostra onde a pessoa está.
+        const ana = await cadastrar('ami_ana'), leo = await cadastrar('ami_leo');
+        const amigo = (quem, acao, para) => chamar(amizade, pedido({ acao, para }, quem.token));
+        const social = async quem => (await chamar(amizade, consulta('/amizade', quem.token))).body;
+        const recado = (quem, para, texto) => chamar(mensagens, pedido({ para, texto }, quem.token));
+        assert.equal((await amigo(ana, 'aceitar', leo.nome)).status, 409, 'ninguém se enfia na lista de quem não pediu');
+        assert.equal((await amigo(ana, 'pedir', leo.nome)).body.entregue, 0);
+        assert.deepEqual((await social(ana)).enviados, [leo.nome]);
+        assert.deepEqual((await chamar(amizade, consulta('/amizade?busca=AMI_L', ana.token))).body.achados.map(a => a.nome), [leo.nome]);
+        assert.equal((await recado(ana, leo.nome, 'oi')).body.entregue, 0);
+        const doLeo = await social(leo);
+        assert.deepEqual([doLeo.pedidos, doLeo.conversas.ami_ana[0].texto, doLeo.novos.ami_ana], [[ana.nome], 'oi', 1]);
+        assert.equal((await amigo(leo, 'aceitar', ana.nome)).status, 200);
+        await salaDe(ana, 's-ami');
+        const aqui = await noChat(ana, 's-ami', '&app=1');
+        assert.deepEqual((await social(leo)).amigos.map(a => [a.nome, a.online, a.sala]), [[ana.nome, true, 's-ami']]);
+        assert.equal((await recado(leo, ana.nome, 'olá')).body.entregue, 1, 'o app nativo recebe');
+        assert.equal((await amigo(leo, 'lido', ana.nome)).status, 204);
+        assert.deepEqual((await social(leo)).novos, {});
+        assert.equal((await amigo(leo, 'remover', ana.nome)).status, 204);
+        assert.deepEqual((await social(ana)).amigos.map(a => a.online), [false]);
+        aqui.sair();
+
         // Economia no servidor
         const eco = (quem, corpo) => chamar(economia, pedido(corpo, quem.token));
         assert.equal((await eco({ token: '' }, { acao: 'comprar', donoId: silvio.id, classe: 'throne' })).status, 401, 'o id de outra pessoa não paga a compra');

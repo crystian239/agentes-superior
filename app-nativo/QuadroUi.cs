@@ -79,6 +79,7 @@ sealed class QuadroJanela : Window
     int dialogosAbertos;
 
     public string SalaId => salaId;
+    public readonly PainelFila Fila = new();
     public bool Editando => dialogosAbertos > 0 || !string.IsNullOrWhiteSpace(notaRapidaTxt.Text);
 
     public QuadroJanela(
@@ -407,6 +408,9 @@ sealed class QuadroJanela : Window
             },
         };
         tabs.Items.Add(new TabItem { Header = "Atividade", Content = abaAtividade });
+
+        // Aba 4: mensagens esperando o agente ficar livre
+        tabs.Items.Add(Fila.Aba);
 
         root.Children.Add(tabs);
         Content = root;
@@ -1077,7 +1081,7 @@ public partial class Janela
             });
         };
         relogioVigia = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        relogioVigia.Tick += (_, _) => PulsoVigia();
+        relogioVigia.Tick += (_, _) => { PulsoVigia(); PulsoFila(); PulsoLiberdade(); PulsoRotinaLivre(); };
         relogioVigia.Start();
     }
 
@@ -1126,6 +1130,7 @@ public partial class Janela
             () => { agendaVigia.Adiar(DateTimeOffset.Now, 30); PulsoVigia(); });
         janelaQuadro.Closed += (_, _) => janelaQuadro = null;
         janelaQuadro.Show();
+        MostrarFilaNoQuadro();
         PulsoVigia();
     }
 
@@ -1403,15 +1408,6 @@ public partial class Janela
                 var ag = EscolherAgenteParaTarefa(salaId, tarefa);
                 if (ag is null) break;
 
-                var bonecoAg = motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id);
-                if (AcharEstacaoTrabalho(sala, bonecoAg, out string? erroPc, ag.Id) is null)
-                {
-                    string aviso = $"{ag.Nome}: {erroPc}";
-                    Avisar(aviso);
-                    FalarNaConversa(salaId, ag.Nome, erroPc!, bonecoAg);
-                    continue;
-                }
-
                 quadroKanban.AtualizarTarefa(
                     salaId,
                     eu.Nome,
@@ -1422,7 +1418,7 @@ public partial class Janela
                     quadroKanban.MarcarTarefasVistas(salaId, [emAndamento]);
 
                 await IrAteQuadroAsync(ag, automatico ? "Olhando o quadro" : "Lendo o quadro", cts.Token);
-                await IrParaComputadorAsync(ag, "Trabalhando no PC", cts.Token);
+                await IrParaComputadorAsync(ag, "Trabalhando no PC", cts.Token);   // sem computador livre, trabalha assim mesmo
 
                 string extraNotas = notasAcompanhantes is { Count: > 0 }
                     ? "\nAnotações novas no quadro para levar em conta:\n" + string.Join("\n", notasAcompanhantes.Select(n => $"- N{n.Id}: {(n.Titulo.Length > 0 ? $"{n.Titulo}: " : "")}{n.Texto}"))

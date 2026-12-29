@@ -184,7 +184,7 @@ sealed class Tinta : FrameworkElement
 }
 
 /// <summary>Uma janela do WIRED: a árvore que o Node manda, montada com peças do Windows. Se só os valores mudam, as peças continuam as mesmas.</summary>
-sealed class PainelWired(Action<int, string, object?> evento, Func<string, Image> icone, Func<string, Style> estilo)
+sealed class PainelWired(Action<int, string, object?> evento, Func<string, Image> icone)
 {
     readonly Dictionary<int, Action<JsonElement>> mudar = [];
     readonly Dictionary<int, FrameworkElement> focaveis = [];
@@ -315,18 +315,18 @@ sealed class PainelWired(Action<int, string, object?> evento, Func<string, Image
         return s;
     }
 
-    ComboBox Lista(int i, JsonElement n)
+    ListBox Lista(int i, JsonElement n)
     {
-        var c = new ComboBox { Padding = new(6, 4, 6, 4), FontSize = 12 }; System.Windows.Automation.AutomationProperties.SetName(c, Nome(n));
-        foreach (var o in n.Lista("f")) c.Items.Add(new ComboBoxItem { Content = o.Texto("x"), Tag = o.Texto("v") });
-        c.SelectionChanged += (_, _) => { if (!montando && c.SelectedItem is ComboBoxItem o) evento(i, "valor", o.Tag); };
-        mudar[i] = x => { if (!c.IsDropDownOpen) c.SelectedItem = c.Items.Cast<ComboBoxItem>().FirstOrDefault(o => (string?)o.Tag == x.Texto("v")); };
+        var c = Paleta.Fichas(Nome(n)); c.FontSize = 12; c.MaxHeight = 128;
+        foreach (var o in n.Lista("f")) c.Items.Add(new ListBoxItem { Content = o.Texto("x"), Tag = o.Texto("v") });
+        c.SelectionChanged += (_, _) => { if (!montando && c.SelectedItem is ListBoxItem o) evento(i, "valor", o.Tag); };
+        mudar[i] = x => { c.SelectedItem = c.Items.Cast<ListBoxItem>().FirstOrDefault(o => (string?)o.Tag == x.Texto("v")); };
         return c;
     }
 
     FrameworkElement Campo(int i, JsonElement n, bool linhas, string tipo)
     {
-        var c = new TextBox { Style = estilo("Campo"), FontSize = 12, MaxLength = n.Int("maxLength"), AcceptsReturn = linhas, TextWrapping = linhas ? TextWrapping.Wrap : TextWrapping.NoWrap };
+        var c = new TextBox { FontSize = 12, MaxLength = n.Int("maxLength"), AcceptsReturn = linhas, TextWrapping = linhas ? TextWrapping.Wrap : TextWrapping.NoWrap };
         if (linhas) { c.MinLines = c.MaxLines = Math.Max(3, n.Int("rows")); c.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; c.VerticalContentAlignment = VerticalAlignment.Top; }
         string dica = tipo == "datetime-local" ? "2026-12-31T18:00" : n.Texto("placeholder") ?? "";
         var fantasma = new TextBlock { Text = dica, Opacity = .55, FontSize = 12, Margin = new(10, 7, 6, 0), IsHitTestVisible = false }; var caixa = new Grid { Children = { c, fantasma } };
@@ -335,9 +335,21 @@ sealed class PainelWired(Action<int, string, object?> evento, Func<string, Image
         if (tipo == "color") c.BorderThickness = new(24, 2, 2, 2);
         c.TextChanged += (_, _) => { Aparencia(); if (!montando) evento(i, "valor", c.Text.Replace("\r\n", "\n")); };
         if (!linhas) c.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; evento(i, "enviar", null); } };
+        // Campo de cor: amostras prontas embaixo; o texto continua valendo para qualquer outra cor.
+        Panel? comPaleta = null;
+        if (tipo == "color")
+        {
+            var paleta = Paleta.Nova("Cores prontas");
+            paleta.Margin = new(0, 4, 0, 0);
+            foreach (var hex in "#000000 #ffffff #9aa7a4 #c0281c #e8662a #f0b429 #ffefac #2e9e4f #b4e48b #1c8a8f #2b6cb0 #7c4dbe #d9468f #8b5a2b".Split(' '))
+                paleta.Items.Add(Paleta.Cor(hex, hex, hex));
+            paleta.SelectionChanged += (_, _) => { if (paleta.SelectedItem is ListBoxItem { Tag: string hex }) c.Text = hex; };
+            c.TextChanged += (_, _) => paleta.SelectedItem = paleta.Items.Cast<ListBoxItem>().FirstOrDefault(o => string.Equals((string)o.Tag, c.Text, StringComparison.OrdinalIgnoreCase));
+            comPaleta = new StackPanel { Children = { caixa, paleta } };
+        }
         // Quem está digitando manda no campo: o que volta do Node pode ser de uma letra atrás.
-        mudar[i] = x => { caixa.Visibility = Ver(x); if (!c.IsKeyboardFocused && c.Text.Replace("\r\n", "\n") != x.Texto("v")) c.Text = x.Texto("v") ?? ""; Aparencia(); };
-        return caixa;
+        mudar[i] = x => { (comPaleta ?? (FrameworkElement)caixa).Visibility = Ver(x); if (!c.IsKeyboardFocused && c.Text.Replace("\r\n", "\n") != x.Texto("v")) c.Text = x.Texto("v") ?? ""; Aparencia(); };
+        return comPaleta ?? (FrameworkElement)caixa;
     }
 }
 
@@ -665,7 +677,7 @@ public partial class Janela
         bool nova = !janelasWired.TryGetValue(id, out var j);
         if (nova)
         {
-            var painel = new PainelWired((i, ev, v) => MandarAoWired("tela", new() { ["i"] = i, ["ev"] = ev, ["v"] = v }), IconeWired, chave => (Style)FindResource(chave));
+            var painel = new PainelWired((i, ev, v) => MandarAoWired("tela", new() { ["i"] = i, ["ev"] = ev, ["v"] = v }), IconeWired);
             var m = new Border { Cursor = System.Windows.Input.Cursors.Arrow, Margin = new(12), MaxHeight = Math.Max(120, Palco.ActualHeight - 90), HorizontalAlignment = HorizontalAlignment.Center };
             if (id != "wired-pular-cena") { m.Style = (Style)FindResource("Painel"); }
             (m.HorizontalAlignment, m.VerticalAlignment, m.Width) = id switch

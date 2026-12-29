@@ -832,7 +832,8 @@ sealed class RepositorioQuadro
         string autor,
         string texto,
         IEnumerable<AgenteSala>? colegas = null,
-        ISet<string>? jaAplicados = null)
+        ISet<string>? jaAplicados = null,
+        int? soNovas = null)   // liberdade: só cria, no máximo tantas, e nada que já passou pelo quadro
     {
         var alteradas = new HashSet<int>();
         var resumos = new List<string>();
@@ -855,10 +856,12 @@ sealed class RepositorioQuadro
                 if (doc.RootElement.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var item in doc.RootElement.EnumerateArray())
-                        ExecutarAcaoJson(salaId, autor, item, colegas, alteradas, resumos, erros);
+                        if (soNovas is null || resumos.Count < soNovas && EhTarefaNova(salaId, item))
+                            ExecutarAcaoJson(salaId, autor, item, colegas, alteradas, resumos, erros);
                 }
                 else if (doc.RootElement.ValueKind == JsonValueKind.Object)
                 {
+                    if (soNovas is not null && !(resumos.Count < soNovas && EhTarefaNova(salaId, doc.RootElement))) continue;
                     ExecutarAcaoJson(salaId, autor, doc.RootElement, colegas, alteradas, resumos, erros);
                 }
                 else
@@ -873,6 +876,18 @@ sealed class RepositorioQuadro
         }
 
         return new(resumos.Count > 0, alteradas, resumos, erros);
+    }
+
+    // O histórico guarda o título das que foram apagadas: também não voltam.
+    bool EhTarefaNova(string salaId, JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object) return false;
+        string op = MemoriaAgente.Simples(item.Texto("op") ?? item.Texto("acao") ?? "").Replace('-', '_').Replace(' ', '_');
+        string titulo = MemoriaAgente.Simples(item.Texto("titulo") ?? "").Trim();
+        if (op is not ("criar_tarefa" or "nova_tarefa" or "tarefa") || titulo.Length == 0) return false;
+        var d = Carregar(salaId);
+        return !d.Tarefas.Any(t => MemoriaAgente.Simples(t.Titulo).Trim() == titulo)
+            && !d.Historico.Any(h => MemoriaAgente.Simples(h.Resumo).Contains($"\"{titulo}\""));
     }
 
     void ExecutarAcaoJson(

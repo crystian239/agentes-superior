@@ -14,7 +14,8 @@ static class Programa
         if (args is ["--testar-assinaturas"]) return TestarAssinaturas();
         if (args is ["--testar-projetos"]) return TesteEquipe.ExecutarAsync().GetAwaiter().GetResult();
         var app = new Application();
-        app.DispatcherUnhandledException += (_, e) => { MessageBox.Show(e.Exception.Message, "Hotel Aurora", MessageBoxButton.OK, MessageBoxImage.Error); e.Handled = true; };
+        Tema.Ligar(app);
+        app.DispatcherUnhandledException += (_, e) => { Dialogo.Show(e.Exception.Message, "Hotel Aurora", MessageBoxButton.OK, MessageBoxImage.Error); e.Handled = true; };
         return app.Run(new Janela());
     }
 
@@ -81,6 +82,25 @@ static class Programa
             for (int i = 0; i < 200; i++) motor.Atualizar(.05);
             Igual("wired passos", string.Join(" ", fim.Prepend(motor.Sala.Porta).Zip(fim).Select(p => $"{p.First.X},{p.First.Y}>{p.Second.X},{p.Second.Y}")), string.Join(" ", passos));
         }
+        int Chute(string classe, int destino = 3, string piso = "000000000000000000000000000000")
+        {
+            var sala = new Sala(new Planta((0, 0), [piso], null), catalogo);
+            var bola = new Movel { Classe = classe, X = 3 };
+            sala.Moveis.Add(bola);
+            var jogo = new Motor(null!, _ => throw new Exception()) { Sala = sala };
+            var jogador = new Boneco("Lua", "", (2, 0));
+            jogo.Chegar(jogador);
+            int paradas = 0;
+            jogo.BolaParou += _ => paradas++;
+            jogo.Andar(jogador, destino, 0);
+            for (int i = 0; i < 300; i++) jogo.Atualizar(.05);
+            Igual("parada " + classe, "1", paradas.ToString());
+            Igual("posição " + classe, "True", (sala.DeCima(bola.X, 0) == bola).ToString());
+            return bola.X;
+        }
+        int futebol = Chute("fball_ball");
+        Igual("alcance do disco", "True", (Chute("es_puck") > futebol && futebol > Chute("toy1*2", 4)).ToString());
+        Igual("rebote", "True", (Chute("bw_bball", 3, "00000x000") < 5).ToString());
         // O agente anda até encostar em cada móvel antes de mexer nele, sem parar em cima.
         foreach (var p in publicas)
         {
@@ -215,6 +235,14 @@ static class Programa
                 string dia = Directory.CreateDirectory(Path.Combine(pastaCodex.FullName, "sessions", "2026", "12", "29")).FullName;
                 File.WriteAllText(Path.Combine(dia, "rollout-2026-12-29T10-00-00-01a2c2f3-d468.jsonl"), """{"type":"session_meta"}""" + "\n" + """{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":132769},"last_token_usage":{"total_tokens":30033},"model_context_window":258400}}}""" + "\n");
                 Igual("conversa.codex", (30033, 258400), ExecutorAgente.MedirCodex(pastaCodex.FullName, "01a2c2f3-d468"));
+                string Comando(string cli, string nivel) => string.Join(' ', ExecutorAgente.MontarComando(cli, "oi", null, "s1", false, nivel).Args);
+                Verdade("raciocinio.cada_cli", Comando("claude", "high").Contains("--effort high --resume") && Comando("antigravity", "low").Contains("--effort low --conversation") &&
+                    Comando("codex", "max").Contains("-c model_reasoning_effort=\"max\" resume s1 -"));
+                Verdade("raciocinio.padrao_ou_invalido", !Comando("claude", "").Contains("--effort") && !Comando("claude", "x --bare").Contains("--effort") && !Comando("codex", "").Contains("reasoning"));
+                Pessoa[] gente = [new("1", "Ana"), new("2", "Ana Paula")];
+                string Fala(string digitado) { var (modo, quem, texto, prefixo) = Janela.LerFala(digitado, gente); return $"{modo}|{quem?.Id}|{texto}|{prefixo}"; }
+                Igual("chat.comandos", "falar||oi|0;gritar||oi|8;sussurrar|2|oi|21;sussurrar||Zé oi|11",
+                    string.Join(';', Fala("oi"), Fala(":gritar oi"), Fala(":sussurrar ana paula oi"), Fala(":sussurrar Zé oi")));
                 Igual("conversa.codex_sem_registro", (0, 0), ExecutorAgente.MedirCodex(pastaCodex.FullName, "../../x"));
 
                 var memConv = new MemoriaAgente(Path.Combine(pastaCodex.FullName, "agentes"));
@@ -1092,6 +1120,112 @@ static class Programa
             Verdade("quadro.nao_eh_pintura", !RepositorioQuadro.EhQuadro(Mob("art_mona", "Quadro da Mona Lisa")));
             Verdade("quadro.nao_eh_sofa", !RepositorioQuadro.EhQuadro(Mob("sofa_hc", "Sofá Clube")));
 
+            // Posição à frente do Quadro de Recados (3x1) e profundidade das camadas fatiadas
+            {
+                var infoQuadro = new Mobilia("noticeboard", "Quadro de Recados", "extras", 3, 1, 3, false, false, false, false, false, "", "Anota direito pra não esquecer");
+                var catQuadro = new Catalogo(JsonSerializer.SerializeToElement(new[]
+                {
+                    new { classe = "noticeboard", nome = "Quadro de Recados", desc = "Anota direito pra não esquecer", cat = "extras", x = 3, y = 1, altura = 3, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                }));
+                var salaQuadro = new Sala(new Planta((0, 0), Enumerable.Repeat("00000000", 8).ToArray(), null), catQuadro);
+                var qDir2 = new Movel { Classe = "noticeboard", X = 2, Y = 2, Z = 0, Dir = 2 };
+                salaQuadro.Moveis.Add(qDir2);
+                var frente2 = RepositorioQuadro.PosicoesFrente(salaQuadro, qDir2);
+                Igual("quadro.frente_dir2", (3, 3), frente2[0]);
+                Igual("quadro.encara_dir2", 6, RepositorioQuadro.DirecaoParaQuadro(salaQuadro, qDir2, frente2[0]));
+
+                salaQuadro.Moveis.Clear();
+                var qDir0 = new Movel { Classe = "noticeboard", X = 2, Y = 2, Z = 0, Dir = 0 };
+                salaQuadro.Moveis.Add(qDir0);
+                salaQuadro.Mudou();
+                var frente0 = RepositorioQuadro.PosicoesFrente(salaQuadro, qDir0);
+                Igual("quadro.frente_dir0", (3, 3), frente0[0]);
+                Igual("quadro.encara_dir0", 0, RepositorioQuadro.DirecaoParaQuadro(salaQuadro, qDir0, frente0[0]));
+
+                double profFrenteQuadro = Motor.ProfundidadeCamadaMovel(infoQuadro, 2, 2, 0, 1900, fatiado: true);
+                double profAvatarFrente = (3 + 3) * 612 + 10;
+                double profAvatarAtras = (1 + 4) * 612 + 10;
+                Verdade("quadro.prof_atras_avatar_frente", profFrenteQuadro < profAvatarFrente && profFrenteQuadro > profAvatarAtras);
+
+                var infoSofa = new Mobilia("hc_exe_sofa", "Sofá executivo HC", "chair", 3, 1, 1, false, true, false, false, false, "", "");
+                double profBracoSofa = Motor.ProfundidadeCamadaMovel(infoSofa, 5, 10, 0, 2990, fatiado: true);
+                double profWiredAoLado = (8 + 10) * 612;
+                Verdade("sofa.braco_atras_movel_vizinho", profBracoSofa < profWiredAoLado);
+
+                // Café só de máquina ou comida: mesa de café e tigela de água não valem
+                Mobilia Movel1(string classe, string nome, string cat) => new(classe, nome, cat, 1, 1, 1, false, false, false, false, false, "", "");
+                Verdade("cafe.maquina", Janela.EhCafeOuBebida(Movel1("hc2_coffee", "Máquina de Expresso", "vending_machine")));
+                Verdade("cafe.mesa_nao", !Janela.EhCafeOuBebida(Movel1("table_norja_med*2", "Mesa de Café Grande", "table")));
+                Verdade("cafe.agua_de_piso_nao", !Janela.EhCafeOuBebida(Movel1("bw_water_1", "Águas Rasas", "floor")));
+
+                // Reunião: cada um opina, cada um responde e o primeiro fecha
+                var dupla = new[] { new AgenteSala { Id = "r1", Nome = "Ana" }, new AgenteSala { Id = "r2", Nome = "Leo" } };
+                var roteiro = Janela.RoteiroDaReuniao("novo layout", dupla);
+                Igual("reuniao.falas", "Ana,Leo,Ana,Leo,Ana", string.Join(',', roteiro.Select(t => t.Quem.Nome)));
+                Verdade("reuniao.assunto", roteiro.All(t => t.Pedido.Contains("novo layout")));
+
+                // Provedores por API: texto da resposta, motivo do erro, endereço seguro e chave cifrada no disco
+                Igual("api.texto", "oi", Apis.Resposta("X", 200, """{"choices":[{"message":{"content":"oi"}}]}"""));
+                Igual("api.partes", "oi", Apis.Resposta("X", 200, """{"choices":[{"message":{"content":[{"type":"thinking","thinking":[]},{"type":"text","text":"oi"}]}}]}"""));
+                string motivo = "";
+                try { Apis.Resposta("X", 401, """{"error":{"message":"chave inválida"}}"""); } catch (InvalidOperationException e) { motivo = e.Message; }
+                Igual("api.erro", "X respondeu 401: chave inválida", motivo);
+                Verdade("api.endereco", Apis.EnderecoSeguro("https://a.com/v1") && Apis.EnderecoSeguro("http://127.0.0.1:8000/v1") && !Apis.EnderecoSeguro("http://a.com/v1") && !Apis.EnderecoSeguro("a.com"));
+                string pastaApi = Path.Combine(Path.GetTempPath(), "hotel-api-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string arquivoApi = Apis.ArquivoEm(pastaApi);
+                    Apis.Gravar("openrouter", new("sk-teste-123", "openrouter/auto", ""), arquivoApi);
+                    Igual("api.chave_volta", "sk-teste-123", Apis.Ler(arquivoApi)["openrouter"].Chave);
+                    Verdade("api.chave_cifrada", !System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(arquivoApi)).Contains("sk-teste"));
+                    Apis.Gravar("openrouter", null, arquivoApi);
+                    Verdade("api.chave_apagada", Apis.Ler(arquivoApi).Count == 0);
+                }
+                finally { if (Directory.Exists(pastaApi)) Directory.Delete(pastaApi, true); }
+
+                // Fila: respeita a ordem de cada agente e não para quem está livre
+                var (ana, leo) = (new AgenteSala { Id = "f1", SalaId = "s" }, new AgenteSala { Id = "f2", SalaId = "s" });
+                Pendente[] espera = [new([ana], "1"), new([ana, leo], "2"), new([leo], "3")];
+                Igual("fila.ordem", "1", Janela.ProximaDaFila(espera, "s", _ => false)?.Texto);
+                Verdade("fila.nao_fura", Janela.ProximaDaFila(espera, "s", id => id == "f1") is null);
+                Igual("fila.outro_livre", "2", Janela.ProximaDaFila(espera[1..], "s", _ => false)?.Texto);
+                Verdade("fila.outro_quarto", Janela.ProximaDaFila(espera, "x", _ => false) is null);
+
+                // Liberdade: só tarefa nova, com limite; nem repetida, nem apagada, nem mexer nas outras
+                string pastaLivre = Path.Combine(Path.GetTempPath(), "hotel-liberdade-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var livre = new RepositorioQuadro(pastaLivre);
+                    int apagada = livre.CriarTarefa("s", "Ana", "Regar a planta").Id;
+                    livre.ExcluirTarefa("s", "Jogador", apagada);
+                    livre.CriarTarefa("s", "Ana", "Arrumar a recepção");
+                    var res = livre.AplicarBlocos("s", "Ana", """[QUADRO][{"op":"criar_tarefa","titulo":"arrumar a recepcao"},{"op":"criar_tarefa","titulo":"Regar a planta"},{"op":"apagar_tarefa","id":2},{"op":"criar_tarefa","titulo":"Nova 1"},{"op":"criar_tarefa","titulo":"Nova 2"}][/QUADRO]""", soNovas: 1);
+                    Igual("liberdade.tarefas", "Arrumar a recepção|Nova 1", string.Join('|', livre.Carregar("s").Tarefas.Select(t => t.Titulo)));
+                    Verdade("liberdade.uma_criada", res.TarefasAlteradas.Count == 1);
+                }
+                finally { if (Directory.Exists(pastaLivre)) Directory.Delete(pastaLivre, true); }
+
+                // Itens de parede ficam recortados na face visível da parede (não vazam para o preto acima do topo)
+                var salaParede = new Sala(new Planta((0, 2), ["0000", "0000", "0000", "0000"], null), catQuadro);
+                var motorParede = new Motor(null!, _ => Task.FromResult(Array.Empty<byte>())) { Sala = salaParede };
+                motorParede.PintarSala();
+                var (wxE, wyE) = Motor.NoMundo(-0.5, 1, 1.5);
+                var (wxD, wyD) = Motor.NoMundo(2, -0.5, 1.5);
+                var (wxAcima, wyAcima) = Motor.NoMundo(2, -0.5, 5.0);
+                var (wxChao, wyChao) = Motor.NoMundo(2, 2, 0);
+                Igual("parede.mascara_esq", (byte)1, motorParede.MascaraParedeEm((int)wxE, (int)wyE));
+                Igual("parede.mascara_dir", (byte)2, motorParede.MascaraParedeEm((int)wxD, (int)wyD));
+                Igual("parede.mascara_acima_topo", (byte)0, motorParede.MascaraParedeEm((int)wxAcima, (int)wyAcima));
+                Igual("parede.mascara_chao", (byte)0, motorParede.MascaraParedeEm((int)wxChao, (int)wyChao));
+
+                var destinoRecorte = new Imagem(4, 2);
+                var fonteRecorte = new Imagem(4, 2);
+                Array.Fill(fonteRecorte.P, 0xff112233);
+                byte[] masc = [0, 0, 2, 2, 0, 1, 2, 0];
+                destinoRecorte.DesenharRecortado(fonteRecorte, 0, 0, masc, 4, 2, 0, 0, 2);
+                Verdade("parede.recorte_imagem", destinoRecorte.P[0] == 0 && destinoRecorte.P[2] == 0xff112233 && destinoRecorte.P[5] == 0 && destinoRecorte.P[6] == 0xff112233 && destinoRecorte.P[7] == 0);
+            }
+
             var pastaQuadro = Directory.CreateTempSubdirectory("Aurora-quadro-");
             try
             {
@@ -1177,6 +1311,87 @@ static class Programa
                 Verdade("quadro.json_invalido_seguro", !rRuim.Alterou && rRuim.Erros.Count == 1);
                 Verdade("quadro.notificou", notificacoes > 0);
                 Verdade("quadro.historico_preenchido", repo2.Carregar("sala-1").Historico.Count >= 5);
+
+                // Vigia inteligente (atraso/debounce, leitura de recados, anti-loop e pausa)
+                repo2.ConfigurarVigia("sala-1", "Ana", ativo: true, atrasoSegundos: 45, lerNotas: true);
+                var cfgVigia = new RepositorioQuadro(pastaQuadro.FullName).Carregar("sala-1");
+                Verdade("vigia.persiste_config", cfgVigia.VigiaAtivo && cfgVigia.AtrasoVigiaSegundos == 45 && cfgVigia.VigiaLerNotas);
+
+                var pastaVigia = Directory.CreateTempSubdirectory("Aurora-vigia-");
+                try
+                {
+                    var rv = new RepositorioQuadro(pastaVigia.FullName);
+                    var chefe = new AgenteSala { Id = "g1", Nome = "Isa", Apelido = "isa", Cargo = "Gerente", SalaId = "sv" };
+                    var dev = new AgenteSala { Id = "d1", Nome = "Saulo", Apelido = "saulo", Cargo = "Dev", SalaId = "sv" };
+                    var timeV = new List<AgenteSala> { chefe, dev };
+                    bool EhGer(AgenteSala a) => a.Id == "g1";
+
+                    var tv = rv.CriarTarefa("sv", "Ana", "Ajustar header", "Alinhar logo", ColunaKanban.AFazer, "alta", "saulo");
+                    var nv = rv.CriarNota("sv", "Ana", "Preferir azul", "Cor", "azul", "isa", fixada: true);
+                    var d0 = rv.Carregar("sv");
+                    var prox1 = VigiaQuadro.ProximoDespertar(d0, timeV, EhGer);
+                    Verdade("vigia.escolhe_tarefa_atribuida", prox1 is not null && prox1.Agente.Id == "d1" && prox1.Tarefas.Single().Id == tv.Id && prox1.OrigemHumana);
+
+                    // Marcar tarefa como vista -> agora acorda pela nota humana
+                    rv.MarcarTarefasVistas("sv", [tv]);
+                    var proxNota = VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer);
+                    Verdade("vigia.escolhe_nota_quando_sem_tarefa", proxNota is not null && proxNota.Agente.Id == "g1" && proxNota.Tarefas.Count == 0 && proxNota.Notas.Single().Id == nv.Id);
+
+                    // Desligar leitura de recados -> ignora nota
+                    rv.ConfigurarVigia("sv", "Ana", lerNotas: false);
+                    Verdade("vigia.ignora_nota_se_desligado", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer) is null);
+                    rv.ConfigurarVigia("sv", "Ana", lerNotas: true);
+
+                    // Editar tarefa vista faz voltar como novidade
+                    Thread.Sleep(5);
+                    rv.AtualizarTarefa("sv", "Ana", tv.Id, descricao: "Alinhar logo e menu");
+                    Verdade("vigia.reabre_apos_edicao", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer)?.Tarefas.SingleOrDefault()?.Id == tv.Id);
+                    rv.MarcarTudoVisto("sv");
+                    Verdade("vigia.tudo_visto", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer) is null);
+
+                    // Agente não acorda com tarefa criada para si mesmo, nem acima do limite de cadeia
+                    var tAuto = rv.CriarTarefa("sv", "Isa", "Minha própria nota", "", ColunaKanban.AFazer, "media", "isa");
+                    Verdade("vigia.nao_auto_acorda", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer) is null);
+                    rv.MarcarTarefasVistas("sv", [tAuto]);
+                    var tPassada = rv.CriarTarefa("sv", "Isa", "Implementar busca", "", ColunaKanban.AFazer, "media", "saulo");
+                    Verdade("vigia.repassa_colega", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer, cadeiaAtual: 0)?.Agente.Id == "d1");
+                    Verdade("vigia.corta_cadeia", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer, cadeiaAtual: VigiaQuadro.MaxCadeiaAutomatica) is null);
+                    rv.MarcarTarefasVistas("sv", [tPassada]);
+
+                    // AgendaVigia: debounce, aguardando usuário, disparo, adiar e pausa
+                    var tvAgenda = rv.CriarTarefa("sv", "Ana", "Tarefa agendada", "", ColunaKanban.AFazer, "alta", "saulo");
+                    var dvAgenda = rv.Carregar("sv");
+                    var agenda = new AgendaVigia();
+                    var t0 = new DateTimeOffset(2026, 12, 29, 16, 0, 0, TimeSpan.Zero);
+                    agenda.RegistrarMudanca("sv", t0, 30, origemHumana: true);
+                    var av1 = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(10));
+                    Verdade("agenda.contando", av1.Estado == EstadoVigia.Contando && av1.SegundosRestantes == 20 && av1.Pronto is null);
+
+                    // Nova edição humana reinicia o timer (não dispara na hora)
+                    agenda.RegistrarMudanca("sv", t0.AddSeconds(25), 30, origemHumana: true);
+                    var av2 = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(31));
+                    Verdade("agenda.debounce_reinicia", av2.Estado == EstadoVigia.Contando && av2.SegundosRestantes == 24);
+
+                    // Enquanto usuário está digitando, segura o disparo
+                    var avEdit = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: true, t0.AddSeconds(60));
+                    Verdade("agenda.segura_enquanto_edita", avEdit.Estado == EstadoVigia.AguardandoUsuario && avEdit.Pronto is null);
+
+                    // Adiar estende o relógio
+                    agenda.Adiar(t0.AddSeconds(60), 30);
+                    var avAdiado = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(80));
+                    Verdade("agenda.adiar", avAdiado.Estado == EstadoVigia.Contando && avAdiado.SegundosRestantes >= 20);
+
+                    // Ao estourar o tempo, dispara Pronto
+                    var avPronto = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(130));
+                    Verdade("agenda.dispara_pronto", avPronto.Estado == EstadoVigia.Pronto && avPronto.Pronto?.Tarefas.Single().Id == tvAgenda.Id);
+
+                    // Pausa por :parar até alteração humana ou OlharAgora
+                    agenda.PausarPorParada();
+                    Verdade("agenda.pausado", agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(200)).Estado == EstadoVigia.Pausado);
+                    agenda.OlharAgora("sv", t0.AddSeconds(201));
+                    Verdade("agenda.olhar_agora", agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(201)).Estado == EstadoVigia.Pronto);
+                }
+                finally { pastaVigia.Delete(true); }
             }
             finally { pastaQuadro.Delete(true); }
         }

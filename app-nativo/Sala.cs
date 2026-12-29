@@ -148,7 +148,7 @@ sealed class Sala
     /// <summary>Há outro móvel sobre este?</summary>
     public bool TemEmCima(Movel m) => m.Lado is null && Casas(m).Any(c => DeCima(c.X, c.Y) != m);
 
-    Movel? DeCima(int x, int y, Movel? menos = null)
+    public Movel? DeCima(int x, int y, Movel? menos = null)
     {
         if (menos is not null)
             return Moveis.Where(m => m != menos && m.Lado is null && Casas(m).Contains((x, y))).Aggregate((Movel?)null, (o, m) => o is null || m.Z > o.Z || m.Z == o.Z && Topo(m) >= Topo(o) ? m : o);
@@ -168,6 +168,7 @@ sealed class Sala
     {
         if (Base(x, y) is not int h) return null;
         if (DeCima(x, y) is not Movel m) return new(h + (Degraus[x, y] is null ? 0 : .5), "std", null);
+        if (Motor.EhBola(m)) return new(m.Z, "std", m);
         var i = Info(m);
         if (i.Senta) return new(Topo(m) - .5, "sit", m);
         if (i.Deita) return new(Topo(m) - Colchao, "lay", m);

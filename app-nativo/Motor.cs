@@ -34,12 +34,12 @@ sealed class Mira(Mobilia info, Movel? movel)
 }
 
 /// <summary>Monta e anima a sala. As contas são as de regras/motor/motor.js.</summary>
-sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
+sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
 {
     public Figurino Roupas => figurino;
     const double ParedePx = 115, AlturaPorta = 84, Espessura = .25, Passo = .5;   // Passo: segundos por casa
     // Peso de cada eixo na ordem de desenho, segundo a câmera do Habbo.
-    const double ProfCasa = 612, ProfZ = 408, ProfCamada = .707, ProfPe = 10, ProfDeitado = 1300, ProfAssento = 1000 * ProfCamada;
+    const double ProfCasa = 612, ProfZ = 408, ProfCamada = ProfCasa / 1000.0, ProfPe = 10, ProfDeitado = 1850 * ProfCamada, ProfAssento = 1000 * ProfCamada;
 
     readonly Dictionary<string, Mobi?> visuais = [];   // nulo enquanto carrega ou se falhou
     readonly Dictionary<object, ((double X, double Y, double Z) De, double Inicio, double Dura, double Curva)> deslizes = [];
@@ -47,6 +47,7 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     List<Peca> cena = [];
     List<Parede> paredes = [];
     Imagem fundo = new(1, 1);
+    byte[] mascaraParede = new byte[1];
     int fundoX, fundoY;
 
     public Sala? Sala;
@@ -72,6 +73,7 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
 
     public void Entrar(Sala sala, Boneco eu)
     {
+        rolando.Clear();
         Sala = sala; Selecionado = null; Colocando = null; Bonecos = [eu]; Marcados = null; Area = []; Tremor = default; deslizes.Clear(); giros.Clear(); cena = [];
         PintarSala();
         eu.Caminho = []; eu.De = null; eu.Levantar(); Pousar(eu);
@@ -125,6 +127,32 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         }
     }
 
+    static void MarcarChapa(byte[] mask, int w, int h, int ox, int oy, byte valor, params (double X, double Y)[] p)
+    {
+        for (int y = R(p.Min(q => q.Y)), fim = R(p.Max(q => q.Y)); y < fim; y++)
+        {
+            int my = y - oy;
+            if (my < 0 || my >= h) continue;
+            double m = y + .5, a = double.MaxValue, b = double.MinValue;
+            for (int i = 0; i < p.Length; i++)
+            {
+                var (ax, ay) = p[i]; var (bx, by) = p[(i + 1) % p.Length];
+                if (ay <= m == by <= m) continue;
+                double x = ax + (bx - ax) * (m - ay) / (by - ay);
+                a = Math.Min(a, x); b = Math.Max(b, x);
+            }
+            if (a > b) continue;
+            int ix0 = Math.Max(0, R(a) - ox), ix1 = Math.Min(w, R(b) - ox);
+            for (int ix = ix0; ix < ix1; ix++) mask[my * w + ix] = valor;
+        }
+    }
+
+    internal byte MascaraParedeEm(int wx, int wy)
+    {
+        int mx = wx - fundoX, my = wy - fundoY;
+        return mx >= 0 && my >= 0 && mx < fundo.W && my < fundo.H ? mascaraParede[my * fundo.W + mx] : (byte)0;
+    }
+
     // Piso e paredes só mudam com a sala, então ficam prontos em uma imagem.
     public void PintarSala()
     {
@@ -134,7 +162,9 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         double paredePx = s.Planta.AlturaParede is double ap ? Math.Max(0, ap) * 32 : ParedePx;
         int x0 = casas.Min(c => (c.X - c.Y) * 32) - 48, y0 = casas.Min(c => (c.X + c.Y) * 16) - maior * 32 - (int)Math.Ceiling(paredePx) - 32;
         var img = new Imagem(casas.Max(c => (c.X - c.Y) * 32) + 48 - x0, casas.Max(c => (c.X + c.Y) * 16) + 32 - y0);
-        void C(uint cor, params (double, double)[] p) => Chapa(img, x0, y0, cor, p);
+        var mask = new byte[img.W * img.H];
+        void C(uint cor, params (double, double)[] p) { Chapa(img, x0, y0, cor, p); MarcarChapa(mask, img.W, img.H, x0, y0, 0, p); }
+        void CParede(uint cor, byte ladoMask, params (double, double)[] p) { Chapa(img, x0, y0, cor, p); MarcarChapa(mask, img.W, img.H, x0, y0, ladoMask, p); }
 
         paredes = s.ParedeOculta ? [] : s.Paredes();
         double alto = maior + paredePx / 32; const double e = .5, t = Espessura;
@@ -145,7 +175,7 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
             // Tons medidos nos papéis de parede do Habbo: direita .97, esquerda .78, topo .6, pontas 1 e .8.
             (double X, double Y) a = esq ? (x - e, y + e) : (x - e, y - e), b = esq ? (x - e, y - e) : (x + e, y - e), q = esq ? a : b;
             double face = esq ? .78 : .97, tx = esq ? -t : 0, ty = esq ? 0 : -t;
-            C(Tom(s.CorParede, face), NoMundo(a.X, a.Y, de), NoMundo(b.X, b.Y, de), NoMundo(b.X, b.Y, alto), NoMundo(a.X, a.Y, alto));
+            CParede(Tom(s.CorParede, face), esq ? (byte)1 : (byte)2, NoMundo(a.X, a.Y, de), NoMundo(b.X, b.Y, de), NoMundo(b.X, b.Y, alto), NoMundo(a.X, a.Y, alto));
             if (s.Trama)
             {
                 uint cor = Tom(s.CorParede, face * .87);
@@ -190,7 +220,7 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
                 else Bloco(x - e, y + (d.Y > 0 ? a : -b), x + e, y + (d.Y > 0 ? b : -a), z, pe, cor);
             }
         }
-        (fundo, fundoX, fundoY) = (img, x0, y0);
+        (fundo, fundoX, fundoY, mascaraParede) = (img, x0, y0, mask);
     }
 
     // ---------- Bonecos
@@ -289,12 +319,14 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
                 double u = Math.Min(resto, Passo - a.T); a.T += u; a.Andou += u; resto -= u;
                 double f = a.T / Passo; var (de, para) = (a.De.Value, a.Para);
                 (a.X, a.Y, a.Z) = (de.X + (para.X - de.X) * f, de.Y + (para.Y - de.Y) * f, de.Z + (para.Z - de.Z) * f);
+                if (f >= .5 && a.T - u < Passo / 2) Chutar(a, (int)(para.X - de.X), (int)(para.Y - de.Y));
                 if (a.T < Passo - 1e-9) continue;
                 a.De = null;
                 if (a.Caminho.Count == 0) Pousar(a); else (a.X, a.Y) = a.Casa;
                 Passou?.Invoke(a, ((int)de.X, (int)de.Y), ((int)para.X, (int)para.Y));
             }
         }
+        AtualizarBolas(dt);
     }
 
     Pose PoseDe(Boneco a)
@@ -341,13 +373,27 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     public static int Cor(string classe) => classe.Split('*') is [_, var c, ..] && int.TryParse(c, out int n) ? n : 0;
 
     // Tapetes ficam um pouco para trás e móveis grandes um pouco para a frente, para não brigarem com os vizinhos.
-    double ProfMovel(Movel m, double x, double y, double z)
+    double ProfMovel(Movel m, double x, double y, double z) => ProfMovel(Sala!.Info(m), x, y, z);
+
+    static double ProfMovel(Mobilia i, double x, double y, double z)
     {
-        var i = Sala!.Info(m); double prof = Profundidade(x, y, z);
+        double prof = Profundidade(x, y, z);
         if (i.Pisa && i.Altura <= .1) return prof - 30;
         if (i.Senta || i.Deita || i.X <= 1 && i.Y <= 1) return prof;
         double extra = (i.X + i.Y - 2) * .5 * ProfCasa;
         return prof + (i.Empilha ? Math.Min(extra, Math.Max(0, i.Altura * ProfZ - 40)) : extra);
+    }
+
+    /// <summary>
+    /// Móveis largos fatiados em camadas Nitro (ex.: noticeboard 3x1 com z = -1, 200, 1900) já vêm
+    /// ordenados casa a casa: somar o viés extra de ProfMovel empurrava a frente sobre quem fica na frente.
+    /// </summary>
+    internal static double ProfundidadeCamadaMovel(Mobilia i, double x, double y, double z, double camadaZ, bool fatiado)
+    {
+        double baseProf = !i.Senta && !i.Deita && (i.X > 1 || i.Y > 1) && fatiado
+            ? Profundidade(x, y, z)
+            : ProfMovel(i, x, y, z);
+        return baseProf + camadaZ * ProfCamada;
     }
 
     /// <summary>O pulinho do giro: mostra o lado antigo até a metade e depois o novo.</summary>
@@ -371,7 +417,8 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         var camadas = v.Camadas(dir, m.Estado, Cor(m.Classe), (long)((Tempo - m.Desde) * Mobi.Qps));
         // Se todas as camadas ignoram o mouse, o móvel ainda precisa poder ser clicado.
         bool furado = !camadas.All(c => c.Furado);
-        int x, y; double prof, profSombra;
+        bool fatiado = camadas.Any(c => !c.Sombra && c.Z >= 500);
+        int x, y; double prof, profSombra, baseX = 0, baseY = 0, baseZ = 0; Mobilia? infoMovel = null;
         if (m.Lado is not null)
         {
             // Itens de parede são guardados pelo centro do desenho.
@@ -381,13 +428,22 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         }
         else
         {
-            var (a, b, z) = Onde(m, m.X, m.Y, m.Z); var (mx, my) = NoMundo(a, b, z);
-            x = R(mx); y = R(my); prof = ProfMovel(m, a, b, z); profSombra = Profundidade(a, b, z) - 500;
+            (baseX, baseY, baseZ) = Onde(m, m.X, m.Y, m.Z); var (mx, my) = NoMundo(baseX, baseY, baseZ);
+            infoMovel = Sala!.Info(m);
+            x = R(mx); y = R(my); prof = ProfMovel(infoMovel, baseX, baseY, baseZ); profSombra = Profundidade(baseX, baseY, baseZ) - 500;
         }
+        int voo = rolando.TryGetValue(m, out var bola) ? R(bola.Altura * 32) : 0;
         bool marcado = Marcados?.Contains(m) == true, pintado = marcado || m.Tinta is not null; uint alfa = fantasma ?? (marcado ? 255 : m.Alfa);
         foreach (var c in camadas)
-            lista.Add(new(pintado && !c.Soma && !c.Sombra ? Pintada(c.Imagem, marcado ? null : m.Tinta, m.Forca) : c.Imagem, x + c.X + dx, y + c.Y + dy, (c.Sombra ? profSombra : prof) + c.Z * ProfCamada, c.Alfa * alfa / 255, c.Soma,
+        {
+            double pCamada = c.Sombra
+                ? profSombra + c.Z * ProfCamada
+                : infoMovel is not null
+                    ? ProfundidadeCamadaMovel(infoMovel, baseX, baseY, baseZ, c.Z, fatiado)
+                    : prof + c.Z * ProfCamada;
+            lista.Add(new(pintado && !c.Soma && !c.Sombra ? Pintada(c.Imagem, marcado ? null : m.Tinta, m.Forca) : c.Imagem, x + c.X + dx, y + c.Y + dy - (c.Sombra ? 0 : voo), pCamada, c.Alfa * alfa / 255, c.Soma,
                 fantasma is not null || c.Sombra || furado && c.Furado || m.Atravessa && Marcados is null, m, null, c.Tag));
+        }
     }
 
     readonly System.Runtime.CompilerServices.ConditionalWeakTable<Imagem, Dictionary<(uint?, double), Imagem>> pintadas = [];
@@ -446,7 +502,10 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         {
             // A casa marcada fica sobre o piso e os quadros da parede, atrás do resto.
             if (!marcou && p.Prof >= -5e5) { Marcar(tela, x0, y0); marcou = true; }
-            tela.Desenhar(p.Imagem, p.X - x0, p.Y - y0, false, p.Alfa, p.Soma);
+            if (p.Movel?.Lado is string lado)
+                tela.DesenharRecortado(p.Imagem, p.X - x0, p.Y - y0, mascaraParede, fundo.W, fundo.H, p.X - fundoX, p.Y - fundoY, lado == "e" ? (byte)1 : (byte)2, p.Alfa, p.Soma);
+            else
+                tela.Desenhar(p.Imagem, p.X - x0, p.Y - y0, false, p.Alfa, p.Soma);
         }
         if (!marcou) Marcar(tela, x0, y0);
     }
@@ -567,6 +626,7 @@ sealed class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         {
             var p = cena[i]; int x = (int)Math.Floor(mx - p.X), y = (int)Math.Floor(my - p.Y);
             if (p.Furado || x < 0 || y < 0 || x >= p.Imagem.W || y >= p.Imagem.H) continue;
+            if (p.Movel?.Lado is string lado && MascaraParedeEm((int)Math.Floor(mx), (int)Math.Floor(my)) != (lado == "e" ? 1 : 2)) continue;
             if (p.Imagem.P[y * p.Imagem.W + x] >> 24 > 40) return p;
         }
         return null;

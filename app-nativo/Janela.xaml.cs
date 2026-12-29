@@ -104,6 +104,11 @@ public partial class Janela : Window
         using (var fluxo = typeof(Janela).Assembly.GetManifestResourceStream("dados.json")!) Programa.LerDados(fluxo, plantas, publicas, indice);
         catalogo = new Catalogo(await moveis);
         motor = new Motor(new Figurino(await figura, await dancas, rede.Baixar), rede.Baixar);
+        motor.BolaParou += m =>
+        {
+            if (motor.Sala is { Publica: false } s && m.Id != "")
+                _ = rede.Pedir("/salas", new { acao = "movel", chave = rede.Chave, sala = s.Id, op = "bola", movelId = m.Id, x = m.X, y = m.Y, z = m.Z });
+        };
         rede.Chegou += Chegou; motor.Passou += (b, de, para) => MandarAoWired("passo", new() { ["id"] = NoWired(b), ["de"] = Casa(de), ["para"] = Casa(para) });
         rede.Caiu += () => { Presenca.Text = "Conectando ao chat…"; };
         CompositionTarget.Rendering += Quadro;
@@ -329,7 +334,13 @@ public partial class Janela : Window
             m.Lado = l.Texto("lado") ?? m.Lado; m.Linha = l.Num("linha") ?? m.Linha; m.Pos = l.Num("pos") ?? m.Pos; m.Alt = l.Num("alt") ?? m.Alt;
             if (m.Lado is null) motor.Deslizar(m, de, 250);
         }
-        else if (op == "bola") { m.X = e.Int("x", m.X); m.Y = e.Int("y", m.Y); m.Z = e.Num("z") ?? m.Z; motor.Deslizar(m, de, 350); }
+        else if (op == "bola" && Motor.EhBola(m))
+        {
+            m.X = e.Int("x", m.X); m.Y = e.Int("y", m.Y); m.Z = e.Num("z") ?? m.Z;
+            motor.Deslizar(m, de, 350);
+            sala.Mudou();
+            return;
+        }
         motor.Assentar();
     }
 
@@ -634,6 +645,7 @@ public partial class Janela : Window
 
     void Usar(Movel m, string? tag = null)
     {
+        if (Motor.EhBola(m)) { IrAte((m.X, m.Y)); return; }
         var info = motor.Sala!.Info(m);
         if (RepositorioQuadro.EhQuadro(info))
         {
@@ -659,7 +671,7 @@ public partial class Janela : Window
     // ---------- Tela
 
     readonly Stopwatch relogio = Stopwatch.StartNew(); double antes; Imagem? tela; WriteableBitmap? mapa;
-    readonly Dictionary<Boneco, Border> estados = [];
+    readonly Dictionary<Boneco, FrameworkElement> estados = [];
 
     void Quadro(object? _, EventArgs __)
     {
@@ -705,19 +717,60 @@ public partial class Janela : Window
         {
             if (!estados.TryGetValue(b, out var e))
             {
-                estados[b] = e = new()
+                var corBorda = new SolidColorBrush(Color.FromRgb(0x2a, 0x3e, 0x48));
+                var corFundo = new SolidColorBrush(Color.FromRgb(0xf7, 0xfa, 0xfc));
+                var textoBloco = new TextBlock
                 {
-                    Background = Brushes.White,
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x14, 0x23, 0x2a)),
-                    BorderThickness = new(2),
-                    CornerRadius = new(10),
-                    Padding = new(8, 2, 8, 2),
-                    Opacity = 0.96,
-                    Child = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(0x1b, 0x2a, 0x30)), FontSize = 10, FontWeight = FontWeights.SemiBold, FontStyle = FontStyles.Italic, TextWrapping = TextWrapping.Wrap, MaxWidth = 230 },
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x1f, 0x2f, 0x37)),
+                    FontSize = 10.5,
+                    LineHeight = 14,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 220,
+                    MaxHeight = 44,
                 };
+                var bolha = new Border
+                {
+                    Background = corFundo,
+                    BorderBrush = corBorda,
+                    BorderThickness = new(1.5),
+                    CornerRadius = new(12),
+                    Padding = new(10, 4, 10, 4),
+                    Child = textoBloco,
+                    Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 5, ShadowDepth = 1, Opacity = 0.22 },
+                };
+                var bolinhaMaior = new System.Windows.Shapes.Ellipse
+                {
+                    Width = 6,
+                    Height = 6,
+                    Fill = corFundo,
+                    Stroke = corBorda,
+                    StrokeThickness = 1.2,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new(0, 1, 0, 0),
+                };
+                var bolinhaMenor = new System.Windows.Shapes.Ellipse
+                {
+                    Width = 4,
+                    Height = 4,
+                    Fill = corFundo,
+                    Stroke = corBorda,
+                    StrokeThickness = 1,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new(0, 1, 0, 0),
+                };
+                var conjunto = new StackPanel
+                {
+                    IsHitTestVisible = false,
+                    Children = { bolha, bolinhaMaior, bolinhaMenor },
+                };
+                estados[b] = e = conjunto;
                 Nomes.Children.Add(e);
             }
-            var tb = (TextBlock)e.Child;
+            var tb = (TextBlock)((Border)((StackPanel)e).Children[0]).Child;
+            bool curto = b.Recado is null;
+            tb.FontStyle = curto ? FontStyles.Italic : FontStyles.Normal;
+            tb.FontWeight = curto ? FontWeights.SemiBold : FontWeights.Normal;
             string texto = b.Recado ?? $"{b.Estado}{reticencias}";
             if (tb.Text != texto) { tb.Text = texto; e.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); }
             double w = e.ActualWidth > 0 ? e.ActualWidth : e.DesiredSize.Width;
@@ -735,7 +788,7 @@ public partial class Janela : Window
     {
         bool abrir = painel is { IsVisible: false };
         Quartos.Visibility = Historico.Visibility = Loja.Visibility = PainelIAs.Visibility = PainelAmigos.Visibility = Visibility.Collapsed;
-        if (abrir) { FecharPerfil(); painel!.Visibility = Visibility.Visible; UpdateLayout(); }
+        if (abrir) { FecharPerfil(); Selecionar(null); painel!.Visibility = Visibility.Visible; UpdateLayout(); }
     }
 
     static void Depois(double segundos, Action faz)

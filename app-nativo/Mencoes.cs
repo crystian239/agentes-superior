@@ -39,13 +39,13 @@ partial class Janela
             lista.Items.Clear();
             if (sugerirTodos)
             {
-                var item = new ListBoxItem { Tag = "todos", Content = "@todos · Todos os agentes", Padding = new(8, 4, 8, 4), Focusable = false };
+                var item = new ListBoxItem { Tag = "todos", Content = "@todos (todos os agentes)", Padding = new(8, 4, 8, 4), Focusable = false };
                 item.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; Escolher(item); };
                 lista.Items.Add(item);
             }
             foreach (var a in achados)
             {
-                var item = new ListBoxItem { Tag = a.Apelido, Content = string.IsNullOrWhiteSpace(a.Cargo) ? $"@{a.Apelido}" : $"@{a.Apelido} · {a.Cargo.Trim()}", Padding = new(8, 4, 8, 4), Focusable = false };
+                var item = new ListBoxItem { Tag = a.Apelido, Content = string.IsNullOrWhiteSpace(a.Cargo) ? $"@{a.Apelido}" : $"@{a.Apelido}, {a.Cargo.Trim()}", Padding = new(8, 4, 8, 4), Focusable = false };
                 item.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; Escolher(item); };
                 lista.Items.Add(item);
             }

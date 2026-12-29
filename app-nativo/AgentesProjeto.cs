@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Microsoft.Win32;
 
 namespace HotelAurora;
 
@@ -18,16 +17,15 @@ partial class Janela
 
     string? EscolherPasta(string salaId)
     {
-        var seletor = new OpenFolderDialog { Title = "Pasta de projetos deste quarto", Multiselect = false };
-        if (seletor.ShowDialog(this) != true || motor.Sala?.Id != salaId) return null;
+        if (Dialogo.EscolherPasta(this, "Pasta do quarto") is not string escolhida || motor.Sala?.Id != salaId) return null;
         string arquivo = Vinculo(salaId);
         Directory.CreateDirectory(Path.GetDirectoryName(arquivo)!);
         string novo = arquivo + ".tmp";
-        File.WriteAllText(novo, seletor.FolderName);
+        File.WriteAllText(novo, escolhida);
         File.Move(novo, arquivo, overwrite: true);
         projetos.Remove(salaId);
         DesenharPainelAgentes();
-        return seletor.FolderName;
+        return escolhida;
     }
 
     void MostrarProjeto(string salaId)
@@ -96,7 +94,7 @@ partial class Janela
             }));
         if (projetoAtivo is null && projeto.Arquivos.Count > 0)
             itens.Add(("Pedir ajustes", "#e9e6dc", () => PedirProjeto(salaId, ajuste: true)));
-        Opcoes("Projeto", $"{projeto.Estado} · gerente @{projeto.Gerente.Apelido}", [.. itens]);
+        Opcoes("Projeto", $"{projeto.Estado}, gerente @{projeto.Gerente.Apelido}", [.. itens]);
     }
 
     async void PedirProjeto(string salaId, bool ajuste)
@@ -109,7 +107,7 @@ partial class Janela
         var pergunta = new Label { Content = ajuste ? "O que mudar?" : "O que a equipe vai fazer?", Target = campo, Padding = new(0) };
         var janela = new Window
         {
-            Owner = this, Resources = Resources, Title = ajuste ? "Pedir ajustes" : "Novo projeto", Width = 420, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+            Owner = this, Title = ajuste ? "Pedir ajustes" : "Novo projeto", Width = 420, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = CorHex("#e9e6dc"), FontFamily = new FontFamily("Verdana"), FontSize = 12,
             Content = new StackPanel
             {
@@ -139,7 +137,7 @@ partial class Janela
         string pedido = Regex.Replace(texto, @"^@todos[\s,]+(?:(?:ajustar )?projeto\b[\s:]*)?", "", RegexOptions.IgnoreCase).Trim();
         if (pedido.Length == 0) { Avisar("Descreva o projeto ou o ajuste desejado."); return; }
         if (equipe.Count < 2) { Avisar("Adicione ao menos dois agentes na sala."); return; }
-        var incompativel = equipe.FirstOrDefault(a => a.Provedor is not ("codex" or "claude" or "antigravity" or "ollama" or "lmstudio"));
+        var incompativel = equipe.FirstOrDefault(a => a.Provedor is not ("codex" or "claude" or "antigravity") && !Apis.SemFerramentas(a.Provedor));
         if (incompativel is not null) { Avisar($"O provedor de {incompativel.Nome} não suporta projetos em equipe."); return; }
 
         ProjetoEquipe? anterior = null;
@@ -189,6 +187,8 @@ partial class Janela
         var ultimas = new Dictionary<AgenteSala, string>();
         try
         {
+            // Quem tiver computador livre trabalha nele; os outros seguem sem.
+            foreach (var a in equipe) await IrParaComputadorAsync(a, "No computador", ct);
             await projeto.ExecutarAsync(Consultar, (a, fala) => { ultimas[a] = fala; FalarNaConversa(salaId, a.Nome, fala, Avatar(a)); }, ct);
             foreach (var (a, fala) in ultimas)
             {
@@ -206,7 +206,12 @@ partial class Janela
         finally
         {
             projeto.Mudou = null;
-            foreach (var a in equipe) if (agentesRodando.GetValueOrDefault(a.Id) == cts) agentesRodando.Remove(a.Id);
+            foreach (var a in equipe)
+            {
+                if (agentesRodando.GetValueOrDefault(a.Id) == cts) agentesRodando.Remove(a.Id);
+                DesligarPcDoAgente(a);
+                if (Avatar(a) is Boneco b) b.Estado = null;
+            }
             if (conversaAtivaCts == cts) conversaAtivaCts = null;
             projetoAtivo = null;
             DesenharPainelAgentes();

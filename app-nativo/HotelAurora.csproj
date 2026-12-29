@@ -11,9 +11,11 @@
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>
     <RootNamespace>HotelAurora</RootNamespace>
+    <ApplicationIcon>icones\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="dados.json" LogicalName="dados.json" />
+    <Resource Include="icones\*.png" />
   </ItemGroup>
   <!-- O programa fica na pasta do projeto, porque usa o servidor, os assets e as contas dela. -->
   <Target Name="LevarParaOProjeto" AfterTargets="Publish">

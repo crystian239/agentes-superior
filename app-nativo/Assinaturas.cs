@@ -151,7 +151,7 @@ sealed record AmbienteAssinaturas(
 /// <summary>
 /// Detecta assinaturas e servidores locais dos 11 provedores suportados pelo OpenBot e puxa
 /// automaticamente os modelos mais recentes (caches locais, comandos das CLIs, APIs /v1/models e models.dev).
-/// Nenhuma credencial, token ou chave é copiada ou armazenada.
+/// Nenhuma credencial das CLIs é copiada ou armazenada; a chave dos provedores por API é a que o jogador digita (Api.cs).
 /// </summary>
 static class Assinaturas
 {
@@ -196,7 +196,7 @@ static class Assinaturas
         var resultados = Task.WhenAll(tarefas).GetAwaiter().GetResult();
         var catalogoRemoto = taskCatalogo.GetAwaiter().GetResult();
 
-        var enriquecidos = resultados
+        var enriquecidos = resultados.Concat(Apis.Detectar(Apis.ArquivoEm(a.AppData)))
             .Select(ia => EnriquecerModelos(ia, a, catalogoRemoto))
             .ToArray();
 
@@ -222,6 +222,7 @@ static class Assinaturas
         var a = amb ?? AmbienteAssinaturas.Padrao;
         if (ia.Id == "ollama") return DetectarOllama(a);
         if (ia.Id == "lmstudio") return DetectarLmStudio(a);
+        if (Apis.De(ia.Id) is not null) return Apis.Detectar(Apis.ArquivoEm(a.AppData)).FirstOrDefault(x => x.Id == ia.Id) ?? ia;
 
         var catalogo = ObterCatalogoModelsDev(a, arquivoCacheModelos, forcarCatalogo);
         return EnriquecerModelos(ia, a, catalogo);
@@ -232,7 +233,7 @@ static class Assinaturas
         AmbienteAssinaturas amb,
         IReadOnlyDictionary<string, List<string>>? catalogoRemoto)
     {
-        if (ia.Id is "ollama" or "lmstudio") return ia;
+        if (Apis.SemFerramentas(ia.Id)) return ia;
         var (modelos, origem) = DescobrirModelosDoProvedor(ia.Id, ia.CaminhoCli, ia.Conectado, amb, catalogoRemoto);
         return ia with { ModelosSugeridos = modelos, OrigemModelos = origem };
     }
@@ -280,7 +281,7 @@ static class Assinaturas
         {
             int instaladas = lista.Count(x => x.Instalado);
             return instaladas > 0
-                ? $"Nenhuma IA pronta · {instaladas} CLI(s) encontrada(s) sem login."
+                ? $"Nenhuma IA pronta. {instaladas} {(instaladas == 1 ? "instalada" : "instaladas")} sem login."
                 : "Nenhuma IA instalada ou conectada.";
         }
 
@@ -1742,7 +1743,7 @@ static class Assinaturas
             string plano = modelos.Count == 0 ? "Local (ativo)" : modelos.Count == 1 ? "Local (1 modelo)" : $"Local ({modelos.Count} modelos)";
             return new("ollama", "Ollama Local", EstadoAssinatura.Pronto, true, true, cli,
                 "local", plano, null, urlBase, false,
-                modelos.Count > 0 ? $"Servidor Ollama ativo com {modelos.Count} modelo(s)." : "Servidor Ollama ativo (nenhum modelo baixado ainda).",
+                modelos.Count > 0 ? $"Servidor Ollama ativo com {modelos.Count} {(modelos.Count == 1 ? "modelo" : "modelos")}." : "Servidor Ollama ativo (nenhum modelo baixado ainda).",
                 cmdLogin, modelos, urlBase);
         }
 
@@ -1771,7 +1772,7 @@ static class Assinaturas
             string plano = modelos.Count == 0 ? "Local (ativo)" : modelos.Count == 1 ? "Local (1 modelo)" : $"Local ({modelos.Count} modelos)";
             return new("lmstudio", "LM Studio Local", EstadoAssinatura.Pronto, true, true, cli,
                 "local", plano, null, urlBase, false,
-                modelos.Count > 0 ? $"Servidor LM Studio ativo com {modelos.Count} modelo(s)." : "Servidor LM Studio ativo (carregue um modelo).",
+                modelos.Count > 0 ? $"Servidor LM Studio ativo com {modelos.Count} {(modelos.Count == 1 ? "modelo" : "modelos")}." : "Servidor LM Studio ativo (carregue um modelo).",
                 cmdLogin, modelos, urlBase);
         }
 

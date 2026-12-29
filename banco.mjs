@@ -43,6 +43,8 @@ const perfilPadrao = () => ({
     relacoes: {},
     amigos: [],
     pedidosAmizade: [],
+    pedidosEnviados: [],
+    recadosNovos: {},
     mensagensPrivadas: {},
     listaGrupos: [],
     bloqueados: [],
@@ -198,6 +200,19 @@ export function abrirBanco(caminho = ':memory:') {
         return true;
     }
 
+    // Só o perfil, sem salas nem carteira: é o que amizades e recados precisam.
+    function perfilDe(contaId) {
+        const r = qContaId.get(contaId);
+        return r ? { ...perfilPadrao(), ...parse(r.perfil_json, {}), nome: r.nome } : null;
+    }
+
+    function buscarContas(trecho, menos) {
+        const k = normalizarNome(trecho);
+        return sqlite.prepare('SELECT id, nome, perfil_json FROM contas').all()
+            .filter(c => c.id !== menos && normalizarNome(c.nome).includes(k)).slice(0, 10)
+            .map(c => ({ nome: c.nome, figura: parse(c.perfil_json, {}).figura || FIGURA_PADRAO }));
+    }
+
     function carregarEstadoConta(contaId) {
         const row = qContaId.get(contaId);
         if (!row) return null;
@@ -226,7 +241,7 @@ export function abrirBanco(caminho = ':memory:') {
         };
     }
 
-    const CAMPOS_PERFIL = ['figura', 'lema', 'guardaRoupa', 'respeitos', 'relacoes', 'amigos', 'pedidosAmizade', 'mensagensPrivadas', 'listaGrupos', 'bloqueados', 'denuncias', 'notificacoes', 'fotos', 'xp', 'progresso', 'conquistasGanhas', 'missoes', 'emblemasDesbloqueados', 'grupos', 'emblemas', 'efeitos', 'conquistas', 'historicoEconomia'];
+    const CAMPOS_PERFIL = ['figura', 'lema', 'guardaRoupa', 'respeitos', 'relacoes', 'amigos', 'pedidosAmizade', 'pedidosEnviados', 'recadosNovos', 'mensagensPrivadas', 'listaGrupos', 'bloqueados', 'denuncias', 'notificacoes', 'fotos', 'xp', 'progresso', 'conquistasGanhas', 'missoes', 'emblemasDesbloqueados', 'grupos', 'emblemas', 'efeitos', 'conquistas', 'historicoEconomia'];
 
     function salvarEstadoConta(contaId, estadoParcial) {
         const row = qContaId.get(contaId);
@@ -506,7 +521,7 @@ export function abrirBanco(caminho = ':memory:') {
     const inserirDenuncia = den => sqlite.prepare('INSERT OR REPLACE INTO denuncias (id, dados_json, criada) VALUES (?, ?, ?)').run(den.id, JSON.stringify(den), den.criada || Date.now());
 
     return {
-        criarConta, autenticar, obterSessao, encerrarSessao, contaPorNome,
+        criarConta, autenticar, obterSessao, encerrarSessao, contaPorNome, perfilDe, buscarContas,
         carregarEstadoConta, salvarEstadoConta, migrarEstadoLocal,
         obterCarteira, salvarCarteira,
         moverComInventario, entregarCompra, premiar, verInventario, gravarWired,

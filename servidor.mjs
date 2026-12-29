@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { aplicarModeracao, criarDenuncia, estaBanido, estaSilenciado, limiteFlood, normalizarNome, removerModeracao } from './app-nativo/regras/motor/social.js';
+import { aplicarModeracao, criarDenuncia, estaBanido, estaSilenciado, limiteFlood, normalizarNome, removerModeracao, adicionarAmigo, registrarDm, estaBloqueado } from './app-nativo/regras/motor/social.js';
 import { BONUS_HC_DIARIO, PRECO_BC, PRECO_HC, comprarItem, precoDe, resgatarCredito, taxaMercado, tetoPrecoMercado } from './app-nativo/regras/motor/economia.js';
 import { abrirBanco } from './banco.mjs';
 import { criarMuse } from './muse.mjs';
@@ -315,7 +315,8 @@ const idPeloNome = nome => {
     return [...conexoes.values()].find(c => normalizarNome(c.nome) === chave)?.contaId ?? db.contaPorNome(nome)?.id;
 };
 function enviarPara(contaId, dados) {
-    const abas = [...conexoes.values()].filter(c => c.contaId === contaId && !c.semCaixa);
+    // Amizade e recado vão também para o app nativo; "semCaixa" só vale para presentes e trocas.
+    const abas = [...conexoes.values()].filter(c => c.contaId === contaId);
     for (const c of abas) enviar(c, dados);
     return abas.length;
 }
@@ -354,7 +355,7 @@ export async function chat(req, res) {
             base: 'std', danca: 0, noChao: false, dormindo: false, handitem: 0, efeitoId: 0,
         };
         const c = { res, id, chave, sala, nome: apelido, contaId: dela.id, recentes: [], avatar,
-            // O app nativo ainda não guarda presentes, recados e trocas: para eles, quem está só no app conta como fora do hotel.
+            // O app nativo ainda não guarda presentes e trocas: para eles, quem está só no app conta como fora do hotel.
             semCaixa: p.get('app') === '1' };
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
         conexoes.set(chave, c);
@@ -625,6 +626,17 @@ export async function moderacao(req, res) {
     return jsonResp(res, 204);
 }
 
+const temNome = (lista, nome) => (lista ?? []).some(n => normalizarNome(n?.nome ?? n) === normalizarNome(nome));
+const semNome = (lista, nome) => (lista ?? []).filter(n => normalizarNome(n?.nome ?? n) !== normalizarNome(nome));
+// Amizades e recados ficam guardados no perfil: chegam mesmo para quem está com o hotel fechado.
+function mexerNoPerfil(contaId, mudar) {
+    const p = db.perfilDe(contaId);
+    if (!p) return;
+    const parte = { amigos: p.amigos, pedidosAmizade: p.pedidosAmizade, pedidosEnviados: p.pedidosEnviados, mensagensPrivadas: p.mensagensPrivadas, recadosNovos: p.recadosNovos };
+    mudar(parte);
+    db.salvarEstadoConta(contaId, parte);
+}
+
 export async function mensagens(req, res) {
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
     if (req.method !== 'POST') return jsonResp(res, 405);
@@ -634,20 +646,68 @@ export async function mensagens(req, res) {
     if (!corpo) return;
     const { para, texto } = corpo;
     if (!para || typeof texto !== 'string' || !texto.trim() || texto.length > 200) return jsonResp(res, 400);
-    const dm = { de: dela.nome, para: String(para).trim(), texto: texto.trim(), hora: Date.now() };
-    return jsonResp(res, 200, { entregue: enviarPara(idPeloNome(para), { dm }), dm });
+    const alvo = idPeloNome(para), destino = alvo && db.perfilDe(alvo);
+    if (!destino) return jsonResp(res, 404, { erro: 'Não há ninguém com esse nome no hotel.' });
+    const dm = { de: dela.nome, para: destino.nome, texto: texto.trim(), hora: Date.now() };
+    mexerNoPerfil(dela.id, p => registrarDm(p, destino.nome, dm));
+    if (estaBloqueado(destino.bloqueados, dela.nome)) return jsonResp(res, 200, { entregue: 0, dm });
+    mexerNoPerfil(alvo, p => {
+        const k = normalizarNome(dela.nome);
+        registrarDm(p, dela.nome, dm);
+        p.recadosNovos = { ...p.recadosNovos, [k]: (p.recadosNovos?.[k] ?? 0) + 1 };
+    });
+    return jsonResp(res, 200, { entregue: enviarPara(alvo, { dm }), dm });
 }
 
 export async function amizade(req, res) {
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
-    if (req.method !== 'POST') return jsonResp(res, 405);
+    if (req.method !== 'GET' && req.method !== 'POST') return jsonResp(res, 405);
     const dela = contaOu401(req, res);
     if (!dela) return;
+    if (req.method === 'GET') {
+        const busca = (new URL(req.url, 'http://x').searchParams.get('busca') ?? '').trim();
+        if (busca) return jsonResp(res, 200, { achados: busca.length < 2 ? [] : db.buscarContas(busca, dela.id) });
+        const meu = db.perfilDe(dela.id);
+        const amigos = (meu.amigos ?? []).map(a => {
+            const nome = a?.nome ?? a, id = idPeloNome(nome), outro = id && db.perfilDe(id);
+            // Só quem também tem você na lista mostra onde está.
+            const mutuo = !!outro && temNome(outro.amigos, dela.nome);
+            const aqui = mutuo && [...conexoes.values()].find(c => c.contaId === id);
+            return { nome, figura: outro?.figura ?? '', lema: mutuo ? outro.lema : '', online: !!aqui, sala: aqui ? aqui.sala : null };
+        });
+        return jsonResp(res, 200, { amigos, pedidos: meu.pedidosAmizade ?? [], enviados: meu.pedidosEnviados ?? [], conversas: meu.mensagensPrivadas ?? {}, novos: meu.recadosNovos ?? {} });
+    }
     const corpo = await lerJson(req, res, 512);
     if (!corpo) return;
-    const { acao, para } = corpo;
-    if (!['pedir', 'aceitar', 'recusar'].includes(acao) || !para) return jsonResp(res, 400);
-    return jsonResp(res, 200, { entregue: enviarPara(idPeloNome(para), { amizade: { acao, de: dela.nome, para } }) });
+    let { acao } = corpo;
+    const { para } = corpo;
+    if (!['pedir', 'aceitar', 'recusar', 'remover', 'lido'].includes(acao) || !para) return jsonResp(res, 400);
+    const alvo = idPeloNome(para), outro = alvo && db.perfilDe(alvo);
+    if (!outro) return jsonResp(res, 404, { erro: 'Não há ninguém com esse nome no hotel.' });
+    if (alvo === dela.id) return jsonResp(res, 400);
+    if (acao === 'lido') {
+        mexerNoPerfil(dela.id, p => { delete p.recadosNovos?.[normalizarNome(outro.nome)]; });
+        return jsonResp(res, 204);
+    }
+    if (acao === 'remover') {
+        mexerNoPerfil(dela.id, p => { p.amigos = semNome(p.amigos, outro.nome); });
+        return jsonResp(res, 204);
+    }
+    const meu = db.perfilDe(dela.id), bloqueado = estaBloqueado(outro.bloqueados, dela.nome);
+    if (acao === 'pedir' && temNome(meu.pedidosAmizade, outro.nome)) acao = 'aceitar';   // os dois se pediram
+    if (acao === 'aceitar') {
+        // Sem um pedido do outro lado, ninguém entra na lista de ninguém.
+        if (!temNome(outro.pedidosEnviados, dela.nome) && !temNome(outro.amigos, dela.nome)) return jsonResp(res, 409, { erro: 'Esse pedido não existe mais.' });
+        mexerNoPerfil(dela.id, p => { adicionarAmigo(p, { nome: outro.nome }); p.pedidosAmizade = semNome(p.pedidosAmizade, outro.nome); });
+        mexerNoPerfil(alvo, p => { adicionarAmigo(p, { nome: dela.nome }); p.pedidosEnviados = semNome(p.pedidosEnviados, dela.nome); });
+    } else if (acao === 'recusar') {
+        mexerNoPerfil(dela.id, p => { p.pedidosAmizade = semNome(p.pedidosAmizade, outro.nome); });
+        mexerNoPerfil(alvo, p => { p.pedidosEnviados = semNome(p.pedidosEnviados, dela.nome); });
+    } else if (!bloqueado) {
+        mexerNoPerfil(alvo, p => { p.pedidosAmizade = [...semNome(p.pedidosAmizade, dela.nome), dela.nome].slice(-50); });
+        mexerNoPerfil(dela.id, p => { p.pedidosEnviados = [...semNome(p.pedidosEnviados, outro.nome), outro.nome].slice(-50); });
+    }
+    return jsonResp(res, 200, { entregue: bloqueado ? 0 : enviarPara(alvo, { amizade: { acao, de: dela.nome, para } }) });
 }
 
 const resumoCarteira = c => ({ creditos: c.creditos, duckets: c.duckets, diamantes: c.diamantes, hcAte: c.hcAte, bcAte: c.bcAte, bcUsados: c.bcUsados, bcLimite: c.bcLimite, vendas: c.vendas, totalItens: Object.values(c.itens).reduce((s, n) => s + n, 0) });

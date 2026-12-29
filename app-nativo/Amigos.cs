@@ -123,13 +123,12 @@ public partial class Janela
     {
         if (texto.Equals(":parar", StringComparison.OrdinalIgnoreCase))
         {
-            if (agentesRodando.TryGetValue(ag.Id, out var rodando)) rodando.Cancel();
+            PararAgente(ag);
             return;
         }
         if (await ComandoDoAgenteAsync(ag, texto, sozinho: true)) return;
         if (motor.Sala is null || executorAgente is null) return;
-        if (projetoAtivo is not null) { Recado.Text = texto; Avisar("Projeto em andamento. Use :parar antes de iniciar outra tarefa."); return; }
-        if (agentesRodando.ContainsKey(ag.Id) || emPv.Contains(ag.Id)) { Recado.Text = texto; Avisar($"{ag.Nome} ainda está trabalhando. Aguarde ou mande :parar."); return; }
+        if (EntrouNaFila([ag], texto, particular: true)) return;
 
         InterromperIniciativa();
         ordens[ag.Id] = texto;
@@ -398,7 +397,10 @@ public partial class Janela
     Button Vaga(Amigo a)
     {
         int quantos = NaoLidas(a.Chave);
-        var cabeca = Cabeca(a.Figura); cabeca.Width = 32; cabeca.Height = 29;
+        var cabeca = Cabeca(a.Figura);
+        cabeca.VerticalAlignment = VerticalAlignment.Center;
+        cabeca.SnapsToDevicePixels = true;
+        cabeca.UseLayoutRounding = true;
         var vaga = NovaVaga(cabeca, quantos > 0 ? $"{a.Nome} ({quantos})" : a.Nome, quantos > 0 ? $"{a.Nome}, {quantos} {(quantos == 1 ? "mensagem nova" : "mensagens novas")}" : a.Nome);
         vaga.Click += (_, _) =>
         {

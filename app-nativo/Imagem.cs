@@ -72,6 +72,29 @@ sealed class Imagem(int w, int h)
         }
     }
 
+    /// <summary>Como Desenhar, mas só grava pixels onde a máscara (alinhada ao fundo em ox,oy) vale o byte pedido.</summary>
+    public void DesenharRecortado(Imagem f, int x, int y, byte[] mascara, int mw, int mh, int ox, int oy, byte valor, uint alfa = 255, bool soma = false)
+    {
+        if (alfa == 0) return;
+        int x0 = Math.Max(0, Math.Max(-x, -ox));
+        int x1 = Math.Min(f.W, Math.Min(W - x, mw - ox));
+        int y0 = Math.Max(0, Math.Max(-y, -oy));
+        int y1 = Math.Min(f.H, Math.Min(H - y, mh - oy));
+        for (int j = y0; j < y1; j++)
+        {
+            int d = (y + j) * W + x + x0, linha = j * f.W, m = (oy + j) * mw + ox + x0;
+            for (int i = x0; i < x1; i++, d++, m++)
+            {
+                if (mascara[m] != valor) continue;
+                uint s = f.P[linha + i];
+                if (s == 0) continue;
+                if (alfa != 255) s = Vezes(s, alfa);
+                uint a = s >> 24;
+                P[d] = soma ? Soma(P[d], s) : a == 255 ? s : s + Vezes(P[d], 255 - a);
+            }
+        }
+    }
+
     /// <summary>Linha horizontal; a cor já vem multiplicada pela transparência.</summary>
     public void Faixa(int x, int y, int largura, uint cor)
     {

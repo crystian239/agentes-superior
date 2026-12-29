@@ -42,7 +42,7 @@ partial class Janela
         try
         {
             File.Delete(arquivo);
-            if (ag.Provedor is "ollama" or "lmstudio") return false;
+            if (Apis.SemFerramentas(ag.Provedor)) return false;
             await Task.Delay(700, ct);   // a mudança chega pelo chat, e o móvel ainda desliza até o lugar
             if (motor.Sala?.Id != ag.SalaId) return false;
             if (await motor.Foto() is not Imagem foto) return false;

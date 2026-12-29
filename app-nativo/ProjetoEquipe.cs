@@ -121,7 +121,7 @@ sealed class ProjetoEquipe(string pasta, string pedido, List<AgenteSala> equipe)
         if (plano.Texto("bloqueio") is { Length: > 0 } motivo) throw new InvalidDataException(motivo);
         foreach (var tarefa in plano.Lista("tarefas"))
         {
-            string atribuicao = $"@{tarefa.Texto("agente")?.TrimStart('@')} — {tarefa.Texto("objetivo")} ({string.Join(", ", tarefa.Lista("arquivos"))})";
+            string atribuicao = $"@{tarefa.Texto("agente")?.TrimStart('@')}: {tarefa.Texto("objetivo")} ({string.Join(", ", tarefa.Lista("arquivos"))})";
             Registrar("Tarefa", atribuicao);
             falar(Gerente, atribuicao);
         }
@@ -153,7 +153,7 @@ sealed class ProjetoEquipe(string pasta, string pedido, List<AgenteSala> equipe)
                 await using var arquivo = new FileStream(caminho, FileMode.CreateNew, FileAccess.Write);
                 await arquivo.WriteAsync(System.Text.Encoding.UTF8.GetBytes(conteudo), ct);
             }
-            Registrar("Testando", $"versao-{rodada} · {ambiente} · {teste}");
+            Registrar("Testando", $"versao-{rodada}, {ambiente}, {teste}");
             var (passou, log) = await TestesProjeto.ExecutarAsync(versao, ambiente, ct);
             Registrar(passou ? "Testes passaram" : "Testes falharam", log);
             string dados = $"Plano: {contrato}\nArquivos: {JsonSerializer.Serialize(Arquivos)}\nTestes passaram: {passou}\n{log}";

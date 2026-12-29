@@ -54,6 +54,8 @@ public partial class Janela
     {
         InterromperIniciativa(pararTodos: true);
         filaBaloes.Clear();
+        if (!trocandoDeQuarto && fila.Count > 0) filaPausada = true;
+        if (!trocandoDeQuarto) salasLivres.Clear();
         if (conversaAtivaCts is not null)
         {
             conversaAtivaCts.Cancel();
@@ -177,7 +179,7 @@ public partial class Janela
             "kimi" => "Kimi Code",
             "ollama" => "Ollama Local",
             "lmstudio" => "LM Studio Local",
-            _ => id,
+            _ => Apis.De(id)?.Nome ?? id,
         };
 
     static Brush CorHex(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
@@ -273,11 +275,21 @@ public partial class Janela
             return;
         }
 
+        if (agentes.Count > 0) ListaIAs.Children.Add(BotaoLiberdade(sala.Id));
+        if (agentes.Count >= 2 && !OcupadoComAgentes && decisaoAtiva is null)
+        {
+            var reuniao = new Button { Content = "Convocar reunião", Background = CorHex("#b4e48b"), Margin = new(0, 0, 0, 8) };
+            reuniao.Click += (_, _) => AbrirDialogoReuniao();
+            ListaIAs.Children.Add(reuniao);
+        }
+
         foreach (var ag in agentes)
         {
             var ia = assinaturas.FirstOrDefault(a => a.Id == ag.Provedor);
+            int esperando = NaFila(ag.Id);
             var (cor, selo) = agentesRodando.ContainsKey(ag.Id)
-                ? ("#9ad4ff", "Trabalhando…")
+                ? ("#9ad4ff", esperando > 0 ? $"Trabalhando, {esperando} na fila" : "Trabalhando…")
+                : esperando > 0 ? ("#ffefac", $"{esperando} na fila")
                 : ia?.Estado switch
                 {
                     EstadoAssinatura.Pronto => ("#b4e48b", ""),   // o normal não precisa de selo
@@ -318,7 +330,7 @@ public partial class Janela
             ("Editar", "#e9e6dc", () => AbrirDialogoAgente(ag)),
         };
         if (agentesRodando.ContainsKey(ag.Id))
-            itens.Add(("Parar", "#ffefac", () => { if (agentesRodando.TryGetValue(ag.Id, out var cts)) cts.Cancel(); }));
+            itens.Add(("Parar", "#ffefac", () => PararAgente(ag)));
         itens.Add(("Remover", "#ffd2d2", () =>
         {
             if (!Confirmar("Remover agente", $"Remover {ag.Nome} e toda a memória dele?")) return;
@@ -348,6 +360,7 @@ public partial class Janela
             bool conectar = ia.Instalado && !ia.Conectado;
             var cartao = Cartao(ia.Nome, cor.Length > 0 ? cor : "#d8dede", selo, detalhe, async () =>
             {
+                if (Apis.De(alvo.Id) is ProvedorApi api) { OpcoesApi(api); return; }
                 if (!conectar) { AbrirDialogoAgente(provedorInicial: alvo.Id); return; }
                 string verbo = alvo.Id is "ollama" or "lmstudio" ? "Iniciar" : "Conectar";
                 if (!Confirmar(verbo, $"{verbo} {alvo.Nome}?\n\nComando: {alvo.ComandoLogin}")) return;
@@ -355,9 +368,12 @@ public partial class Janela
                 await AtualizarAssinaturasAsync();
                 Avisar(ok ? $"{alvo.Nome} conectado." : $"{alvo.Nome} não conectou.");
             });
-            cartao.ToolTip = string.Join('\n', new[] { ia.Resumo, ia.Origem, conectar ? "Clique para conectar" : "Clique para criar um agente" }.Where(t => !string.IsNullOrWhiteSpace(t)));
+            cartao.ToolTip = string.Join('\n', new[] { ia.Resumo, ia.Origem, conectar ? "Clique para conectar" : Apis.De(ia.Id) is not null ? "Clique para ver as opções" : "Clique para criar um agente" }.Where(t => !string.IsNullOrWhiteSpace(t)));
             (grupo == 2 ? fora : ListaIAs).Children.Add(cartao);
         }
+        var porApi = new Button { Content = "Adicionar provedor por API", Background = CorHex("#b4e48b"), Margin = new(0, 4, 0, 8), ToolTip = "OpenRouter, OpenCode, OpenAI, Gemini e outros" };
+        porApi.Click += (_, _) => EscolherProvedorApi();
+        ListaIAs.Children.Add(porApi);
         if (fora.Children.Count > 0)
             ListaIAs.Children.Add(new Expander { Header = $"Não instalados ({fora.Children.Count})", Content = fora, Margin = new(0, 4, 0, 0) });
     }
@@ -473,9 +489,10 @@ public partial class Janela
             sugestoesModelo.Header = $"Modelos sugeridos ({modelos.Items.Count})";
             sugestoesModelo.Visibility = modelos.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
+            string vazio = pid is not null && Apis.De(pid) is not null ? "Vazio usa o modelo padrão salvo com a chave." : "Vazio usa o padrão da CLI.";
             modeloBox.ToolTip = ia is { ModelosSugeridos.Count: > 0, OrigemModelos: not null }
-                ? $"Vazio usa o padrão da CLI. Lista de: {ia.OrigemModelos}"
-                : "Vazio usa o padrão da CLI.";
+                ? $"{vazio} Lista de: {ia.OrigemModelos}"
+                : vazio;
         }
         provedorBox.SelectionChanged += (_, _) => PreencherModelos(manterTexto: false);
         atualizarModBtn.Click += async (_, _) =>
@@ -724,10 +741,17 @@ public partial class Janela
         Anotar(salaId, $"{nome} (trabalhando)", texto, passo: true);
     }
 
-    // Os três últimos passos sobre a cabeça, o atual embaixo.
+    // Mostra apenas o pensamento atual, curto, sobre a cabeça (o histórico completo fica na conversa).
     static void LinhaDeRaciocinio(Boneco? quem, string texto)
     {
-        if (quem is not null) quem.Recado = string.Join('\n', (quem.Recado?.Split('\n') ?? []).TakeLast(2).Append("• " + Regex.Replace(texto, @"\s+", " ").Trim()));
+        if (quem is null) return;
+        string limpo = Regex.Replace(texto, @"\s+", " ").Trim();
+        if (limpo.Length > 96)
+        {
+            int corte = limpo.LastIndexOf(' ', 92);
+            limpo = limpo[..(corte > 50 ? corte : 92)].TrimEnd(',', ';', ':', ' ') + "…";
+        }
+        quem.Recado = limpo;
     }
 
     void Anotar(string salaId, string nome, string texto, bool passo = false)
@@ -990,7 +1014,7 @@ public partial class Janela
         if (string.Equals(texto.Trim(), ":quadro", StringComparison.OrdinalIgnoreCase))
         {
             Fala.Clear();
-            if (SalaTemQuadro(sala) || quadroKanban?.TemConteudo(sala.Id) == true) AbrirQuadro();
+            if (SalaTemQuadro(sala) || quadroKanban?.TemConteudo(sala.Id) == true || fila.Count > 0) AbrirQuadro();
             else Avisar("Coloque um Quadro de Recados do catálogo na sala para usar o Kanban dos agentes.");
             return true;
         }
@@ -1007,14 +1031,10 @@ public partial class Janela
             return true;
         }
 
-        if (projetoAtivo is not null && texto.StartsWith('@'))
-        {
-            Avisar("Projeto em andamento. Use :parar antes de iniciar outra tarefa.");
-            return true;
-        }
         var chamados = MemoriaAgente.Chamados(texto, memoriaAgentes.ListarDaSala(sala.Id));
         if (ProjetoEquipe.EhPedido(texto))
         {
+            if (EntrouNaFila(chamados, texto)) { Fala.Clear(); return true; }
             await IniciarProjetoAsync(sala.Id, texto, chamados);
             return true;
         }
@@ -1031,12 +1051,7 @@ public partial class Janela
         }
         if (!ehTodos && await ComandoDoAgenteAsync(chamados[0], pedido, chamados.Count == 1)) return true;
 
-        if (chamados.FirstOrDefault(a => agentesRodando.ContainsKey(a.Id)) is AgenteSala ocupado)
-        {
-            Fala.Text = texto;
-            Avisar($"{ocupado.Nome} ainda está trabalhando. Aguarde ou use :parar.");
-            return true;
-        }
+        if (EntrouNaFila(chamados, texto)) return true;
 
         InterromperIniciativa();
         foreach (var ag in chamados) ordens[ag.Id] = texto;

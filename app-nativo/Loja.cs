@@ -47,6 +47,8 @@ public partial class Janela
     {
         AbrirCatalogo.Click += async (_, _) => await AbrirLoja(true);
         AbrirInventario.Click += async (_, _) => await AbrirLoja(false);
+        // Janela baixa: as fichas de seção rolam em vez de empurrar as páginas para fora.
+        Indice.SizeChanged += (_, e) => Grupos.MaxHeight = Math.Max(64, e.NewSize.Height * .4);
         Grupos.SelectionChanged += (_, _) => { Paginas.ItemsSource = (Grupos.SelectedItem as Grupo)?.Paginas; Paginas.SelectedIndex = 0; };
         Paginas.SelectionChanged += (_, _) => { if (Paginas.SelectedItem is null) return; if (BuscaMovel.Text != "") BuscaMovel.Clear(); else Listar(); };
         var espera = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -57,13 +59,15 @@ public partial class Janela
         Mais.Click += (_, _) => Mostrar(Itens.Items.Count);
         Levar.Click += async (_, _) => { if (noCatalogo) await Comprar(); else PegarDoInventario(); };
         Recolher.Click += async (_, _) => await RecolherTudo();
-        UsarMovel.Click += (_, _) => { if (motor.Selecionado is Movel m) Usar(m); };
+        FecharFicha.Content = Icone.Novo("Fechar", 7, Brushes.White);
+        FecharFicha.Click += (_, _) => Selecionar(null);
+        UsarMovel.Click += (_, _) =>{ if (motor.Selecionado is Movel m) Usar(m); };
         GirarMovel.Click += async (_, _) => await Girar();
         MoverMovel.Click += (_, _) => PegarDaSala();
         GuardarMovel.Click += async (_, _) => await Guardar();
         PreviewKeyDown += async (_, e) =>
         {
-            if (motor?.Sala is null || Keyboard.FocusedElement is TextBox or PasswordBox or ComboBoxItem && e.Key != Key.Escape) return;
+            if (motor?.Sala is null || Keyboard.FocusedElement is TextBox or PasswordBox or ListBoxItem && e.Key != Key.Escape) return;
             if (e.Key == Key.Escape) { FecharJanelaWired(); motor.Colocando = null; Selecionar(null); Alternar(null); }
             else if (e.Key == Key.R && Keyboard.Modifiers == ModifierKeys.None) { if (!motor.GirarMira()) await Girar(); }
             else if (e.Key == Key.Delete) await Guardar();
@@ -90,7 +94,7 @@ public partial class Janela
 
     void Carteira(JsonElement r)
     {
-        if (r.Campo("carteira") is JsonElement c) Saldo.Text = $"{c.Int("creditos")} créditos · {c.Int("duckets")} duckets · {c.Int("diamantes")} diamantes";
+        if (r.Campo("carteira") is JsonElement c) Saldo.Text = $"{c.Int("creditos")} créditos, {c.Int("duckets")} duckets, {c.Int("diamantes")} diamantes";
     }
 
     void LerInventario(JsonElement r)
@@ -190,12 +194,21 @@ public partial class Janela
         if (motor is null) return;
         motor.Selecionado = m; Ficha.Visibility = m is null ? Visibility.Collapsed : Visibility.Visible;
         if (m is null) return;
+        FecharPerfil(); Alternar(null);   // o cartão do boneco e os painéis ocupam o mesmo canto
+        _ = Retratar(m);
         var i = motor.Sala!.Info(m); NomeFicha.Text = i.Nome;
         bool ehQuadro = RepositorioQuadro.EhQuadro(i);
         DescFicha.Text = ehQuadro ? DescricaoQuadro(motor.Sala, m) : i.Desc;
         GirarMovel.Visibility = MoverMovel.Visibility = GuardarMovel.Visibility = dono ? Visibility.Visible : Visibility.Collapsed;
         GirarMovel.IsEnabled = m.Lado is null;
         UsarMovel.Content = ehQuadro ? "Abrir quadro" : ConfiguraWired.IsMatch(m.Classe) ? "Configurar" : m.Classe.StartsWith("highscore_") ? "Ver recordes" : m.Classe == "wf_colorwheel" ? "Girar roda" : "Usar";
+    }
+
+    async Task Retratar(Movel m)
+    {
+        PreviaFicha.Source = null;
+        var v = await motor.Abrir(m.Classe);
+        if (motor.Selecionado == m) PreviaFicha.Source = v?.Retrato(Motor.Cor(m.Classe)).ParaWpf();
     }
 
     async void PegarDoInventario()
@@ -284,7 +297,7 @@ public partial class Janela
     {
         int n = motor.Sala!.Moveis.Count;
         if (!dono || n == 0) { Avisar("Não há móveis nesta sala."); return; }
-        if (MessageBox.Show(this, $"Recolher os {n} móveis de \"{motor.Sala.Nome}\" para o inventário?", "Recolher tudo", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (Dialogo.Show(this, $"Recolher os {n} móveis de \"{motor.Sala.Nome}\" para o inventário?", "Recolher tudo", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         if (await Mudar(new() { ["op"] = "recolher_tudo", ["inventario"] = true }) is null) return;
         motor.Sala.Moveis.Clear(); motor.Assentar(); Listar();
         DesenharPainelAgentes();
