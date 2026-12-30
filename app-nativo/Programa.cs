@@ -135,6 +135,19 @@ static class Programa
             mapa.CopyPixels(inicial, tela.W * 4, 0);
             Desenhar(filtro: true);
             Igual("passo sem rastro", "True", inicial.SequenceEqual(tela.P).ToString());
+            // Com um móvel na mão, ou só passando o mouse, o recorte tem de dar o mesmo que repintar tudo.
+            foreach (var naMao in new[] { new Mira(catalogo.AVenda.First(m => !m.Parede), null), null })
+            {
+                motor.Colocando = naMao; motor.Mouse = (130, 120); Desenhar();
+                Igual("mouse parado não repinta", "False", Desenhar().ToString());
+                foreach (var onde in new (double, double)[] { (135, 122), (165, 135), (100, 135), (5, 5), (130, 150) })
+                {
+                    motor.Mouse = onde; Desenhar(); var recortado = tela.P.ToArray();
+                    Desenhar(filtro: true);
+                    Igual($"destaque em {onde} sem rastro", "True", recortado.SequenceEqual(tela.P).ToString());
+                    Desenhar();
+                }
+            }
         }
         Igual("atalhos de móveis", "R M Delete None None", string.Join(" ", new[] {
             ModifierKeys.Shift, ModifierKeys.Alt, ModifierKeys.Control, ModifierKeys.None, ModifierKeys.Control | ModifierKeys.Alt

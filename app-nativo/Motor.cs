@@ -48,7 +48,9 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     readonly Dictionary<object, (int Dir, double Inicio)> giros = [];
     readonly List<int> ordem = [];
     List<Peca> pecas = [], anteriores = [];
-    (Imagem Tela, int X, int Y, (double, double)? Ponteiro, int Revisao)? ultimoQuadro;
+    (Imagem Tela, int X, int Y, int Revisao)? ultimoQuadro;
+    readonly record struct Marca((int X, int Y) Casa, double Z, uint Borda, uint Fundo);
+    List<Marca> marcas = [], marcasAntes = [];
     List<Parede> paredes = [];
     Imagem fundo = new(1, 1);
     byte[] mascaraParede = new byte[1];
@@ -511,19 +513,23 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     }
 
     // Inclui o lugar antigo para apagar o rastro e o novo para refazer as sobreposições.
-    void RecortarMudancas(Imagem tela, int x0, int y0, (double X, double Y)? ponteiro)
+    void RecortarMudancas(Imagem tela, int x0, int y0, bool mesmasMarcas)
     {
         int x = tela.W, y = tela.H, fimX = 0, fimY = 0;
-        void Incluir(Peca p)
+        void Incluir(int px, int py, int w, int h)
         {
-            x = Math.Min(x, p.X - x0); y = Math.Min(y, p.Y - y0);
-            fimX = Math.Max(fimX, p.X - x0 + p.Imagem.W);
-            fimY = Math.Max(fimY, p.Y - y0 + p.Imagem.H);
+            x = Math.Min(x, px - x0); y = Math.Min(y, py - y0);
+            fimX = Math.Max(fimX, px - x0 + w);
+            fimY = Math.Max(fimY, py - y0 + h);
         }
         for (int i = 0; i < pecas.Count; i++)
-            if (pecas[i] != anteriores[i]) { Incluir(pecas[i]); Incluir(anteriores[i]); }
-        // O objeto sob o mouse pode mudar o destaque de várias casas fora do recorte.
-        if (ponteiro is { } p && p.X - x0 >= x && p.X - x0 < fimX && p.Y - y0 >= y && p.Y - y0 < fimY) return;
+        {
+            Peca a = pecas[i], b = anteriores[i];
+            if (a == b) continue;
+            Incluir(a.X, a.Y, a.Imagem.W, a.Imagem.H); Incluir(b.X, b.Y, b.Imagem.W, b.Imagem.H);
+        }
+        if (!mesmasMarcas)
+            foreach (var m in marcas.Concat(marcasAntes)) { var (cx, cy) = NoMundo(m.Casa.X, m.Casa.Y, m.Z); Incluir(R(cx) - 32, R(cy) - 16, 64, 32); }
         x = Math.Max(0, x); y = Math.Max(0, y);
         fimX = Math.Min(tela.W, fimX); fimY = Math.Min(tela.H, fimY);
         tela.Recorte = x < fimX && y < fimY ? new(x, y, fimX - x, fimY - y) : default;
@@ -539,17 +545,8 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         if (Colocando?.Alvo is Movel alvo) Juntar(lista, alvo, Colocando.Valido ? 180u : 80u);
         foreach (var a in Bonecos) Juntar(lista, a);
         // Compare antes de ordenar. O filtro do cinema altera os pixels da própria tela.
-        (double, double)? ponteiro = Mouse is { } pMouse ? ParaMundo(pMouse.X, pMouse.Y) : null;
-        var quadro = (tela, x0, y0, ponteiro, Sala.Revisao);
-        bool reutilizar = !filtrar && Colocando is null && Area.Count == 0;
+        var quadro = (tela, x0, y0, Sala.Revisao);
         bool iguais = CollectionsMarshal.AsSpan(lista).SequenceEqual(CollectionsMarshal.AsSpan(anteriores));
-        tela.Recorte = new(0, 0, tela.W, tela.H);
-        if (reutilizar && ultimoQuadro == quadro)
-        {
-            if (iguais) return false;
-            if (lista.Count == anteriores.Count) RecortarMudancas(tela, x0, y0, ponteiro);
-        }
-        ultimoQuadro = reutilizar ? quadro : null;
         if (!iguais)
         {
             (pecas, anteriores) = (anteriores, pecas);
@@ -561,6 +558,17 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
             // O índice desempata camadas na mesma profundidade, inclusive na seleção pelo mouse.
             ordem.Sort((a, b) => (anteriores[a].Prof, a).CompareTo((anteriores[b].Prof, b)));
         }
+        // Depois de ordenar: a casa destacada depende do que está por cima sob o mouse.
+        (marcas, marcasAntes) = (marcasAntes, marcas);
+        ListarMarcas();
+        bool mesmasMarcas = CollectionsMarshal.AsSpan(marcas).SequenceEqual(CollectionsMarshal.AsSpan(marcasAntes));
+        tela.Recorte = new(0, 0, tela.W, tela.H);
+        if (!filtrar && ultimoQuadro == quadro)
+        {
+            if (iguais && mesmasMarcas) return false;
+            if (pecas.Count == anteriores.Count) RecortarMudancas(tela, x0, y0, mesmasMarcas);
+        }
+        ultimoQuadro = filtrar ? null : quadro;
         if (tela.Recorte.IsEmpty) return false;
         tela.CopiarFundo(fundo, fundoX - x0, fundoY - y0);
         bool marcou = false;
@@ -592,11 +600,18 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
 
     void Marcar(Imagem tela, int x0, int y0)
     {
-        foreach (var ponto in Area) if (Sala!.Base(ponto.X, ponto.Y) is int h) Losango(tela, x0, y0, ponto, h, 0xffffd24a, 0x60604f1c);
+        foreach (var m in marcas) Losango(tela, x0, y0, m.Casa, m.Z, m.Borda, m.Fundo);
+    }
+
+    // Casas destacadas: a área do WIRED, onde o móvel da mão cairia e, sem móvel na mão, o que está sob o mouse.
+    void ListarMarcas()
+    {
+        marcas.Clear();
+        foreach (var ponto in Area) if (Sala!.Base(ponto.X, ponto.Y) is int h) marcas.Add(new(ponto, h, 0xffffd24a, 0x60604f1c));
         if (Colocando is Mira g)
         {
             if (g.Alvo is not { Lado: null } a) return;
-            foreach (var livre in Sala!.Casas(a)) Losango(tela, x0, y0, livre, a.Z, g.Valido ? 0xff8dff9a : 0xffff6b6b, g.Valido ? 0x301b301du : 0x30301414u);
+            foreach (var livre in Sala!.Casas(a)) marcas.Add(new(livre, a.Z, g.Valido ? 0xff8dff9a : 0xffff6b6b, g.Valido ? 0x301b301du : 0x30301414u));
             return;
         }
         if (Mouse is not (double px, double py)) return;
@@ -604,7 +619,7 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         (int X, int Y)[] casas = m is { Lado: null } ? LugaresPerto(m, px, py).FirstOrDefault() ?? (c is null ? [] : [c.Value]) : c is null ? [] : [c.Value];
         if (casas.Length == 0) return;
         var apoio = Sala!.Apoio(casas[0].X, casas[0].Y); double z = apoio?.Movel?.Z ?? apoio?.Z ?? Sala.Base(casas[0].X, casas[0].Y) ?? 0;
-        foreach (var casa in casas) Losango(tela, x0, y0, casa, z, 0xffffffff, 0x30303030);
+        foreach (var casa in casas) marcas.Add(new(casa, z, 0xffffffff, 0x30303030));
     }
 
     static void Losango(Imagem tela, int x0, int y0, (int X, int Y) casa, double z, uint borda, uint fundo)
@@ -627,14 +642,19 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         string classe = g.Info.Classe; int estado = g.Movel?.Estado ?? 0;
         if (g.Info.Parede)
         {
-            g.Alvo = ParedeEm(px, py); g.Valido = g.Alvo is not null;
-            if (g.Alvo is Movel p) { p.Classe = classe; p.Estado = estado; p.Ordem = 100_000; }
+            var p = ParedeEm(px, py);
+            if (p is not null) { p.Classe = classe; p.Estado = estado; p.Ordem = 100_000; }
+            g.Alvo = Manter(g.Alvo, p); g.Valido = p is not null;
             return;
         }
         if (CasaEm(px, py) is not (int x, int y)) { g.Alvo = null; g.Valido = false; return; }
         var v = Visual(classe); int dir = v?.Direcao(g.Dir) ?? g.Dir; var z = Sala!.Encaixe(g.Info, x, y, dir, g.Movel, (i, j) => Ocupada(i, j));
-        g.Alvo = new() { Classe = classe, Estado = estado, X = x, Y = y, Dir = dir, Z = z ?? Sala.Base(x, y)!.Value }; g.Valido = z is not null && v is not null;
+        g.Alvo = Manter(g.Alvo, new() { Classe = classe, Estado = estado, X = x, Y = y, Dir = dir, Z = z ?? Sala.Base(x, y)!.Value }); g.Valido = z is not null && v is not null;
     }
+
+    // No mesmo lugar, o fantasma continua sendo o mesmo objeto: assim o quadro não muda e não é redesenhado.
+    static Movel? Manter(Movel? antes, Movel? novo) => antes is not null && novo is not null
+        && (antes.X, antes.Y, antes.Z, antes.Dir, antes.Estado, antes.Lado, antes.Linha, antes.Pos, antes.Alt) == (novo.X, novo.Y, novo.Z, novo.Dir, novo.Estado, novo.Lado, novo.Linha, novo.Pos, novo.Alt) ? antes : novo;
 
     /// <summary>Ponto da parede sob o cursor; a altura é medida do chão da sala.</summary>
     Movel? ParedeEm(double px, double py)
