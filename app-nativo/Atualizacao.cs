@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Reflection;
 using System.Text;
@@ -15,6 +16,7 @@ static class Atualizacao
     public const string Repositorio = "crystian239/agentes-superior";
     const string UrlUltimaRelease = $"https://api.github.com/repos/{Repositorio}/releases/latest";
     const string NomeExecutavel = "HotelAurora.exe";
+    const string NomePacote = "pacote.zip";
 
     static readonly HttpClient Http = CriarHttp();
 
@@ -67,14 +69,19 @@ static class Atualizacao
             string? exeUrl = null;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
+                string? fallbackExe = null;
                 foreach (var a in assets.EnumerateArray())
                 {
-                    if (string.Equals(a.Texto("name"), NomeExecutavel, StringComparison.OrdinalIgnoreCase))
+                    string? nome = a.Texto("name");
+                    if (string.Equals(nome, NomePacote, StringComparison.OrdinalIgnoreCase))
                     {
                         exeUrl = a.Texto("browser_download_url");
                         break;
                     }
+                    if (string.Equals(nome, NomeExecutavel, StringComparison.OrdinalIgnoreCase))
+                        fallbackExe = a.Texto("browser_download_url");
                 }
+                exeUrl ??= fallbackExe;
             }
 
             string corpo = root.Texto("body") ?? "";
@@ -110,14 +117,17 @@ static class Atualizacao
     public static async Task BaixarEAplicarAsync(ReleaseDisponivel release, IProgress<(long Baixado, long? Total)>? progresso = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(release.ExecutavelUrl))
-            throw new InvalidOperationException("Esta release não contém o arquivo HotelAurora.exe.");
+            throw new InvalidOperationException("Esta release não contém o pacote de atualização (pacote.zip).");
         string? destino = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(destino) || !PodeSubstituirExecutavel())
             throw new InvalidOperationException("A atualização automática só funciona ao abrir o HotelAurora.exe publicado.");
 
+        string pastaDestino = Path.GetDirectoryName(destino)!;
+        bool ehZip = release.ExecutavelUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
         string pastaTemp = Path.Combine(Path.GetTempPath(), "HotelAurora-update");
+        if (Directory.Exists(pastaTemp)) Directory.Delete(pastaTemp, true);
         Directory.CreateDirectory(pastaTemp);
-        string arquivoNovo = Path.Combine(pastaTemp, $"{NomeExecutavel}.novo");
+        string arquivoBaixado = Path.Combine(pastaTemp, ehZip ? NomePacote : $"{NomeExecutavel}.novo");
 
         using (var downloadHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
         {
@@ -128,7 +138,7 @@ static class Atualizacao
             long baixado = 0;
             var buffer = new byte[64 * 1024];
             await using var entrada = await resp.Content.ReadAsStreamAsync(ct);
-            await using var saida = File.Create(arquivoNovo);
+            await using var saida = File.Create(arquivoBaixado);
             int lidos;
             while ((lidos = await entrada.ReadAsync(buffer, ct)) > 0)
             {
@@ -138,13 +148,39 @@ static class Atualizacao
             }
         }
 
-        if (new FileInfo(arquivoNovo).Length < 1024)
+        if (new FileInfo(arquivoBaixado).Length < 1024)
             throw new InvalidOperationException("O arquivo baixado parece inválido ou vazio.");
 
         int pid = Environment.ProcessId;
         string script = Path.Combine(pastaTemp, "aplicar.cmd");
         string destinoEsc = destino.Replace("\"", "\"\"");
-        string novoEsc = arquivoNovo.Replace("\"", "\"\"");
+        string pastaDestinoEsc = pastaDestino.Replace("\"", "\"\"");
+        string copiarCmd;
+        if (ehZip)
+        {
+            string pastaExtraida = Path.Combine(pastaTemp, "extraido");
+            ZipFile.ExtractToDirectory(arquivoBaixado, pastaExtraida, true);
+            string extraidaEsc = pastaExtraida.Replace("\"", "\"\"");
+            copiarCmd = $"""
+                xcopy /e /y /i /q "{extraidaEsc}\*" "{pastaDestinoEsc}\" >NUL
+                if errorlevel 1 (
+                  timeout /t 1 /nobreak >NUL
+                  xcopy /e /y /i /q "{extraidaEsc}\*" "{pastaDestinoEsc}\" >NUL
+                )
+                """;
+        }
+        else
+        {
+            string novoEsc = arquivoBaixado.Replace("\"", "\"\"");
+            copiarCmd = $"""
+                copy /y "{novoEsc}" "{destinoEsc}" >NUL
+                if errorlevel 1 (
+                  timeout /t 1 /nobreak >NUL
+                  copy /y "{novoEsc}" "{destinoEsc}" >NUL
+                )
+                """;
+        }
+
         string conteudo = $"""
             @echo off
             setlocal
@@ -154,14 +190,9 @@ static class Atualizacao
               timeout /t 1 /nobreak >NUL
               goto espera
             )
-            copy /y "{novoEsc}" "{destinoEsc}" >NUL
-            if errorlevel 1 (
-              timeout /t 1 /nobreak >NUL
-              copy /y "{novoEsc}" "{destinoEsc}" >NUL
-            )
+            {copiarCmd}
             start "" "{destinoEsc}"
-            del /f /q "{novoEsc}" >NUL 2>&1
-            del /f /q "%~f0" >NUL 2>&1
+            rmdir /s /q "{pastaTemp.Replace("\"", "\"\"")}" >NUL 2>&1
             """;
         File.WriteAllText(script, conteudo, Encoding.Default);
 
