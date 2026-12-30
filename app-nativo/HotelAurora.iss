@@ -48,6 +48,7 @@ Source: "..\construir.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\muse.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
+Source: "regras\*"; DestDir: "{app}\app-nativo\regras"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\icones\app.ico"
