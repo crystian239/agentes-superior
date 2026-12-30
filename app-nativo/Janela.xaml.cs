@@ -115,24 +115,9 @@ public partial class Janela : Window
     {
         var nova = await Atualizacao.VerificarAsync();
         if (nova is null) return;
-        string resumo = nova.Notas.Length > 0 ? $"\n\n{nova.Notas}" : "";
-        bool podeAuto = Atualizacao.PodeSubstituirExecutavel() && !string.IsNullOrWhiteSpace(nova.ExecutavelUrl);
-        string pergunta = podeAuto
-            ? $"Nova versão disponível: {nova.Tag} (atual: v{Atualizacao.VersaoAtual().ToString(3)}).{resumo}\n\nDeseja baixar e atualizar agora?"
-            : $"Nova versão disponível: {nova.Tag} (atual: v{Atualizacao.VersaoAtual().ToString(3)}).{resumo}\n\nDeseja abrir a página da release?";
-        var escolha = Dialogo.Show(pergunta, "Atualização do Hotel Aurora", MessageBoxButton.YesNo, MessageBoxImage.Information);
-        if (escolha != MessageBoxResult.Yes) return;
-        if (!podeAuto) { Atualizacao.AbrirPagina(nova); return; }
-        Estado.Text = $"Baixando atualização {nova.Tag}…";
-        try
-        {
-            await Atualizacao.BaixarEAplicarAsync(nova);
-            Close();
-        }
-        catch (Exception ex)
-        {
-            Dialogo.Show($"Não foi possível atualizar automaticamente: {ex.Message}", "Atualização do Hotel Aurora", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        var tela = new TelaAtualizacao(this, nova);
+        tela.ShowDialog();
+        if (tela.ReiniciarAgora) Close();
     }
 
     async Task PedirConta()

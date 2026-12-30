@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace HotelAurora;
 
-sealed record ReleaseDisponivel(string Tag, Version Versao, string PaginaUrl, string? ExecutavelUrl, string Notas);
+sealed record ReleaseDisponivel(string Tag, Version Versao, string PaginaUrl, string? ExecutavelUrl, string Notas, string NotasCompletas = "");
 
 /// <summary>Verifica e aplica atualizações publicadas nas Releases do GitHub.</summary>
 static class Atualizacao
@@ -77,8 +77,9 @@ static class Atualizacao
                 }
             }
 
-            string notas = ResumirNotas(root.Texto("body"));
-            return new ReleaseDisponivel(tag!, nova, pagina, exeUrl, notas);
+            string corpo = root.Texto("body") ?? "";
+            string notas = ResumirNotas(corpo);
+            return new ReleaseDisponivel(tag!, nova, pagina, exeUrl, notas, corpo.Trim());
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
         {
@@ -105,8 +106,8 @@ static class Atualizacao
             && File.Exists(exe);
     }
 
-    /// <summary>Baixa o novo executável e agenda a troca após fechar o processo atual.</summary>
-    public static async Task BaixarEAplicarAsync(ReleaseDisponivel release, CancellationToken ct = default)
+    /// <summary>Baixa o novo executável reportando progresso e agenda a troca após fechar o processo atual.</summary>
+    public static async Task BaixarEAplicarAsync(ReleaseDisponivel release, IProgress<(long Baixado, long? Total)>? progresso = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(release.ExecutavelUrl))
             throw new InvalidOperationException("Esta release não contém o arquivo HotelAurora.exe.");
@@ -118,14 +119,23 @@ static class Atualizacao
         Directory.CreateDirectory(pastaTemp);
         string arquivoNovo = Path.Combine(pastaTemp, $"{NomeExecutavel}.novo");
 
-        using (var downloadHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+        using (var downloadHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
         {
             downloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd("HotelAurora/1.0");
             using var resp = await downloadHttp.GetAsync(release.ExecutavelUrl, HttpCompletionOption.ResponseHeadersRead, ct);
             resp.EnsureSuccessStatusCode();
+            long? total = resp.Content.Headers.ContentLength;
+            long baixado = 0;
+            var buffer = new byte[64 * 1024];
             await using var entrada = await resp.Content.ReadAsStreamAsync(ct);
             await using var saida = File.Create(arquivoNovo);
-            await entrada.CopyToAsync(saida, ct);
+            int lidos;
+            while ((lidos = await entrada.ReadAsync(buffer, ct)) > 0)
+            {
+                await saida.WriteAsync(buffer.AsMemory(0, lidos), ct);
+                baixado += lidos;
+                progresso?.Report((baixado, total));
+            }
         }
 
         if (new FileInfo(arquivoNovo).Length < 1024)
