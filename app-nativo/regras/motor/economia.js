@@ -1,7 +1,5 @@
 // Regras puras de economia: preços, saldo, créditos, presentes, trocas (9 espaços), mercado e clubes.
 export const MAX_TROCA = 9;
-export const PRECO_HC = 50;
-export const PRECO_BC = 30;
 export const BONUS_HC_DIARIO = 50;
 export const COTA_BC_INICIAL = 250;
 
@@ -26,9 +24,8 @@ export function precoDe(info) {
 
 export const hcAtivo = (estado, agora = Date.now()) => (estado?.hcAte ?? 0) > agora;
 export const bcAtivo = (estado, agora = Date.now()) => (estado?.bcAte ?? 0) > agora;
-export const calcularCashbackHc = (valor, ehHc) => ehHc ? Math.floor(Math.max(0, valor) * .1) : 0;
 
-export function comprarItem(carteira, info, qtd = 1, { usarBc = false, ehHc = false } = {}) {
+export function comprarItem(carteira, info, qtd = 1, { usarBc = false } = {}) {
     const n = Math.max(1, Math.min(100, Math.floor(qtd || 1)));
     const p = precoDe(info);
     if (usarBc) {
@@ -38,14 +35,7 @@ export function comprarItem(carteira, info, qtd = 1, { usarBc = false, ehHc = fa
         carteira.bcUsados = usados + n;
         return { ok: true, custo: { moeda: 'bc', valor: n, diamantes: 0 }, cashback: 0, itemRecebido: info.classe, qtd: n };
     }
-    const total = p.valor * n, totalDiam = p.diamantes * n;
-    if ((carteira[p.moeda] ?? 0) < total) return { ok: false, erro: `Saldo insuficiente de ${p.moeda} (${carteira[p.moeda] ?? 0}/${total}).` };
-    if (totalDiam > 0 && (carteira.diamantes ?? 0) < totalDiam) return { ok: false, erro: `Saldo insuficiente de diamantes (${carteira.diamantes ?? 0}/${totalDiam}).` };
-    carteira[p.moeda] = (carteira[p.moeda] ?? 0) - total;
-    if (totalDiam > 0) carteira.diamantes = (carteira.diamantes ?? 0) - totalDiam;
-    const cashback = p.moeda === 'creditos' ? calcularCashbackHc(total, ehHc) : 0;
-    if (cashback > 0) carteira.creditos += cashback;
-    return { ok: true, custo: { moeda: p.moeda, valor: total, diamantes: totalDiam }, cashback, itemRecebido: info.classe, qtd: n };
+    return { ok: true, custo: { moeda: p.moeda, valor: 0, diamantes: 0 }, cashback: 0, itemRecebido: info.classe, qtd: n };
 }
 
 export function resgatarCredito(carteira, classe) {

@@ -126,6 +126,11 @@ public partial class Janela
             PararAgente(ag);
             return;
         }
+        if (Forcada(texto) is string urgente)
+        {
+            await ForcarPedidoAsync(urgente, [ag], particular: true, p => p.Particular && p.Quem[0].Id == ag.Id);
+            return;
+        }
         if (await ComandoDoAgenteAsync(ag, texto, sozinho: true)) return;
         if (motor.Sala is null || executorAgente is null) return;
         if (EntrouNaFila([ag], texto, particular: true)) return;

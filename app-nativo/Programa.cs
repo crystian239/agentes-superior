@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Input;
 
 namespace HotelAurora;
 
@@ -67,6 +68,20 @@ static class Programa
                 Igual($"{id} caminho {x},{y}", string.Join(" ", r.Lista("caminho").Select(c => $"{c[0]},{c[1]}")), string.Join(" ", sala.Caminho(sala.Porta, (x, y)).Select(c => $"{c.X},{c.Y}")));
             }
         }
+        {
+            // Editor de planta: os mesmos passos de gerar-dados.mjs.
+            var d = new Desenho(["x000", "0000", "x0w0"], (0, 1)); var veio = new List<string>();
+            foreach (var passo in new Action[] { () => d.Pintar(2, 0, 'c'), () => d.Ajustar(2, 2, 1), () => d.Ajustar(1, 1, -1), () => d.Ajustar(0, 0, 1), () => d.Ajustar(3, 1, 1), () => d.Pintar(9, 9, '1'), () => d.Redimensionar(6, 2), () => d.Redimensionar(3, 5) })
+            { passo(); veio.Add(string.Join("|", d.Mapa)); }
+            foreach (string t in new[] { "x0\n 0Z1 \n\nx", "xx\nx", "x1\r\n00", new string('0', 40) }) veio.Add(Desenho.Importar(t, (0, 1)) is Desenho i ? $"{i.Porta.X},{i.Porta.Y} {string.Join("|", i.Mapa)}" : "nada");
+            foreach (var (certo, passo) in web.Lista("desenho").Select((c, n) => (c.GetString()!, n))) Igual($"planta {passo}", certo, veio[passo]);
+            d.Pintar(d.Porta.X, d.Porta.Y, 'x'); Igual("a porta não some", "0", $"{d.Mapa[d.Porta.Y][d.Porta.X]}");
+        }
+        foreach (var (certo, i) in web.Lista("teleporte").Select((c, i) => (c.GetString()!, i)))
+        {
+            var (dentro, frente) = Janela.EntradaDe(new() { X = 5, Y = 7, Dir = i * 2 }, new("t", "", "teleport", 1, 2, 0, false, false, false, false, false, "", ""));
+            Igual($"teleporte {i * 2}", certo, $"{dentro.X},{dentro.Y} {frente.X},{frente.Y}");
+        }
         // WIRED: cor de CSS, realce dos escolhidos, filtro de cor, onda do som e o caminho de cada casa pisada.
         Igual("wired cores", "#FFFFD24A #60FFD24A #80102030 #FFAABBCC", string.Join(" ", new[] { "#ffd24a", "#ffd24a60", "rgba(16,32,48,0.502)", "#abc" }.Select(Tinta.Cor)));
         var ponto = new Imagem(3, 1); ponto.P[0] = 0xff000000; ponto.P[1] = 0x80404040;
@@ -82,6 +97,54 @@ static class Programa
             for (int i = 0; i < 200; i++) motor.Atualizar(.05);
             Igual("wired passos", string.Join(" ", fim.Prepend(motor.Sala.Porta).Zip(fim).Select(p => $"{p.First.X},{p.First.Y}>{p.Second.X},{p.Second.Y}")), string.Join(" ", passos));
         }
+        {
+            // Trocar a planta não tira ninguém do lugar; só quem perde o piso anda, e para a casa livre mais perto.
+            Sala De(params string[] mapa) => new(new Planta((0, 0), mapa, null), catalogo);
+            var motor = new Motor(null!, _ => Task.FromResult(Array.Empty<byte>())) { Sala = De("000000", "000000", "000000") };
+            Boneco anda = new("Lua", "", (0, 1)), perde = new("Sol", "", (5, 2)); motor.Chegar(anda); motor.Chegar(perde);
+            motor.Andar(anda, 3, 1); motor.Atualizar(.6); double x = anda.X;
+            motor.Trocar(De("0000", "0000", "0000", "0000")); double pulo = Math.Abs(anda.X - x);
+            motor.Atualizar(.5);
+            Igual("trocar a planta", "0 2,1 3,2", $"{pulo} {anda.X},{anda.Y} {perde.Casa.X},{perde.Casa.Y}");
+        }
+        {
+            var sala = new Sala(new Planta((0, 0), ["000", "000"], null), catalogo);
+            var motor = new Motor(null!, _ => throw new Exception()) { Sala = sala, Largura = 200, Altura = 200 };
+            motor.PintarSala();
+            var tela = new Imagem(200, 200);
+            bool Desenhar(int x = -100, bool filtro = false) => motor.Desenhar(tela, x, -100, filtro);
+            Igual("quadro parado", "True False", $"{Desenhar()} {Desenhar()}");
+            var inicial = tela.P.ToArray();
+            motor.Mouse = (100, 100);
+            Igual("marcar piso", "True False", $"{Desenhar()} {inicial.SequenceEqual(tela.P)}");
+            motor.Mouse = null;
+            Igual("câmera fora da sala", "True True", $"{Desenhar(500)} {tela.P.All(p => p == 0xff000000)}");
+            Igual("voltar e remover filtro", "True True True False", $"{Desenhar(filtro: true)} {Desenhar()} {inicial.SequenceEqual(tela.P)} {Desenhar()}");
+            sala.CorPiso = 0; motor.PintarSala();
+            Igual("repintar piso", "True False", $"{Desenhar()} {inicial.SequenceEqual(tela.P)}");
+            var b = new Boneco("Lua", "", (0, 0)) { Retrato = new Imagem(16, 16) };
+            Array.Fill(b.Retrato.P, 0xff334455);
+            motor.Chegar(b);
+            Desenhar();
+            var mapa = new System.Windows.Media.Imaging.WriteableBitmap(tela.ParaWpf());
+            b.X = 1;
+            Desenhar();
+            var r = tela.Recorte;
+            Igual("recorte do passo", "48 32", $"{r.Width} {r.Height}");
+            mapa.WritePixels(r, tela.P, tela.W * 4, r.X, r.Y);
+            mapa.CopyPixels(inicial, tela.W * 4, 0);
+            Desenhar(filtro: true);
+            Igual("passo sem rastro", "True", inicial.SequenceEqual(tela.P).ToString());
+        }
+        Igual("atalhos de móveis", "R M Delete None None", string.Join(" ", new[] {
+            ModifierKeys.Shift, ModifierKeys.Alt, ModifierKeys.Control, ModifierKeys.None, ModifierKeys.Control | ModifierKeys.Alt
+        }.Select(Janela.AtalhoMovel)));
+        Igual("comandos do quarto", "recolher,recolher,planta,moveis,pessoas,ajuda,,,", string.Join(",", new[] {
+            " :PICKALL ", ":recolher", ":floor", ":móveis", ":chooser", ":comandos", ":pickall agora", ":sussurrar Ana :pickall", ":gritar :pickall"
+        }.Select(Janela.ComandoSala)));
+        Igual("sugestões do chat", ":pickall,:pickall,:moveis,:dance,,,", string.Join(",", new[] {
+            ":", ":PiC", ":móv", ":dan", ":pickall", "oi :pi", ":sussurrar Ana"
+        }.Select(t => Janela.SugerirComandos(t).FirstOrDefault().Nome)));
         int Chute(string classe, int destino = 3, string piso = "000000000000000000000000000000")
         {
             var sala = new Sala(new Planta((0, 0), [piso], null), catalogo);
@@ -1006,6 +1069,12 @@ static class Programa
                 string daChefia = memCol.MontarContextoPrompt(chefia, "Ana", "@isa faz um site", sessaoRetomada: true, colegasSala: [chefia, dev]), doDev = memCol.MontarContextoPrompt(dev, "Ana", "@saulo faz um site", sessaoRetomada: true, colegasSala: [chefia, dev]);
                 Verdade("gerente.instrucao_na_conversa_antiga", daChefia.Contains("você é gerente de projeto") && doDev.Contains("você é dev principal"));
                 Verdade("gerente.divide", daChefia.Contains("não escreva nem edite os arquivos") && !daChefia.Contains("resolver sozinho") && !doDev.Contains("Você coordena") && doDev.Contains("resolver sozinho"));
+                string grande = "Tarefa grande, com três ou mais partes";
+                Verdade("grande.pede_ajuda", doDev.Contains(grande) && doDev.Contains("chame de um a três colegas"));
+                Verdade("grande.so_quem_recebe", !daChefia.Contains(grande) && !memCol.MontarContextoPrompt(dev, "Ana", "@todos façam um site", colegasSala: [chefia, dev]).Contains(grande)
+                    && !memCol.MontarContextoPrompt(dev, "Ana", "@saulo faz um site", colegasSala: [dev]).Contains(grande));
+                string daAjuda = memCol.MontarContextoPrompt(dev, "Luna", "@saulo faz o menu, @isa faz o texto", colegasSala: [chefia, dev, colAg], pedidoDeColega: true);
+                Verdade("grande.ajudante_faz_a_parte", !daAjuda.Contains(grande) && daAjuda.Contains("faça agora só a sua parte"));
                 Verdade("chamado.encerra_a_resposta", daChefia.Contains("O chamado só sai quando a sua resposta termina") && doDev.Contains("O chamado só sai quando a sua resposta termina"));
                 Verdade("gerente.todos", memCol.MontarContextoPrompt(chefia, "Ana", "@todos façam um site", colegasSala: [chefia, dev]).Contains("divida agora, uma parte para cada colega"));
                 Verdade("gerente.sozinho_faz", !memCol.MontarContextoPrompt(chefia, "Ana", "@isa faz um site", colegasSala: [chefia]).Contains("Você coordena"));
@@ -1090,6 +1159,24 @@ static class Programa
                     maxRodadas: 2).GetAwaiter().GetResult();
                 Igual("colaborar.limite_chamadas", 3, chamadas);
                 Igual("colaborar.limite_resp", "Resumo final fechado.", r.Trim());
+            }
+
+            // Tarefa dividida: na volta das respostas, quem dividiu ainda faz a sua parte e junta.
+            {
+                var pedidos = new List<string>();
+                string r = ExecutorAgente.ColaborarAsync(
+                    "pedido",
+                    p => { pedidos.Add(p); return Task.FromResult(pedidos.Count == 1 ? "Fico com o menu. @bia, faz o texto; @leo, faz as fotos." : "Juntei tudo."); },
+                    fala => Task.FromResult<string?>(fala.Contains("@bia") ? "[Bia disse]\nTexto pronto.\n\n[Leo não respondeu]" : null),
+                    () => true).GetAwaiter().GetResult();
+                Verdade("colaborar.dividida", r == "Juntei tudo." && pedidos.Count == 2 && pedidos[1].Contains("Texto pronto") && pedidos[1].Contains("faça agora a sua parte e a de quem não respondeu"));
+            }
+
+            // Cumprimento: a mesma dupla espera 10 minutos, em qualquer ordem; outra dupla não.
+            {
+                var ha = DateTimeOffset.UtcNow; var dados = new Dictionary<(string, string), DateTimeOffset> { [Janela.Dupla("b", "a")] = ha };
+                Igual("cumprimento.dupla", "False False True True", string.Join(" ", Janela.PodeCumprimentar(dados, "a", "b", ha.AddMinutes(9)), Janela.PodeCumprimentar(dados, "b", "a", ha),
+                    Janela.PodeCumprimentar(dados, "a", "c", ha), Janela.PodeCumprimentar(dados, "a", "b", ha.AddMinutes(10))));
             }
 
             // Divisão em múltiplos balões
@@ -1186,6 +1273,8 @@ static class Programa
                 // Fila: respeita a ordem de cada agente e não para quem está livre
                 var (ana, leo) = (new AgenteSala { Id = "f1", SalaId = "s" }, new AgenteSala { Id = "f2", SalaId = "s" });
                 Pendente[] espera = [new([ana], "1"), new([ana, leo], "2"), new([leo], "3")];
+                Igual("fila.forcar", "@ana para tudo|@ana oi||nulo|nulo", string.Join("|", new[] { ":forcar @ana para tudo", " :FORÇAR  @ana oi ", ":forcar", ":forcando", "@ana :forcar" }.Select(t => Janela.Forcada(t) ?? "nulo")));
+                Igual("fila.forcar_sugerido", ":forcar", Janela.SugerirComandos(":forç").FirstOrDefault().Nome);
                 Igual("fila.ordem", "1", Janela.ProximaDaFila(espera, "s", _ => false)?.Texto);
                 Verdade("fila.nao_fura", Janela.ProximaDaFila(espera, "s", id => id == "f1") is null);
                 Igual("fila.outro_livre", "2", Janela.ProximaDaFila(espera[1..], "s", _ => false)?.Texto);

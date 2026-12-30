@@ -54,7 +54,6 @@ public partial class Janela
     {
         InterromperIniciativa(pararTodos: true);
         filaBaloes.Clear();
-        if (!trocandoDeQuarto && fila.Count > 0) filaPausada = true;
         if (!trocandoDeQuarto) salasLivres.Clear();
         if (conversaAtivaCts is not null)
         {
@@ -71,14 +70,23 @@ public partial class Janela
 
     bool EhComandoAgenteDaSala(string texto)
     {
-        return memoriaAgentes is not null && motor?.Sala is not null && MemoriaAgente.Chamados(texto, memoriaAgentes.ListarDaSala(motor.Sala.Id)).Count > 0;
+        return memoriaAgentes is not null && motor?.Sala is not null && MemoriaAgente.Chamados(Forcada(texto) ?? texto, memoriaAgentes.ListarDaSala(motor.Sala.Id)).Count > 0;
     }
 
     // ---------- Avatares dos agentes na sala
 
+    // Onde cada agente estava por último: se você sair do quarto ou ele for refeito, continua lá.
+    readonly Dictionary<string, (string Sala, (int X, int Y) Casa, int Dir)> ondeParou = [];
+    void LembrarLugares()
+    {
+        if (motor.Sala is not Sala sala) return;
+        foreach (var b in motor.Bonecos) if (b.Sessao?.StartsWith(PrefixoAgenteLocal, StringComparison.Ordinal) == true) ondeParou[b.Sessao] = (sala.Id, b.Casa, b.Dir);
+    }
+
     void SincronizarAgentesNaSala()
     {
         if (motor?.Sala is not Sala sala || memoriaAgentes is null) return;
+        LembrarLugares();
         var daSala = memoriaAgentes.ListarDaSala(sala.Id);
         var idsValidos = daSala.Select(a => PrefixoAgenteLocal + a.Id).ToHashSet(StringComparer.Ordinal);
 
@@ -102,8 +110,9 @@ public partial class Janela
                 continue;
             }
 
-            var vaga = ProcurarLugarLivre(sala.Porta.X + 2, sala.Porta.Y + 1) ?? sala.Porta;
-            var boneco = new Boneco(ag.Nome, ag.Figura, vaga, 2)
+            bool volta = ondeParou.TryGetValue(sessao, out var antes) && antes.Sala == sala.Id && sala.Apoio(antes.Casa.X, antes.Casa.Y) is not null && !motor.Ocupada(antes.Casa.X, antes.Casa.Y);
+            var vaga = volta ? antes.Casa : ProcurarLugarLivre(sala.Porta.X + 2, sala.Porta.Y + 1) ?? sala.Porta;
+            var boneco = new Boneco(ag.Nome, ag.Figura, vaga, volta ? antes.Dir : 2)
             {
                 Sessao = sessao,
                 Lema = lema,
@@ -331,6 +340,8 @@ public partial class Janela
         };
         if (agentesRodando.ContainsKey(ag.Id))
             itens.Add(("Parar", "#ffefac", () => PararAgente(ag)));
+        if (fila.FirstOrDefault(p => p.Quem.Any(a => a.Id == ag.Id)) is Pendente espera)
+            itens.Add(("Mandar agora", "#ffefac", () => _ = ForcarAsync(espera)));
         itens.Add(("Remover", "#ffd2d2", () =>
         {
             if (!Confirmar("Remover agente", $"Remover {ag.Nome} e toda a memória dele?")) return;
@@ -799,7 +810,7 @@ public partial class Janela
 
         for (int espera = 0; agentesRodando.ContainsKey(ag.Id) && espera < 300; espera++)
             await Task.Delay(100, ct);
-        if (agentesRodando.ContainsKey(ag.Id) || ct.IsCancellationRequested) return null;
+        if (agentesRodando.ContainsKey(ag.Id) || furando.Contains(ag.Id) || ct.IsCancellationRequested) return null;
 
         bool pedidoDeColega = esperando.Count > 0;
         var boneco = motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id);
@@ -1008,6 +1019,14 @@ public partial class Janela
             CancelarTodosAgentes();
             DesenharPainelAgentes();
             Avisar("Agentes parados.");
+            return true;
+        }
+
+        if (Forcada(texto) is string urgente)
+        {
+            var quem = MemoriaAgente.Chamados(urgente, memoriaAgentes.ListarDaSala(sala.Id));
+            if (urgente.Length == 0 || quem.Count > 0) Fala.Clear();
+            await ForcarPedidoAsync(urgente, quem, particular: false, p => p.Particular || p.SalaId == sala.Id);
             return true;
         }
 

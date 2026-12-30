@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -15,7 +14,6 @@ using System.Windows.Threading;
 
 namespace HotelAurora;
 
-sealed record Quarto(string Id, string Nome, string Dono, string Gente, JsonElement? Publica) { public override string ToString() => $"{Nome}, {Dono}"; }
 sealed record Pessoa(string Id, string Nome);
 
 public partial class Janela : Window
@@ -47,7 +45,7 @@ public partial class Janela : Window
 
     public Janela()
     {
-        InitializeComponent(); LigarLoja(); LigarAgentes(); LigarWired();
+        InitializeComponent(); LigarLoja(); LigarAgentes(); LigarWired(); LigarQuartos();
         relogioBaloes.Tick += (_, _) => SubirBaloesOciosos();
         relogioBaloes.Start();
         Loaded += async (_, _) => { try { await Ligar(); } catch (Exception e) { Estado.Text = e.Message; } };
@@ -56,11 +54,7 @@ public partial class Janela : Window
         Trocar.Click += (_, _) => MostrarFormulario(SoCriar.Visibility != Visibility.Visible);
         foreach (var (botao, nome) in new[] { (AbrirQuartos, "Quartos"), (AbrirCatalogo, "Catálogo"), (AbrirInventario, "Inventário"), (AbrirHistorico, "Conversa"), (Acoes, "Ações"), (AbrirIAs, "Agentes"), (SairDaConta, "Sair") })
             IconeBarra.Por(botao, nome);
-        AbrirQuartos.Click += async (_, _) => { Alternar(Quartos); if (Quartos.IsVisible) { Busca.Focus(); await ListarQuartos(); } };
         AbrirHistorico.Click += (_, _) => { Alternar(Historico); Mensagens.ScrollToEnd(); };
-        Busca.TextChanged += (_, _) => Filtrar();
-        ListaQuartos.MouseLeftButtonUp += async (_, _) => await AbrirEscolhido();
-        ListaQuartos.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await AbrirEscolhido(); };
         Acoes.Click += (_, _) => MostrarAcoes(Acoes);
         SairDaConta.Click += async (_, _) => { if (!Confirmar("Sair", "Sair da conta?")) return; agendaVigia.TrocarSala(null); FecharQuadro(); SairDoWired(); CancelarTodosAgentes(); ZerarAmigos(); projetos.Clear(); ordens.Clear(); conversaDosAgentes.Clear(); await rede.Pedir("/conta", new { acao = "sair" }); rede.Sair(); rede.Token = null; motor.Sala = null; await PedirConta(); };
         Fala.TextChanged += (_, _) =>
@@ -75,7 +69,7 @@ public partial class Janela : Window
         LinhaDaBarra.SizeChanged += (_, _) => CentralizarFala();
         BarraEsquerda.SizeChanged += (_, _) => CentralizarFala();
         BarraDireita.SizeChanged += (_, _) => CentralizarFala();
-        Fala.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Falar(Keyboard.Modifiers == ModifierKeys.Shift); };
+        Fala.KeyDown += async (_, e) => { if (e.Key == Key.Enter && !e.IsRepeat) { e.Handled = true; await Falar(Keyboard.Modifiers == ModifierKeys.Shift); } };
         // Apagar logo depois de ":sussurrar nome " tira o comando inteiro, como no Habbo.
         Fala.PreviewKeyDown += (_, e) =>
         {
@@ -158,40 +152,17 @@ public partial class Janela : Window
         bloqueados = [.. estado.Lista("bloqueados").Where(b => b.ValueKind == JsonValueKind.String).Select(b => Simples(b.GetString()!))];
         Entrada.Visibility = Visibility.Collapsed; Barra.IsEnabled = true;
         relogioAmigos.Start(); _ = AtualizarAmigos();
-        contaDoWired = estado;
+        contaDoWired = estado; minhaConta = estado.Texto("donoId"); quartos = [];
+        favoritas = [.. estado.Lista("favoritas").Where(f => f.ValueKind == JsonValueKind.String).Select(f => f.GetString()!)];
         await ListarQuartos();
-        // shortcut: quartos novos ainda nascem só na versão web; trazer junto com o editor de salas.
-        if (!quartos.Any(q => q.Dono == "Seu quarto")) Avisar("Você ainda não tem quarto. Abra a versão web uma vez para ganhar os seus.", 10);
-        await EntrarNoQuarto(quartos.FirstOrDefault(q => q.Dono == "Seu quarto") ?? quartos.First(q => q.Publica is not null));
+        await EntrarNoQuarto(quartos.FirstOrDefault(q => q.Meu) ?? quartos.First(q => q.Publica is not null));
+        if (!quartos.Any(q => q.Meu)) { AbasQuartos.SelectedIndex = 1; Alternar(Quartos); }
     }
 
     // ---------- Quartos
 
-    async Task ListarQuartos()
-    {
-        var (_, r) = await rede.Pedir("/salas");
-        var (_, conta) = await rede.Pedir("/conta");
-        string? meu = conta.Campo("conta")?.Texto("id");
-        var salas = r.Lista("salas").Where(s => s.Texto("id") is not null)
-            .Select(s => new Quarto(s.Texto("id")!, s.Texto("nome") ?? "Quarto", s.Texto("donoId") == meu ? "Seu quarto" : $"de {s.Texto("donoNome")}", s.Int("lotacao") > 0 ? $"{s.Int("lotacao")}" : "", null));
-        quartos = [.. salas.OrderBy(q => q.Dono != "Seu quarto"), .. publicas.Select(p => new Quarto(p.Texto("id")!, p.Texto("nome")!, "Espaço público", "", p))];
-        Filtrar();
-    }
-
-    void Filtrar()
-    {
-        string busca = Simples(Busca.Text);
-        ListaQuartos.ItemsSource = quartos.Where(q => Simples($"{q.Nome} {q.Dono}").Contains(busca)).ToList();
-    }
-
-    async Task AbrirEscolhido()
-    {
-        if (ListaQuartos.SelectedItem is not Quarto q) return;
-        Quartos.Visibility = Visibility.Collapsed;
-        await EntrarNoQuarto(q);
-    }
-
-    async Task EntrarNoQuarto(Quarto q)
+    // "chegada": o teleporte por onde se sai, no lugar da porta.
+    async Task EntrarNoQuarto(Quarto q, string? chegada = null)
     {
         if (motor.Sala?.Id == q.Id) return;
         int pedido = ++entrada;
@@ -229,16 +200,20 @@ public partial class Janela : Window
         if (pedido != entrada) return;
         if (sala is null) { Avisar("Não foi possível carregar esta sala."); return; }
         sala.Id = q.Id;
-        eu.Casa = sala.Porta; eu.Dir = 2;
-        dono = q.Dono == "Seu quarto";
-        CancelarTodosAgentes(trocandoDeQuarto: true); SairDoWired(); FecharPerfil();
+        eu.Casa = sala.Porta; eu.Dir = sala.Planta.DirEntrada;
+        var saida = chegada is null ? null : sala.Moveis.FirstOrDefault(m => m.Id == chegada);
+        if (saida is not null) { eu.Casa = EntradaDe(saida, sala.Info(saida)).Dentro; eu.Dir = saida.Dir; saida.Estado = 2; }
+        dono = q.Meu; ConfigurarSala.Visibility = dono ? Visibility.Visible : Visibility.Collapsed;
+        CancelarTodosAgentes(trocandoDeQuarto: true); SairDoWired(); FecharPerfil(); LembrarLugares();
         motor.Entrar(sala, eu); Selecionar(null); SincronizarAgentesNaSala(); DesenharPainelAgentes(); AtualizarJanelaQuadroParaSala();
         if (Loja.IsVisible) Alternar(null);
         NomeSala.Text = sala.Nome; Presenca.Text = "Conectando ao chat…";
         Baloes.Children.Clear(); Mensagens.Document.Blocks.Clear(); presentes = [];
         rede.EntrarNoChat(sala.Id, () => eu);
         // Entra andando pela porta.
-        motor.Andar(eu, sala.Porta.X + 1, sala.Porta.Y);
+        var (px, py) = sala.Porta;
+        var (ax, ay) = eu.Dir switch { 0 => (px, py - 1), 4 => (px, py + 1), 6 => (px - 1, py), _ => (px + 1, py) };
+        if (saida is null) motor.Andar(eu, ax, ay);
         await EntrarNoWired(sala, cru, pedido);
     }
 
@@ -314,6 +289,7 @@ public partial class Janela : Window
     {
         var sala = motor.Sala!; string? op = e.Texto("op");
         if (op is "planta" or "atualizada" or "decorar") { _ = Recarregar(sala.Id); return; }
+        if (op == "excluida") { if (!dono) Avisar("Este quarto foi excluído pelo dono."); _ = EntrarNoQuarto(quartos.First(q => q.Publica is not null)); return; }
         if (op == "recolher_tudo") { sala.Moveis.Clear(); motor.Colocando = null; Selecionar(null); motor.Assentar(); DesenharPainelAgentes(); return; }
         if (op == "colocar")
         {
@@ -349,9 +325,8 @@ public partial class Janela : Window
     {
         var (_, r) = await rede.Pedir($"/salas?id={Uri.EscapeDataString(id)}");
         if (motor.Sala?.Id != id || r.Campo("sala") is not JsonElement s || Sala.De(s, catalogo, plantas) is not Sala nova) return;
-        nova.Id = id; motor.Sala = nova; Selecionar(null); if (motor.Colocando?.Movel is not null) motor.Colocando = null; NomeSala.Text = nova.Nome;
-        foreach (var b in motor.Bonecos) { b.De = null; b.Caminho = []; if (nova.Base(b.Casa.X, b.Casa.Y) is null) b.Casa = nova.Porta; }
-        motor.PintarSala(); motor.Assentar(); SincronizarAgentesNaSala(); ReformarNoWired(s, nova);
+        nova.Id = id; Selecionar(null); motor.Trocar(nova); NomeSala.Text = nova.Nome;
+        SincronizarAgentesNaSala(); ReformarNoWired(s, nova);
     }
 
     // ---------- Conversa
@@ -471,9 +446,92 @@ public partial class Janela : Window
         }
     }
 
+    static readonly (string Acao, string Dica, string[] Nomes)[] ComandosSala =
+    [
+        ("recolher", "Recolher todos os móveis", [":pickall", ":recolher", ":recolhertudo"]),
+        ("planta", "Editar a planta", [":floor", ":planta"]),
+        ("moveis", "Listar móveis", [":furni", ":moveis"]),
+        ("pessoas", "Listar pessoas", [":chooser", ":pessoas"]),
+        ("inventario", "Abrir inventário", [":inv", ":inventory", ":inventario"]),
+        ("loja", "Abrir catálogo", [":catalog", ":catalogo", ":loja"]),
+        ("centralizar", "Centralizar câmera", [":center", ":centralizar"]),
+        ("ajuda", "Ver ajuda", [":comandos", ":help", ":ajuda", ":commands"])
+    ];
+
+    internal static string? ComandoSala(string digitado)
+    {
+        string nome = Simples(digitado);
+        return ComandosSala.FirstOrDefault(c => c.Nomes.Contains(nome)).Acao;
+    }
+
+    void ListarNaSala(bool moveis)
+    {
+        var sala = motor.Sala!;
+        var menu = new ContextMenu { PlacementTarget = Fala, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+        void Item(string nome, Action abrir)
+        {
+            var item = new MenuItem { Header = nome };
+            item.Click += (_, _) => { if (motor.Sala == sala) abrir(); };
+            menu.Items.Add(item);
+        }
+        if (moveis)
+        {
+            foreach (var m in sala.Moveis.Where(m => !m.SemSelecao).OrderBy(m => sala.Info(m).Nome))
+                Item(sala.Info(m).Nome + (m.Lado == null ? $" ({m.X}, {m.Y})" : " (parede)"), () =>
+                {
+                    if (!sala.Moveis.Contains(m) || m.SemSelecao) return;
+                    motor.Colocando = null; Selecionar(m); Palco.Focus();
+                });
+        }
+        else foreach (var b in motor.Bonecos.OrderBy(b => b.Nome))
+            Item(b.Nome, () => { if (motor.Bonecos.Contains(b)) { Selecionar(null); MostrarPerfil(b); } });
+        if (menu.HasItems) menu.IsOpen = true;
+        else Avisar("Não há móveis para selecionar.");
+    }
+
     async Task Falar(bool grito)
     {
         string digitado = Fala.Text;
+        if (motor.Sala is Sala sala && ComandoSala(digitado) is string comando)
+        {
+            Fala.Clear();
+            switch (comando)
+            {
+                case "recolher": await RecolherTudo(); break;
+                case "planta":
+                    if (dono) await AbrirEditorQuarto(sala.Id, abrirPlanta: true);
+                    else Avisar("Apenas o dono pode editar a planta.");
+                    break;
+                case "moveis": case "pessoas": ListarNaSala(comando == "moveis"); break;
+                case "loja": case "inventario": await AbrirLoja(comando == "loja"); break;
+                case "centralizar": if (!cameraTravada) motor.Centralizar(eu); break;
+                case "ajuda":
+                    Dialogo.Show(this, """
+                        Quarto
+                        :pickall ou :recolher — guardar tudo no inventário
+                        :floor ou :planta — editar a planta
+                        :furni ou :móveis — selecionar um móvel
+                        :chooser ou :pessoas — abrir um perfil
+                        :inv — inventário
+                        :loja — catálogo
+                        :center — centralizar a câmera
+
+                        Boneco
+                        :acenar, :sentar, :levantar, :dormir, :acordar
+                        :beijo, :rir, :pular, _b para curtir
+                        :dançar 1 a 4 ou :dançar 0 para parar
+
+                        Chat
+                        :sussurrar nome mensagem
+                        :gritar mensagem
+                        :forcar @nome mensagem — mandar já a um agente ocupado
+                        :forcar — adiantar a última que ficou na fila
+                        :comandos ou :help — abrir esta lista
+                        """, "Comandos");
+                    break;
+            }
+            return;
+        }
         var (modo, quem, texto, _) = LerFala(digitado, presentes);
         if (grito && modo == "falar") modo = "gritar";
         if (texto.Length == 0 || motor.Sala is null) return;
@@ -587,6 +645,7 @@ public partial class Janela : Window
     // ---------- Ponteiro
 
     (double X, double Y) apertado, camera; bool arrastando;
+    Key atalhoClique;
     double Escala => VisualTreeHelper.GetDpi(this).DpiScaleX;
     (double, double) Ponto(MouseEventArgs e) { var p = e.GetPosition(Palco); return (p.X * Escala, p.Y * Escala); }
     static bool SobrePainel(RoutedEventArgs e)
@@ -608,7 +667,8 @@ public partial class Janela : Window
     {
         if (motor?.Sala is null || SobrePainel(e)) return;
         var (x, y) = apertado = Ponto(e); camera = (motor.CamX, motor.CamY); arrastando = false;
-        if (e.ClickCount == 2 && motor.Colocando is null && motor.Marcados is null && !marcaCasas) { if (motor.AlvoEm(x, y) is { Movel: Movel m } p) { MandarAoWired("clique", new() { ["id"] = m.Id }); Usar(m, p.Tag); } return; }
+        atalhoClique = AtalhoMovel(Keyboard.Modifiers);
+        if (atalhoClique == Key.None && e.ClickCount == 2 && motor.Colocando is null && motor.Marcados is null && !marcaCasas) { if (motor.AlvoEm(x, y) is { Movel: Movel m } p) { MandarAoWired("clique", new() { ["id"] = m.Id }); Usar(m, p.Tag); } return; }
         Palco.CaptureMouse();
     }
 
@@ -618,12 +678,22 @@ public partial class Janela : Window
         Palco.ReleaseMouseCapture();
         if (arrastando || motor.Sala is null) return;
         var (x, y) = Ponto(e);
-        if (motor.Colocando is not null) { _ = Colocar(); return; }
+        if (motor.Colocando is not null)
+        {
+            if (atalhoClique == Key.R) motor.GirarMira();
+            else _ = Colocar();
+            return;
+        }
         var alvo = motor.AlvoEm(x, y); var naCasa = motor.CasaEm(x, y);
         // Com a janela do WIRED aberta, o clique escolhe a casa ou os móveis dela.
         if (marcaCasas) { if (naCasa is (int, int) livre) MandarAoWired("casa", new() { ["casa"] = Casa(livre) }); return; }
         if (motor.Marcados is not null && alvo?.Movel is Movel escolhido) { MandarAoWired("marcar", new() { ["id"] = escolhido.Id }); return; }
         if (alvo?.Movel?.SemSelecao != true) Selecionar(alvo?.Movel);
+        if (alvo?.Movel is { SemSelecao: false })
+        {
+            Palco.Focus();
+            if (atalhoClique != Key.None) { _ = EditarMovel(atalhoClique); return; }
+        }
         MandarAoWired("clique", new() { ["id"] = alvo?.Movel?.Id, ["quem"] = alvo?.Boneco is Boneco clicado ? NoWired(clicado) : null, ["casa"] = alvo is null && naCasa is (int, int) vazia ? Casa(vazia) : null });
         if (alvo?.Boneco is Boneco b)
         {
@@ -638,7 +708,7 @@ public partial class Janela : Window
 
     bool IrAte((int X, int Y) casa)
     {
-        if (presoPeloWired || !motor.Andar(eu, casa.X, casa.Y)) return false;
+        if (viajando || presoPeloWired || !motor.Andar(eu, casa.X, casa.Y)) return false;
         rede.EnviarBoneco(eu, casa);
         return true;
     }
@@ -654,12 +724,16 @@ public partial class Janela : Window
             return;
         }
         bool caixa = m.Classe.StartsWith("wf_");
-        // shortcut: teleportes, dados, máquinas e jogos dependem de regras que só a versão web tem; portar um por vez.
-        bool soNaWeb = !caixa && (info.Cat is "teleport" or "fortuna" or "vending_machine" or "food" || Regex.IsMatch(m.Classe, "(^|_)dice|dado|^CF_|^CFC_|fball_|^bb_|^es_", RegexOptions.IgnoreCase));
+        bool tele = !caixa && info.Cat == "teleport", abre = !caixa && ParaAbrir(m);
+        // shortcut: os jogos (Banzai, Freeze e futebol com placar) dependem de regras que só a versão web tem; portar quando fizerem falta.
+        bool soNaWeb = !caixa && !tele && !abre && Regex.IsMatch(m.Classe, "fball_|^bb_|^es_", RegexOptions.IgnoreCase);
         if (!dono && ConfiguraWired.IsMatch(m.Classe)) { Avisar("Só o dono configura o WIRED desta sala."); return; }
-        if (MandarAoWired("usar", new() { ["id"] = m.Id, ["tag"] = tag, ["proprio"] = soNaWeb })) return;
-        // O WIRED ainda está abrindo, ou parou: o resto dos móveis funciona igual.
-        if (caixa || soNaWeb) { Avisar(caixa ? "O WIRED ainda está abrindo. Tente de novo em instantes." : $"{info.Nome} ainda só funciona na versão web."); return; }
+        bool avisou = MandarAoWired("usar", new() { ["id"] = m.Id, ["tag"] = tag, ["proprio"] = tele || abre, ["soNaWeb"] = soNaWeb });
+        if (tele) { _ = Teleportar(m); return; }
+        if (abre) { _ = AbrirMovel(m); return; }
+        if (avisou) return;
+        // O WIRED ainda está abrindo, ou parou: os móveis comuns funcionam igual.
+        if (caixa || soNaWeb || info.Cat is "fortuna" or "vending_machine" or "food") { Avisar("O quarto ainda está abrindo. Tente de novo em instantes."); return; }
         if (motor.Usar(m)) ContarUso(m);
     }
 
@@ -670,12 +744,12 @@ public partial class Janela : Window
 
     // ---------- Tela
 
-    readonly Stopwatch relogio = Stopwatch.StartNew(); double antes; Imagem? tela; WriteableBitmap? mapa;
+    double antes; Imagem? tela; WriteableBitmap? mapa;
     readonly Dictionary<Boneco, FrameworkElement> estados = [];
 
-    void Quadro(object? _, EventArgs __)
+    void Quadro(object? _, EventArgs e)
     {
-        double agora = relogio.Elapsed.TotalSeconds, dt = Math.Min(agora - antes, .1);
+        double agora = ((RenderingEventArgs)e).RenderingTime.TotalSeconds, dt = Math.Min(agora - antes, .1);
         if (dt < 1 / 70.0) return;
         antes = agora;
         double escala = Escala; motor.Largura = (int)(Palco.ActualWidth * escala); motor.Altura = (int)(Palco.ActualHeight * escala);
@@ -686,9 +760,12 @@ public partial class Janela : Window
         double z = motor.Zoom, esq = motor.CamX - motor.Largura / 2.0 / z, topo = motor.CamY - motor.Altura / 2.0 / z;
         int x0 = (int)Math.Floor(esq), y0 = (int)Math.Floor(topo), w = (int)(motor.Largura / z) + 2, h = (int)(motor.Altura / z) + 2;
         if (tela is null || tela.W != w || tela.H != h || mapa is null) { tela = new Imagem(w, h); Cena.Source = mapa = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null); }
-        motor.Desenhar(tela, x0, y0);
-        FiltrarCinema(tela);
-        mapa.WritePixels(new Int32Rect(0, 0, w, h), tela.P, w * 4, 0);
+        if (motor.Desenhar(tela, x0, y0, filtroCinema != null))
+        {
+            FiltrarCinema(tela);
+            var r = tela.Recorte;
+            mapa.WritePixels(r, tela.P, w * 4, r.X, r.Y);
+        }
         Cena.Width = w * z / escala; Cena.Height = h * z / escala;
         RenderOptions.SetBitmapScalingMode(Cena, z >= 1 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
         Canvas.SetLeft(Cena, Math.Round((x0 - esq - motor.Tremor.X) * z) / escala); Canvas.SetTop(Cena, Math.Round((y0 - topo - motor.Tremor.Y) * z) / escala);

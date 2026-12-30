@@ -13,6 +13,11 @@ partial class Janela
     readonly Dictionary<string, (Movel Pc, int EstadoOriginal)> pcsAtivos = [];
     DateTimeOffset proximaRotinaLivre = DateTimeOffset.UtcNow.AddSeconds(25);
     CancellationTokenSource? rotinaLivreCts;
+    readonly Dictionary<(string, string), DateTimeOffset> cumprimentos = [];
+
+    internal static (string, string) Dupla(string a, string b) => string.CompareOrdinal(a, b) < 0 ? (a, b) : (b, a);
+    internal static bool PodeCumprimentar(Dictionary<(string, string), DateTimeOffset> feitos, string a, string b, DateTimeOffset agora) =>
+        !feitos.TryGetValue(Dupla(a, b), out var quando) || agora - quando >= TimeSpan.FromMinutes(10);
 
     static readonly Regex ClasseComputador = new(
         @"(?i)(^|_)(computer|comp|laptop|notebook|desktop|monitor|terminal|pc|imac|macintosh|typewriter|typing|workstation|screen_pc|flatscreen_pc)(_|$|\d)",
@@ -490,13 +495,36 @@ partial class Janela
                     await Task.Delay(1800, ct);
                 });
 
-            // 4. Cumprimentar outro colega ocioso
-            var outros = colegas.Where(c => c != b).ToList();
+            // 4. Passear até uma casa livre por perto (só se não houver móveis de pausa)
+            if (acoes.Count == 0)
+                acoes.Add(async ct =>
+                {
+                    var livres = new List<(int X, int Y)>();
+                    for (int dx = -4; dx <= 4; dx++)
+                        for (int dy = -4; dy <= 4; dy++)
+                        {
+                            if (dx == 0 && dy == 0) continue;
+                            int nx = b.Casa.X + dx, ny = b.Casa.Y + dy;
+                            if (sala.Apoio(nx, ny)?.Base == "std" && !motor.Ocupada(nx, ny, b))
+                                livres.Add((nx, ny));
+                        }
+                    if (livres.Count == 0) return;
+                    var destino = livres[Random.Shared.Next(livres.Count)];
+                    b.Levantar();
+                    b.Estado = "Dando uma volta";
+                    if (!motor.Andar(b, destino.X, destino.Y)) return;
+                    for (int i = 0; i < 120 && (b.Caminho.Count > 0 || b.De is not null); i++) await Task.Delay(50, ct);
+                    await Task.Delay(1000, ct);
+                });
+
+            // 5. Cumprimentar outro colega ocioso, uma vez a cada tanto por dupla
+            var outros = colegas.Where(c => c != b && PodeCumprimentar(cumprimentos, b.Sessao!, c.Sessao!, DateTimeOffset.UtcNow)).ToList();
             if (outros.Count > 0)
             {
                 var amigo = outros[Random.Shared.Next(outros.Count)];
                 acoes.Add(async ct =>
                 {
+                    cumprimentos[Dupla(b.Sessao!, amigo.Sessao!)] = DateTimeOffset.UtcNow;
                     b.Levantar();
                     b.Estado = "Cumprimentando";
                     IrAoLado(b, amigo);
@@ -507,28 +535,6 @@ partial class Janela
                     await Task.Delay(1400, ct);
                 });
             }
-
-            // 5. Passear até uma casa livre por perto (só se não houver móveis de pausa)
-            if (acoes.Count == 0)
-            acoes.Add(async ct =>
-            {
-                var livres = new List<(int X, int Y)>();
-                for (int dx = -4; dx <= 4; dx++)
-                    for (int dy = -4; dy <= 4; dy++)
-                    {
-                        if (dx == 0 && dy == 0) continue;
-                        int nx = b.Casa.X + dx, ny = b.Casa.Y + dy;
-                        if (sala.Apoio(nx, ny)?.Base == "std" && !motor.Ocupada(nx, ny, b))
-                            livres.Add((nx, ny));
-                    }
-                if (livres.Count == 0) return;
-                var destino = livres[Random.Shared.Next(livres.Count)];
-                b.Levantar();
-                b.Estado = "Dando uma volta";
-                if (!motor.Andar(b, destino.X, destino.Y)) return;
-                for (int i = 0; i < 120 && (b.Caminho.Count > 0 || b.De is not null); i++) await Task.Delay(50, ct);
-                await Task.Delay(1000, ct);
-            });
 
             var escolhida = acoes[Random.Shared.Next(acoes.Count)];
             await escolhida(cts.Token);

@@ -9,6 +9,7 @@ import { Sala } from './regras/motor/sala.js';
 import { CLASSES, pecaDe } from './regras/motor/wired.js';
 import { arrumarCatalogo } from './regras/motor/loja.js';
 import { JOGO_WIRED } from './regras/jogo-wired.js';
+import { ehDado } from './regras/motor/itens-mao.js';
 
 const catalogo = arrumarCatalogo(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../cache/dados/moveis.json'), 'utf8')));
 const espera = ms => new Promise(ok => setTimeout(ok, ms));
@@ -132,6 +133,7 @@ async function comportamento() {
         ...pilha(12, 12, ...diz('api', ...api('nossa', ''), ...api('livre', `${fora}/livre`), ...api('fechada', `${fora}/fechada`), ['wf_act_show_message', { texto: 'pediu' }])),
         ...pilha(11, 0, ['wf_trg_walks_on_furni', { ids: ['luz'] }], ['wf_act_show_message', { texto: 'Pisou' }]),
         ...pilha(11, 1, ['wf_trg_receive_message', {}], ['wf_act_toggle_state', { ids: ['luz'] }]),
+        ...pilha(11, 2, ...diz('pagar', ['wf_act_init_transaction', { moeda: 'duckets', valor: 3520, direto: true }])),
     ]));
     await app.disse('Bem-vindo');
     await app.ate('anotação', () => app.desenho.some(c => c[0] === 't' && c[1] === 'Olá'));
@@ -139,6 +141,7 @@ async function comportamento() {
     let r = 0;
     const falar = async fala => { app.mandar('fala', { r: ++r, fala }); return (await app.ate(`resposta a "${fala}"`, () => app.veio('falou', m => m.r === r))).ocultar; };
     await falar('nada');
+    await falar('pagar'); await app.disse('Transação concluída (3520 duckets)', 'avisar');
     await falar('muda'); await app.ate('ligar o piso', () => app.moveis.get('luz').estado === 1);
     await app.ate('salvar só o estado', () => app.veio('salvar', m => m.sala === 'teste' && m.moveis.some(a => a.id === 'luz' && a.campos.estado === 1 && !a.campos.wired)));
     await falar('anda'); await app.ate('mover com deslize', () => app.veio('deslizar', m => m.id === 'luz') && (app.moveis.get('luz').x !== 3 || app.moveis.get('luz').y !== 3));
@@ -202,5 +205,18 @@ async function arena() {
     assert.equal(app.erros, ''); await app.sair();
 }
 
-const [quantas] = await Promise.all([todasAsPecas(), comportamento(), arena()]);
+// ---------- Dado e máquina de bebida: o boneco chega perto, o dado cai de 1 a 6 e a bebida fica na mão
+async function dadoEMaquina() {
+    const app = ligar(), dado = [...catalogo.values()].find(i => ehDado(i) && !i.classe.startsWith('wf_')).classe;
+    await app.entrar(quarto('jogos', [mobi(dado, 5, 5, { idWired: 'dado' }), mobi('samovar', 9, 5, { idWired: 'cha' }), mobi('samovar', 9, 9, { idWired: 'doApp' })]));
+    app.mandar('usar', { id: 'dado' }); await app.disse('rolou:', 'avisar');
+    assert(app.moveis.get('dado').estado >= 1 && app.moveis.get('dado').estado <= 6); assert.equal(app.veio('usou').estado, app.moveis.get('dado').estado);
+    assert(Math.max(Math.abs(app.eu.x - 5), Math.abs(app.eu.y - 5)) <= 1, 'só rola de perto');
+    app.mandar('usar', { id: 'cha' }); await app.disse('Você pegou: Chá', 'avisar'); await app.ate('chá na mão', () => app.eu.item === 1);
+    app.chegou.length = 0; app.mandar('usar', { id: 'doApp', proprio: true }); await espera(150);
+    assert(!app.veio('avisar') && !app.veio('andar'), 'do que o app cuida, o WIRED só fica sabendo');
+    assert.equal(app.erros, ''); await app.sair();
+}
+
+const [quantas] = await Promise.all([todasAsPecas(), comportamento(), arena(), dadoEMaquina()]);
 console.log(`WIRED do app: ${quantas} peças abertas, salvas ou usadas; arena jogada.`);

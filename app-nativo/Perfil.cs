@@ -116,6 +116,8 @@ public partial class Janela
         {
             LinhaBalao("Dançar ▸", () => AbrirPagina("Dançar"), fecha: false);
             LinhaBalao("Expressões ▸", () => AbrirPagina("Expressões"), fecha: false);
+            LinhaBalao("Visual", AbrirVisual);
+            if (eu.Item > 0) LinhaBalao("Largar item", () => { eu.Item = 0; rede.EnviarBoneco(eu); });
             foreach (var g in new[] { "Acenar", eu.NoChao || eu.Base != "std" ? "Levantar" : "Sentar" }) LinhaBalao(g, () => Agir(g));
             for (int i = 0; i < menuDoBoneco.Length; i++) { int k = i; LinhaBalao(menuDoBoneco[i], () => MandarAoWired("menu", new() { ["onde"] = "avatar", ["k"] = k })); }
             LinhaBalao("Centralizar", () => { if (!cameraTravada) motor.Centralizar(eu); });
@@ -138,11 +140,13 @@ public partial class Janela
 
     void AcoesDaPessoa(string nome)
     {
+        if (dono && paginaBalao == "Moderar") { AcoesDeModerador(nome); return; }
         if (amigos.Any(a => MesmoNome(a.Nome, nome))) LinhaBalao("Mensagem", () => Conversar(nome));
         else if (pedidos.Any(p => MesmoNome(p, nome))) LinhaBalao("Aceitar amizade", () => _ = Amizade("aceitar", nome));
         else if (enviados.Any(p => MesmoNome(p, nome))) LinhaBalao("Pedido enviado", null);
         else LinhaBalao("Adicionar amigo", () => _ = Amizade("pedir", nome, $"Pedido enviado para {nome}."));
         LinhaBalao("Sussurrar", () => NoChat($":sussurrar {nome} "));
+        if (dono) LinhaBalao("Moderar ▸", () => AbrirPagina("Moderar"), fecha: false);
     }
 
     // Uma linha do balão; escolhida a ação, o balão some e o cartão fica.

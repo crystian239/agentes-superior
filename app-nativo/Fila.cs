@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,7 +20,13 @@ sealed class Pendente(List<AgenteSala> quem, string texto, bool particular = fal
 partial class Janela
 {
     readonly List<Pendente> fila = [];
-    bool filaPausada, despachando;
+    bool despachando;
+    readonly HashSet<string> furando = [];   // agentes sendo parados para receber uma mensagem na hora: ninguém mais os chama
+    bool Preso(string id) => agentesRodando.ContainsKey(id) || emPv.Contains(id) || furando.Contains(id);
+
+    /// <summary>O que vem depois de ":forcar"; vazio para o comando sozinho e nulo se não for ele.</summary>
+    internal static string? Forcada(string texto) =>
+        Regex.Match(texto, @"\A\s*:for[cç]ar(?:\s+(.*))?\z", RegexOptions.IgnoreCase | RegexOptions.Singleline) is { Success: true } m ? m.Groups[1].Value.Trim() : null;
 
     /// <summary>A primeira que já pode sair: agentes livres e nada deles esperando antes. No chat, só com o quarto deles aberto.</summary>
     internal static Pendente? ProximaDaFila(IReadOnlyList<Pendente> fila, string salaId, Func<string, bool> ocupado)
@@ -37,11 +44,11 @@ partial class Janela
     bool EntrouNaFila(List<AgenteSala> quem, string texto, bool particular = false)
     {
         if (despachando || quem.Count == 0) return false;
-        bool esperar = projetoAtivo is not null || quem.Any(a => agentesRodando.ContainsKey(a.Id) || emPv.Contains(a.Id) || !filaPausada && NaFila(a.Id) > 0);
+        bool esperar = projetoAtivo is not null || quem.Any(a => Preso(a.Id) || NaFila(a.Id) > 0);
         if (!esperar) return false;
         fila.Add(new(quem, texto, particular));
         string nomes = string.Join(", ", quem.Select(a => a.Nome));
-        Avisar($"Na fila de {nomes} ({quem.Max(a => NaFila(a.Id))}ª).{(filaPausada ? " A fila está pausada: retome no quadro." : " Veja na aba Fila do quadro.")}");
+        Avisar($"Na fila de {nomes} ({quem.Max(a => NaFila(a.Id))}ª). Para não esperar, escreva :forcar.");
         FilaMudou();
         return true;
     }
@@ -50,7 +57,6 @@ partial class Janela
 
     void FilaMudou()
     {
-        if (fila.Count == 0) filaPausada = false;
         DesenharPainelAgentes();
         MostrarFilaNoQuadro();
     }
@@ -58,8 +64,12 @@ partial class Janela
     async void PulsoFila()
     {
         MostrarFilaNoQuadro();
-        if (filaPausada || fila.Count == 0 || motor?.Sala is not Sala sala || conversaAtivaCts is not null || projetoAtivo is not null) return;
-        if (ProximaDaFila(fila, sala.Id, id => agentesRodando.ContainsKey(id) || emPv.Contains(id)) is not Pendente p) return;
+        if (fila.Count == 0 || motor?.Sala is not Sala sala || conversaAtivaCts is not null || projetoAtivo is not null) return;
+        if (ProximaDaFila(fila, sala.Id, Preso) is Pendente p) await DespacharAsync(p);
+    }
+
+    async Task DespacharAsync(Pendente p)
+    {
         fila.Remove(p);
         FilaMudou();
         try
@@ -71,6 +81,42 @@ partial class Janela
             await envio;
         }
         catch (Exception e) { Avisar($"A mensagem da fila falhou. {e.Message}"); }
+    }
+
+    /// <summary>":forcar mensagem" manda na hora; ":forcar" sozinho adianta a última que ficou esperando.</summary>
+    async Task ForcarPedidoAsync(string mensagem, List<AgenteSala> quem, bool particular, Func<Pendente, bool> daqui)
+    {
+        Pendente? p = mensagem.Length == 0 ? fila.LastOrDefault(daqui) : quem.Count > 0 ? new(quem, mensagem, particular) : null;
+        if (p is null) { Avisar(mensagem.Length == 0 ? "Nenhuma mensagem esperando." : "Escreva :forcar @nome mensagem."); return; }
+        if (mensagem.Length > 0) { fila.Add(p); FilaMudou(); }
+        await ForcarAsync(p);
+    }
+
+    /// <summary>Para quem está ocupado, espera a IA dele fechar e manda a mensagem na frente das outras. Se algo impedir, ela continua na fila.</summary>
+    async Task ForcarAsync(Pendente p)
+    {
+        if (p.Quem.Any(a => furando.Contains(a.Id))) return;
+        bool NoQuarto() => p.Particular || motor.Sala?.Id == p.SalaId;
+        if (!NoQuarto()) { Avisar($"Vá até o quarto de {p.Quem[0].Nome} para mandar agora."); return; }
+        if (projetoAtivo is not null && !Confirmar("Mandar agora", "Isso interrompe o projeto da equipe. Mandar mesmo assim?")) return;
+        if (!fila.Remove(p)) return;   // já saiu enquanto a pergunta estava aberta
+        fila.Insert(0, p);
+        var presos = p.Quem.Where(a => Preso(a.Id)).ToList();
+        if (presos.Count > 0 || projetoAtivo is not null)
+        {
+            furando.UnionWith(p.Quem.Select(a => a.Id));
+            try
+            {
+                if (projetoAtivo is not null) conversaAtivaCts?.Cancel();
+                foreach (var a in presos) if (agentesRodando.TryGetValue(a.Id, out var cts)) cts.Cancel();
+                Avisar(presos.Count > 0 ? $"Parando {string.Join(", ", presos.Select(a => a.Nome))} para mandar sua mensagem." : "Parando o projeto para mandar sua mensagem.");
+                bool Parando() => projetoAtivo is not null || p.Quem.Any(a => agentesRodando.ContainsKey(a.Id) || emPv.Contains(a.Id));
+                for (int i = 0; i < 100 && Parando(); i++) await Task.Delay(100);
+                if (Parando()) { Avisar("Não parou a tempo. Sua mensagem é a primeira da fila."); return; }
+            }
+            finally { furando.ExceptWith(p.Quem.Select(a => a.Id)); FilaMudou(); }
+        }
+        if (NoQuarto() && fila.Contains(p)) await DespacharAsync(p);
     }
 
     // O pedido passa pelo caminho do chat sem apagar o que o jogador está digitando.
@@ -97,9 +143,8 @@ partial class Janela
             agentes,
             string.Join(", ", agentes.Where(a => agentesRodando.ContainsKey(a.Id)).Select(a => a.Nome)),
             [.. fila.Where(p => p.SalaId == salaId)],
-            filaPausada,
             p => { fila.Remove(p); FilaMudou(); },
-            () => { filaPausada = false; FilaMudou(); });
+            p => _ = ForcarAsync(p));
     }
 }
 
@@ -140,10 +185,10 @@ sealed class PainelFila : DockPanel
         Aba = new TabItem { Header = "Fila", Content = this };
     }
 
-    public void Mostrar(List<AgenteSala> agentes, string trabalhando, List<Pendente> fila, bool pausada, Action<Pendente> tirar, Action retomar)
+    public void Mostrar(List<AgenteSala> agentes, string trabalhando, List<Pendente> fila, Action<Pendente> tirar, Action<Pendente> forcar)
     {
         // Chamado a cada segundo: só redesenha quando algo muda, para não roubar o foco.
-        string agora = string.Join('\n', [.. agentes.Select(a => $"{a.Id} {a.Nome}"), trabalhando, $"{pausada}", .. fila.Select(p => $"{p.GetHashCode()}")]);
+        string agora = string.Join('\n', [.. agentes.Select(a => $"{a.Id} {a.Nome}"), trabalhando, .. fila.Select(p => $"{p.GetHashCode()}")]);
         if (agora == desenhado) return;
         desenhado = agora;
 
@@ -156,12 +201,6 @@ sealed class PainelFila : DockPanel
         itens.Children.Clear();
         void Frase(string t) => itens.Children.Add(new TextBlock { Text = t, Foreground = Cor("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(4, 0, 4, 8) });
         if (trabalhando.Length > 0) Frase($"Trabalhando agora: {trabalhando}");
-        if (pausada)
-        {
-            var b = new Button { Content = "Retomar fila", Background = Cor("#ffefac"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 0, 0, 8) };
-            b.Click += (_, _) => retomar();
-            itens.Children.Add(b);
-        }
         if (fila.Count == 0) Frase("Nada esperando. O que você mandar para um agente ocupado aparece aqui, na ordem.");
         for (int i = 0; i < fila.Count; i++)
         {
@@ -170,6 +209,9 @@ sealed class PainelFila : DockPanel
             var sair = new Button { Content = "Tirar", Padding = new(8, 2, 8, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0) };
             sair.Click += (_, _) => tirar(p);
             SetDock(sair, Dock.Right); linha.Children.Add(sair);
+            var ja = new Button { Content = "Mandar agora", Background = Cor("#ffefac"), Padding = new(8, 2, 8, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0), ToolTip = "Para o que o agente está fazendo e manda esta mensagem" };
+            ja.Click += (_, _) => forcar(p);
+            SetDock(ja, Dock.Right); linha.Children.Add(ja);
             var corpo = new StackPanel();
             corpo.Children.Add(new TextBlock { Text = $"{i + 1}. {string.Join(", ", p.Quem.Select(a => a.Nome))}{(p.Particular ? " (particular)" : "")}", FontWeight = FontWeights.Bold, FontSize = 11 });
             corpo.Children.Add(new TextBlock { Text = p.Texto, TextWrapping = TextWrapping.Wrap });

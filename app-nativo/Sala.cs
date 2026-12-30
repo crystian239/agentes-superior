@@ -38,9 +38,11 @@ sealed class Movel
 
 sealed record Planta((int X, int Y) Porta, string[] Mapa, double? AlturaParede)
 {
+    public string Nome { get; init; } = "";
+    public int DirEntrada { get; init; } = 2;   // para onde olha quem entra pela porta
     public static Planta De(JsonElement e) => new(
         e.Campo("porta") is JsonElement p ? (p[0].GetInt32(), p[1].GetInt32()) : (0, 0),
-        [.. e.Lista("mapa").Select(l => l.GetString() ?? "")], e.Num("alturaParede"));
+        [.. e.Lista("mapa").Select(l => l.GetString() ?? "")], e.Num("alturaParede")) { Nome = e.Texto("nome") ?? "", DirEntrada = e.Int("dirEntrada", 2) };
 }
 
 readonly record struct Apoio(double Z, string Base, Movel? Movel);
@@ -131,7 +133,8 @@ sealed class Sala
     }
 
     /// <summary>Avise depois de pôr, tirar ou mover um móvel.</summary>
-    public void Mudou() => deCima = null;
+    public void Mudou() { deCima = null; Revisao++; }
+    public int Revisao { get; private set; }
 
     public int? Base(int x, int y) => x < 0 || y < 0 || x >= Largura || y >= Fundo ? null : piso[x, y];
     public Mobilia Info(Movel m) => catalogo.Ver(m.Classe)!;

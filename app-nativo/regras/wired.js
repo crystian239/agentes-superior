@@ -398,12 +398,8 @@ export function ligarWired({ motor, eu, estado, novo, icone, salvar, avisar, bal
     }
 
     function executarTransacao(idTransacao, moeda, valor, premioClasse, bauMobi) {
-        const saldo = estado.moedas[moeda] ?? 0;
-        if (valor > saldo) {
-            avisar(`Saldo insuficiente em ${MOEDA_NOME[moeda] ?? moeda} (${saldo}/${valor}).`);
+        if (!Object.hasOwn(MOEDA_NOME, moeda) || !Number.isFinite(valor) || valor < 0)
             return disparar({ tipo: 'transacao_falha', idTransacao, habbo: true });
-        }
-        estado.moedas[moeda] = saldo - valor;
         if (bauMobi) {
             bauMobi.bau ??= { moedas: {}, itens: [] };
             bauMobi.bau.moedas ??= {};
@@ -411,7 +407,7 @@ export function ligarWired({ motor, eu, estado, novo, icone, salvar, avisar, bal
         }
         if (premioClasse) premiar(premioClasse);
         salvar();
-        avisar(`Transação concluída (-${valor} ${MOEDA_NOME[moeda] ?? moeda}).`);
+        avisar(`Transação concluída (${valor} ${MOEDA_NOME[moeda] ?? moeda}).`);
         disparar({ tipo: 'transacao_ok', idTransacao, habbo: true });
     }
 
@@ -604,7 +600,7 @@ export function ligarWired({ motor, eu, estado, novo, icone, salvar, avisar, bal
                 const idTr = w.idTransacao || cc?.titulo || 'tx';
                 if (w.direto) return executarTransacao(idTr, moeda, valor, premio, bau);
                 transacoes.set(idTr, true);
-                return tela.abrirUi({ idUi: `tx:${idTr}`, tipo: 2, titulo: cc?.titulo || 'Confirmar transação', texto: `Pagar ${valor} ${MOEDA_NOME[moeda] ?? moeda}${premio ? ` por ${premio}` : ''}? (Saldo: ${estado.moedas[moeda] ?? 0})` },
+                return tela.abrirUi({ idUi: `tx:${idTr}`, tipo: 2, titulo: cc?.titulo || 'Confirmar transação', texto: `Pagar ${valor} ${MOEDA_NOME[moeda] ?? moeda}${premio ? ` por ${premio}` : ''}? (Saldo ilimitado)` },
                     resp => { transacoes.delete(idTr); if (resp === 'sim') executarTransacao(idTr, moeda, valor, premio, bau); else disparar({ tipo: 'transacao_falha', idTransacao: idTr, habbo: true }); },
                     () => { transacoes.delete(idTr); disparar({ tipo: 'transacao_falha', idTransacao: idTr, habbo: true }); });
             }

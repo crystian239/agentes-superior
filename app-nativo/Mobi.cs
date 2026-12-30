@@ -82,9 +82,14 @@ sealed class Mobi
     int Transicao(int estado) => animacoes.TryGetValue(100 + estado, out var a)
         ? Math.Max(1, a.Camadas.Values.Select(c => (c.Seqs.Length == 0 ? 0 : c.Seqs.Max(s => s.Length)) * c.Repete).DefaultIfEmpty(0).Max()) : 0;
 
+    (int Dir, int Estado, int Cor, long Tick) ultimaChave;
+    List<Camada>? ultimasCamadas;
+
     public List<Camada> Camadas(int dir, int estado, int cor, long tick)
     {
         dir = Direcao(dir);
+        var chave = (dir, estado, cor, animacoes.Count == 0 ? 0 : tick);
+        if (ultimasCamadas != null && chave == ultimaChave) return ultimasCamadas;
         int t = Transicao(estado);
         var anim = animacoes.GetValueOrDefault(numerico ? 0 : tick < t ? 100 + estado : estado);
         if (tick >= t) tick -= t;
@@ -97,7 +102,8 @@ sealed class Mobi
             if (pacote.Sprite($"{pacote.Nome}_64_{(char)('a' + i)}_{dir}_{q.Id}", cores.TryGetValue((cor, i), out int c) ? c : null) is Sprite s)
                 saida.Add(new(s.Imagem, s.X + f.X + q.X, s.Y + f.Y + q.Y, f.Z, f.Alfa, f.Soma, false, f.Furado, f.Tag));
         }
-        return saida;
+        ultimaChave = chave;
+        return ultimasCamadas = saida;
     }
 
     /// <summary>O móvel sozinho, para a prévia da loja.</summary>

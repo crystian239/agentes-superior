@@ -241,7 +241,7 @@ export function abrirBanco(caminho = ':memory:') {
         };
     }
 
-    const CAMPOS_PERFIL = ['figura', 'lema', 'guardaRoupa', 'respeitos', 'relacoes', 'amigos', 'pedidosAmizade', 'pedidosEnviados', 'recadosNovos', 'mensagensPrivadas', 'listaGrupos', 'bloqueados', 'denuncias', 'notificacoes', 'fotos', 'xp', 'progresso', 'conquistasGanhas', 'missoes', 'emblemasDesbloqueados', 'grupos', 'emblemas', 'efeitos', 'conquistas', 'historicoEconomia'];
+    const CAMPOS_PERFIL = ['figura', 'lema', 'guardaRoupa', 'respeitos', 'relacoes', 'amigos', 'pedidosAmizade', 'pedidosEnviados', 'recadosNovos', 'mensagensPrivadas', 'listaGrupos', 'bloqueados', 'denuncias', 'notificacoes', 'fotos', 'xp', 'progresso', 'conquistasGanhas', 'missoes', 'emblemasDesbloqueados', 'grupos', 'emblemas', 'efeitos', 'conquistas', 'historicoEconomia', 'favoritas'];
 
     function salvarEstadoConta(contaId, estadoParcial) {
         const row = qContaId.get(contaId);
@@ -477,9 +477,21 @@ export function abrirBanco(caminho = ':memory:') {
         } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
     }
 
+    const devolver = (inventario, m) => { if (!m.temporario) guardar(inventario, m.classe, 1, m.par == null ? [] : [m.par]); };
+
+    // Muda o quarto ou o exclui. O que "mudar" tira dele ("saem") volta ao inventário do dono na mesma gravação; null se o quarto não é dele.
+    const reformarSala = (contaId, salaId, mudar) => mexerInventario(contaId, inventario => {
+        const reg = obterSala(salaId);
+        if (reg?.donoId !== contaId) return null;
+        const { saem = [], excluir } = mudar(reg.dados);
+        for (const m of saem) devolver(inventario, m);
+        if (excluir) excluirSala(contaId, salaId); else salvarSala(contaId, reg.donoNome, reg.dados);
+        return { dados: reg.dados, saem: saem.length };
+    });
+
     // Põe na sala, guarda um móvel ou recolhe todos; null se o móvel não estava onde deveria.
     const moverComInventario = (contaId, salaId, op, corpo) => mexerInventario(contaId, inventario => {
-        const moveis = obterSala(salaId)?.dados.moveis ?? [], devolver = m => { if (!m.temporario) guardar(inventario, m.classe, 1, m.par == null ? [] : [m.par]); };
+        const moveis = obterSala(salaId)?.dados.moveis ?? [];
         let movel;
         if (op === 'colocar') {
             const tirado = tirar(inventario, String(corpo.movel?.classe));
@@ -488,8 +500,8 @@ export function abrirBanco(caminho = ':memory:') {
         } else if (op === 'guardar') {
             movel = moveis[acharMovel(moveis, { movelId: corpo.movelId })];
             if (!movel) return null;
-            devolver(movel);
-        } else moveis.forEach(devolver);
+            devolver(inventario, movel);
+        } else for (const m of moveis) devolver(inventario, m);
         return { ...aplicarOperacaoSala(salaId, op, { ...corpo, movel }), movel };
     });
 
@@ -524,7 +536,7 @@ export function abrirBanco(caminho = ':memory:') {
         criarConta, autenticar, obterSessao, encerrarSessao, contaPorNome, perfilDe, buscarContas,
         carregarEstadoConta, salvarEstadoConta, migrarEstadoLocal,
         obterCarteira, salvarCarteira,
-        moverComInventario, entregarCompra, premiar, verInventario, gravarWired,
+        moverComInventario, reformarSala, entregarCompra, premiar, verInventario, gravarWired,
         listarSalas, obterSala, salvarSala, excluirSala, aplicarOperacaoSala,
         listarMercado, inserirOferta, removerOferta,
         lerWiredVar, gravarWiredVar,

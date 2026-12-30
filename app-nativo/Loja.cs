@@ -67,10 +67,14 @@ public partial class Janela
         GuardarMovel.Click += async (_, _) => await Guardar();
         PreviewKeyDown += async (_, e) =>
         {
-            if (motor?.Sala is null || Keyboard.FocusedElement is TextBox or PasswordBox or ListBoxItem && e.Key != Key.Escape) return;
+            if (motor?.Sala is null || sugestoesChat.IsOpen || Keyboard.FocusedElement is TextBox or PasswordBox or ListBoxItem && e.Key != Key.Escape) return;
             if (e.Key == Key.Escape) { FecharJanelaWired(); motor.Colocando = null; Selecionar(null); Alternar(null); }
-            else if (e.Key == Key.R && Keyboard.Modifiers == ModifierKeys.None) { if (!motor.GirarMira()) await Girar(); }
-            else if (e.Key == Key.Delete) await Guardar();
+            else if (Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat && motor.Marcados is null && !marcaCasas &&
+                (motor.Colocando is not null ? e.Key == Key.R : motor.Selecionado != null && e.Key is Key.R or Key.M or Key.Delete))
+            {
+                e.Handled = true;
+                await EditarMovel(e.Key);
+            }
         };
     }
 
@@ -94,7 +98,7 @@ public partial class Janela
 
     void Carteira(JsonElement r)
     {
-        if (r.Campo("carteira") is JsonElement c) Saldo.Text = $"{c.Int("creditos")} créditos, {c.Int("duckets")} duckets, {c.Int("diamantes")} diamantes";
+        if (r.Campo("carteira") is JsonElement c) Saldo.Text = c.Int("ilimitada") == 1 ? "∞ Créditos, duckets e diamantes ilimitados" : $"{c.Int("creditos")} créditos, {c.Int("duckets")} duckets, {c.Int("diamantes")} diamantes";
     }
 
     void LerInventario(JsonElement r)
@@ -189,6 +193,24 @@ public partial class Janela
 
     // ---------- Mexer nos móveis
 
+    internal static Key AtalhoMovel(ModifierKeys teclas) => teclas switch
+    {
+        ModifierKeys.Shift => Key.R,
+        ModifierKeys.Alt => Key.M,
+        ModifierKeys.Control => Key.Delete,
+        _ => Key.None
+    };
+
+    async Task EditarMovel(Key tecla)
+    {
+        switch (tecla)
+        {
+            case Key.R: if (!motor.GirarMira()) await Girar(); break;
+            case Key.M: PegarDaSala(); break;
+            case Key.Delete: await Guardar(); break;
+        }
+    }
+
     void Selecionar(Movel? m)
     {
         if (motor is null) return;
@@ -215,7 +237,7 @@ public partial class Janela
     {
         if (Escolhido?.Info is not Mobilia m || !dono) return;
         await motor.Abrir(m.Classe);   // sem o desenho pronto, o primeiro clique não valeria
-        Alternar(null); motor.Colocando = new(m, null);
+        Alternar(null); Palco.Focus(); motor.Colocando = new(m, null);
         Avisar("Clique na sala para colocar. R gira, Esc cancela.");
     }
 
@@ -231,7 +253,7 @@ public partial class Janela
     void PegarDaSala()
     {
         if (Mexivel() is not Movel m) return;
-        Selecionar(null); motor.Colocando = new(motor.Sala!.Info(m), m);
+        Selecionar(null); Palco.Focus(); motor.Colocando = new(motor.Sala!.Info(m), m);
         Avisar("Clique no lugar novo. R gira, Esc cancela.");
     }
 
@@ -295,10 +317,13 @@ public partial class Janela
 
     async Task RecolherTudo()
     {
-        int n = motor.Sala!.Moveis.Count;
-        if (!dono || n == 0) { Avisar("Não há móveis nesta sala."); return; }
-        if (Dialogo.Show(this, $"Recolher os {n} móveis de \"{motor.Sala.Nome}\" para o inventário?", "Recolher tudo", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        var sala = motor.Sala!;
+        if (!dono) { Avisar("Apenas o dono pode recolher os móveis."); return; }
+        int n = sala.Moveis.Count;
+        if (n == 0) { Avisar("Não há móveis nesta sala."); return; }
+        if (Dialogo.Show(this, $"Recolher os {n} móveis de \"{sala.Nome}\" para o inventário?", "Recolher tudo", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes || motor.Sala != sala) return;
         if (await Mudar(new() { ["op"] = "recolher_tudo", ["inventario"] = true }) is null) return;
+        motor.Colocando = null; Selecionar(null);
         motor.Sala.Moveis.Clear(); motor.Assentar(); Listar();
         DesenharPainelAgentes();
         Avisar("Tudo está no inventário.");

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace HotelAurora;
 
 sealed class Boneco(string nome, string figura, (int X, int Y) casa, int dir = 2)
@@ -44,7 +46,9 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     readonly Dictionary<string, Mobi?> visuais = [];   // nulo enquanto carrega ou se falhou
     readonly Dictionary<object, ((double X, double Y, double Z) De, double Inicio, double Dura, double Curva)> deslizes = [];
     readonly Dictionary<object, (int Dir, double Inicio)> giros = [];
-    List<Peca> cena = [];
+    readonly List<int> ordem = [];
+    List<Peca> pecas = [], anteriores = [];
+    (Imagem Tela, int X, int Y, (double, double)? Ponteiro, int Revisao)? ultimoQuadro;
     List<Parede> paredes = [];
     Imagem fundo = new(1, 1);
     byte[] mascaraParede = new byte[1];
@@ -74,10 +78,27 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     public void Entrar(Sala sala, Boneco eu)
     {
         rolando.Clear();
-        Sala = sala; Selecionado = null; Colocando = null; Bonecos = [eu]; Marcados = null; Area = []; Tremor = default; deslizes.Clear(); giros.Clear(); cena = [];
+        anteriores.Clear(); pecas.Clear(); ordem.Clear();
+        Sala = sala; Selecionado = null; Colocando = null; Bonecos = [eu]; Marcados = null; Area = []; Tremor = default; deslizes.Clear(); giros.Clear();
         PintarSala();
         eu.Caminho = []; eu.De = null; eu.Levantar(); Pousar(eu);
         Centralizar(eu);
+    }
+
+    /// <summary>A mesma sala, com a planta, as cores ou os móveis mudados. Quem estava nela continua onde estava, até no meio de um passo.</summary>
+    public void Trocar(Sala nova)
+    {
+        Sala = nova; Selecionado = null; if (Colocando?.Movel is not null) Colocando = null;
+        foreach (var b in Bonecos)
+        {
+            if (nova.Base(b.Casa.X, b.Casa.Y) is not null) continue;
+            // O piso sumiu debaixo dele: vai para a casa livre mais perto.
+            var livres = from x in Enumerable.Range(0, nova.Largura) from y in Enumerable.Range(0, nova.Fundo)
+                         where nova.Apoio(x, y)?.Base == "std" && !Ocupada(x, y, b)
+                         orderby (x - b.Casa.X) * (x - b.Casa.X) + (y - b.Casa.Y) * (y - b.Casa.Y) select (x, y);
+            b.De = null; b.Caminho = []; b.Casa = livres.FirstOrDefault(nova.Porta);
+        }
+        PintarSala(); Assentar();
     }
 
     /// <summary>Mostra a sala inteira ou, se o boneco ficaria fora da tela, o boneco no centro.</summary>
@@ -162,6 +183,8 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         double paredePx = s.Planta.AlturaParede is double ap ? Math.Max(0, ap) * 32 : ParedePx;
         int x0 = casas.Min(c => (c.X - c.Y) * 32) - 48, y0 = casas.Min(c => (c.X + c.Y) * 16) - maior * 32 - (int)Math.Ceiling(paredePx) - 32;
         var img = new Imagem(casas.Max(c => (c.X - c.Y) * 32) + 48 - x0, casas.Max(c => (c.X + c.Y) * 16) + 32 - y0);
+        Array.Fill(img.P, 0xff000000);
+        ultimoQuadro = null;
         var mask = new byte[img.W * img.H];
         void C(uint cor, params (double, double)[] p) { Chapa(img, x0, y0, cor, p); MarcarChapa(mask, img.W, img.H, x0, y0, 0, p); }
         void CParede(uint cor, byte ladoMask, params (double, double)[] p) { Chapa(img, x0, y0, cor, p); MarcarChapa(mask, img.W, img.H, x0, y0, ladoMask, p); }
@@ -359,7 +382,8 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
 
     Mobi? Visual(string classe)
     {
-        string b = classe.Split('*')[0];
+        int cor = classe.IndexOf('*');
+        string b = cor < 0 ? classe : classe[..cor];
         if (!pedidos.ContainsKey(b)) pedidos[b] = Pedir(b);
         return visuais[b];
     }
@@ -370,7 +394,7 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     /// <summary>O mesmo desenho, se já chegou; quem chama não quer esperar.</summary>
     public Mobi? Pronto(string classe) => Visual(classe);
 
-    public static int Cor(string classe) => classe.Split('*') is [_, var c, ..] && int.TryParse(c, out int n) ? n : 0;
+    public static int Cor(string classe) => classe.Contains('*') && classe.Split('*') is [_, var c, ..] && int.TryParse(c, out int n) ? n : 0;
 
     // Tapetes ficam um pouco para trás e móveis grandes um pouco para a frente, para não brigarem com os vizinhos.
     double ProfMovel(Movel m, double x, double y, double z) => ProfMovel(Sala!.Info(m), x, y, z);
@@ -486,28 +510,69 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
             lista.Add(new(quadros[q].Imagem, R(x) - 32 + quadros[q].X, R(y) + quadros[q].Y, prof + .1, 255, true, true, null, null));
     }
 
-    /// <summary>Monta a cena em "tela", que mostra o mundo sem ampliação a partir de (x0, y0).</summary>
-    public void Desenhar(Imagem tela, int x0, int y0)
+    // Inclui o lugar antigo para apagar o rastro e o novo para refazer as sobreposições.
+    void RecortarMudancas(Imagem tela, int x0, int y0, (double X, double Y)? ponteiro)
     {
-        Array.Fill(tela.P, 0xff000000);
-        tela.Desenhar(fundo, fundoX - x0, fundoY - y0);
-        var lista = new List<Peca>();
+        int x = tela.W, y = tela.H, fimX = 0, fimY = 0;
+        void Incluir(Peca p)
+        {
+            x = Math.Min(x, p.X - x0); y = Math.Min(y, p.Y - y0);
+            fimX = Math.Max(fimX, p.X - x0 + p.Imagem.W);
+            fimY = Math.Max(fimY, p.Y - y0 + p.Imagem.H);
+        }
+        for (int i = 0; i < pecas.Count; i++)
+            if (pecas[i] != anteriores[i]) { Incluir(pecas[i]); Incluir(anteriores[i]); }
+        // O objeto sob o mouse pode mudar o destaque de várias casas fora do recorte.
+        if (ponteiro is { } p && p.X - x0 >= x && p.X - x0 < fimX && p.Y - y0 >= y && p.Y - y0 < fimY) return;
+        x = Math.Max(0, x); y = Math.Max(0, y);
+        fimX = Math.Min(tela.W, fimX); fimY = Math.Min(tela.H, fimY);
+        tela.Recorte = x < fimX && y < fimY ? new(x, y, fimX - x, fimY - y) : default;
+    }
+
+    /// <summary>Monta a cena em "tela", que mostra o mundo sem ampliação a partir de (x0, y0).</summary>
+    public bool Desenhar(Imagem tela, int x0, int y0, bool filtrar = false)
+    {
+        var lista = pecas;
+        lista.Clear();
         Mirar();
         foreach (var m in Sala!.Moveis) if (m != Colocando?.Movel) Juntar(lista, m);
         if (Colocando?.Alvo is Movel alvo) Juntar(lista, alvo, Colocando.Valido ? 180u : 80u);
         foreach (var a in Bonecos) Juntar(lista, a);
-        cena = [.. lista.OrderBy(p => p.Prof)];
-        bool marcou = false;
-        foreach (var p in cena)
+        // Compare antes de ordenar. O filtro do cinema altera os pixels da própria tela.
+        (double, double)? ponteiro = Mouse is { } pMouse ? ParaMundo(pMouse.X, pMouse.Y) : null;
+        var quadro = (tela, x0, y0, ponteiro, Sala.Revisao);
+        bool reutilizar = !filtrar && Colocando is null && Area.Count == 0;
+        bool iguais = CollectionsMarshal.AsSpan(lista).SequenceEqual(CollectionsMarshal.AsSpan(anteriores));
+        tela.Recorte = new(0, 0, tela.W, tela.H);
+        if (reutilizar && ultimoQuadro == quadro)
         {
+            if (iguais) return false;
+            if (lista.Count == anteriores.Count) RecortarMudancas(tela, x0, y0, ponteiro);
+        }
+        ultimoQuadro = reutilizar ? quadro : null;
+        if (!iguais)
+        {
+            (pecas, anteriores) = (anteriores, pecas);
+            if (ordem.Count != anteriores.Count)
+            {
+                ordem.Clear();
+                for (int i = 0; i < anteriores.Count; i++) ordem.Add(i);
+            }
+            // O índice desempata camadas na mesma profundidade, inclusive na seleção pelo mouse.
+            ordem.Sort((a, b) => (anteriores[a].Prof, a).CompareTo((anteriores[b].Prof, b)));
+        }
+        if (tela.Recorte.IsEmpty) return false;
+        tela.CopiarFundo(fundo, fundoX - x0, fundoY - y0);
+        bool marcou = false;
+        foreach (int indice in ordem)
+        {
+            var p = anteriores[indice];
             // A casa marcada fica sobre o piso e os quadros da parede, atrás do resto.
             if (!marcou && p.Prof >= -5e5) { Marcar(tela, x0, y0); marcou = true; }
-            if (p.Movel?.Lado is string lado)
-                tela.DesenharRecortado(p.Imagem, p.X - x0, p.Y - y0, mascaraParede, fundo.W, fundo.H, p.X - fundoX, p.Y - fundoY, lado == "e" ? (byte)1 : (byte)2, p.Alfa, p.Soma);
-            else
-                tela.Desenhar(p.Imagem, p.X - x0, p.Y - y0, false, p.Alfa, p.Soma);
+            tela.Desenhar(p.Imagem, p.X - x0, p.Y - y0, false, p.Alfa, p.Soma);
         }
         if (!marcou) Marcar(tela, x0, y0);
+        return true;
     }
 
     /// <summary>O quarto inteiro e só ele: sem bonecos, sem a casa marcada e sem depender da câmera. Nulo se a sala trocou enquanto os móveis carregavam.</summary>
@@ -622,11 +687,10 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     public Peca? AlvoEm(double px, double py)
     {
         var (mx, my) = ParaMundo(px, py);
-        for (int i = cena.Count - 1; i >= 0; i--)
+        for (int i = ordem.Count - 1; i >= 0; i--)
         {
-            var p = cena[i]; int x = (int)Math.Floor(mx - p.X), y = (int)Math.Floor(my - p.Y);
+            var p = anteriores[ordem[i]]; int x = (int)Math.Floor(mx - p.X), y = (int)Math.Floor(my - p.Y);
             if (p.Furado || x < 0 || y < 0 || x >= p.Imagem.W || y >= p.Imagem.H) continue;
-            if (p.Movel?.Lado is string lado && MascaraParedeEm((int)Math.Floor(mx), (int)Math.Floor(my)) != (lado == "e" ? 1 : 2)) continue;
             if (p.Imagem.P[y * p.Imagem.W + x] >> 24 > 40) return p;
         }
         return null;

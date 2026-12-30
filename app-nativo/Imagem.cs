@@ -13,6 +13,7 @@ sealed class Imagem(int w, int h)
 {
     public readonly int W = Math.Max(1, w), H = Math.Max(1, h);
     public readonly uint[] P = new uint[Math.Max(1, w) * Math.Max(1, h)];
+    public System.Windows.Int32Rect Recorte = new(0, 0, Math.Max(1, w), Math.Max(1, h));
 
     public static Imagem DePng(byte[] png)
     {
@@ -54,10 +55,25 @@ sealed class Imagem(int w, int h)
         return r;
     }
 
+    /// <summary>O fundo da sala já é opaco. Só as margens da câmera precisam de preto.</summary>
+    public void CopiarFundo(Imagem fundo, int x, int y)
+    {
+        int esquerda = Math.Max(Recorte.X, x), direita = Math.Min(Recorte.X + Recorte.Width, x + fundo.W);
+        for (int j = Recorte.Y; j < Recorte.Y + Recorte.Height; j++)
+        {
+            var linha = P.AsSpan(j * W + Recorte.X, Recorte.Width);
+            if (direita - esquerda != linha.Length || j < y || j >= y + fundo.H) linha.Fill(0xff000000);
+            if (direita > esquerda && j >= y && j < y + fundo.H)
+                fundo.P.AsSpan((j - y) * fundo.W + esquerda - x, direita - esquerda).CopyTo(linha[(esquerda - Recorte.X)..]);
+        }
+    }
+
     /// <summary>Copia a fonte com o canto em (x, y). "soma" é a luz dos móveis que brilham.</summary>
     public void Desenhar(Imagem f, int x, int y, bool virar = false, uint alfa = 255, bool soma = false)
     {
-        int x0 = Math.Max(0, -x), x1 = Math.Min(f.W, W - x), y0 = Math.Max(0, -y), y1 = Math.Min(f.H, H - y);
+        int x0 = Math.Max(0, Recorte.X - x), x1 = Math.Min(f.W, Recorte.X + Recorte.Width - x);
+        if (x0 >= x1 || alfa == 0) return;
+        int y0 = Math.Max(0, Recorte.Y - y), y1 = Math.Min(f.H, Recorte.Y + Recorte.Height - y);
         for (int j = y0; j < y1; j++)
         {
             int d = (y + j) * W + x + x0, linha = j * f.W;
@@ -76,10 +92,11 @@ sealed class Imagem(int w, int h)
     public void DesenharRecortado(Imagem f, int x, int y, byte[] mascara, int mw, int mh, int ox, int oy, byte valor, uint alfa = 255, bool soma = false)
     {
         if (alfa == 0) return;
-        int x0 = Math.Max(0, Math.Max(-x, -ox));
-        int x1 = Math.Min(f.W, Math.Min(W - x, mw - ox));
-        int y0 = Math.Max(0, Math.Max(-y, -oy));
-        int y1 = Math.Min(f.H, Math.Min(H - y, mh - oy));
+        int x0 = Math.Max(0, Math.Max(Recorte.X - x, -ox));
+        int x1 = Math.Min(f.W, Math.Min(Recorte.X + Recorte.Width - x, mw - ox));
+        if (x0 >= x1) return;
+        int y0 = Math.Max(0, Math.Max(Recorte.Y - y, -oy));
+        int y1 = Math.Min(f.H, Math.Min(Recorte.Y + Recorte.Height - y, mh - oy));
         for (int j = y0; j < y1; j++)
         {
             int d = (y + j) * W + x + x0, linha = j * f.W, m = (oy + j) * mw + ox + x0;
@@ -98,9 +115,9 @@ sealed class Imagem(int w, int h)
     /// <summary>Linha horizontal; a cor já vem multiplicada pela transparência.</summary>
     public void Faixa(int x, int y, int largura, uint cor)
     {
-        if (y < 0 || y >= H) return;
+        if (y < Recorte.Y || y >= Recorte.Y + Recorte.Height) return;
         uint a = cor >> 24;
-        for (int i = Math.Max(0, x), fim = Math.Min(W, x + largura); i < fim; i++)
+        for (int i = Math.Max(Recorte.X, x), fim = Math.Min(Recorte.X + Recorte.Width, x + largura); i < fim; i++)
             P[y * W + i] = a == 255 ? cor : cor + Vezes(P[y * W + i], 255 - a);
     }
 

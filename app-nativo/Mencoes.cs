@@ -8,18 +8,42 @@ using System.Windows.Media;
 
 namespace HotelAurora;
 
-/// <summary>Ao digitar @ no chat, aparecem os agentes do quarto para escolher.</summary>
+/// <summary>Sugestões de comandos e menções no chat.</summary>
 partial class Janela
 {
+    readonly Popup sugestoesChat = new() { Placement = PlacementMode.Top, AllowsTransparency = true };
+
+    internal static IEnumerable<(string Nome, string Dica)> SugerirComandos(string texto)
+    {
+        if (!texto.StartsWith(':') || texto.Any(char.IsWhiteSpace)) yield break;
+        string prefixo = Simples(texto);
+        if (Atalhos.ContainsKey(prefixo) || ComandoSala(prefixo) != null || Agente.IsMatch(prefixo) ||
+            prefixo is ":sussurrar" or ":whisper" or ":gritar" or ":shout" or ":parar" or ":forcar") yield break;
+        bool Combina(string nome) => nome.StartsWith(prefixo, StringComparison.Ordinal);
+        foreach (var c in ComandosSala)
+            if (c.Nomes.FirstOrDefault(Combina) is string nome) yield return (nome, c.Dica);
+        foreach (var (nome, gesto) in Atalhos)
+            if (Combina(nome)) yield return (nome, gesto == "Dançar" ? "Dançar (0 a 4)" : gesto);
+        foreach (var (nome, dica) in new[] {
+            (":sussurrar", "Nome e mensagem"), (":whisper", "Nome e mensagem"),
+            (":gritar", "Gritar mensagem"), (":shout", "Gritar mensagem"),
+            (":parar", "Parar agentes"), (":forcar", "Mandar já a um agente ocupado"), (":claude", "Pedir ao Claude"), (":codex", "Pedir ao Codex"),
+            (":antigravity", "Pedir ao Antigravity"), (":muse", "Pedir ao Muse") })
+            if (Combina(nome)) yield return (nome, dica);
+    }
+
     void LigarMencoes()
     {
         var lista = new ListBox { MinWidth = 180, MaxHeight = 200, BorderThickness = new(0), FontSize = 13, Focusable = false };
-        System.Windows.Automation.AutomationProperties.SetName(lista, "Agentes para chamar");
-        var aba = new Popup
+        var aba = sugestoesChat;
+        aba.PlacementTarget = Fala;
+        aba.Child = new Border { Background = CorHex("#ffffff"), BorderBrush = CorHex("#14232a"), BorderThickness = new(2), CornerRadius = new(6), Padding = new(2), Child = lista };
+        void Adicionar(string valor, string descricao)
         {
-            PlacementTarget = Fala, Placement = PlacementMode.Top, AllowsTransparency = true,
-            Child = new Border { Background = CorHex("#ffffff"), BorderBrush = CorHex("#14232a"), BorderThickness = new(2), CornerRadius = new(6), Padding = new(2), Child = lista },
-        };
+            var item = new ListBoxItem { Tag = valor, Content = descricao, Padding = new(8, 4, 8, 4), Focusable = false };
+            item.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; Escolher(item); };
+            lista.Items.Add(item);
+        }
         Match Termo() => Regex.Match(Fala.Text[..Fala.CaretIndex], @"(?<![\w@.])@([\p{L}\p{N}_-]*)$");
 
         void Atualizar()
@@ -37,26 +61,28 @@ partial class Janela
                 if (t == "todos" || achados.Any(a => string.Equals(a.Apelido, t, StringComparison.OrdinalIgnoreCase))) { achados = []; sugerirTodos = false; }
             }
             lista.Items.Clear();
-            if (sugerirTodos)
-            {
-                var item = new ListBoxItem { Tag = "todos", Content = "@todos (todos os agentes)", Padding = new(8, 4, 8, 4), Focusable = false };
-                item.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; Escolher(item); };
-                lista.Items.Add(item);
-            }
+            if (sugerirTodos) Adicionar("@todos", "@todos (todos os agentes)");
             foreach (var a in achados)
+                Adicionar($"@{a.Apelido}", string.IsNullOrWhiteSpace(a.Cargo) ? $"@{a.Apelido}" : $"@{a.Apelido}, {a.Cargo.Trim()}");
+            bool comandos = !termo.Success && Fala.Text.StartsWith(':');
+            if (comandos && motor?.Sala != null)
             {
-                var item = new ListBoxItem { Tag = a.Apelido, Content = string.IsNullOrWhiteSpace(a.Cargo) ? $"@{a.Apelido}" : $"@{a.Apelido}, {a.Cargo.Trim()}", Padding = new(8, 4, 8, 4), Focusable = false };
-                item.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; Escolher(item); };
-                lista.Items.Add(item);
+                foreach (var (nome, dica) in SugerirComandos(Fala.Text))
+                    Adicionar(nome, $"{nome}   —   {dica}");
             }
+            System.Windows.Automation.AutomationProperties.SetName(lista, comandos ? "Comandos do chat" : "Agentes para chamar");
             lista.SelectedIndex = lista.Items.Count > 0 ? 0 : -1;
+            if (lista.HasItems) lista.ScrollIntoView(lista.SelectedItem);
             aba.IsOpen = lista.Items.Count > 0;
         }
 
         void Escolher(ListBoxItem? item)
         {
-            if (item is null || Termo() is not { Success: true } termo) return;
-            int fim = Fala.CaretIndex; string inicio = Fala.Text[..termo.Index] + $"@{item.Tag} ";
+            if (item?.Tag is not string valor) return;
+            var termo = Termo();
+            if (!valor.StartsWith(':') && !termo.Success) return;
+            int fim = termo.Success ? Fala.CaretIndex : Fala.Text.Length;
+            string inicio = Fala.Text[..termo.Index] + valor + " ";
             Fala.Text = inicio + Fala.Text[fim..].TrimStart();
             Fala.CaretIndex = inicio.Length;
             Fala.Focus();
@@ -69,7 +95,11 @@ partial class Janela
         {
             if (!aba.IsOpen) return;
             int n = lista.Items.Count;
-            if (e.Key is Key.Down or Key.Up) lista.SelectedIndex = (lista.SelectedIndex + (e.Key == Key.Down ? 1 : n - 1)) % n;
+            if (e.Key is Key.Down or Key.Up)
+            {
+                lista.SelectedIndex = (lista.SelectedIndex + (e.Key == Key.Down ? 1 : n - 1)) % n;
+                lista.ScrollIntoView(lista.SelectedItem);
+            }
             else if (e.Key is Key.Enter or Key.Tab) Escolher(lista.SelectedItem as ListBoxItem);
             else if (e.Key == Key.Escape) aba.IsOpen = false;
             else return;

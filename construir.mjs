@@ -5,14 +5,14 @@ import { Sala, PLANTAS } from './app-nativo/regras/motor/sala.js';
 import { validarPlanta } from './app-nativo/regras/motor/planta.js';
 import { simples } from './app-nativo/regras/motor/navegador.js';
 import { ehWired, pecaDe } from './app-nativo/regras/motor/wired.js';
-import { comprarItem, hcAtivo, precoDe } from './app-nativo/regras/motor/economia.js';
+import { comprarItem } from './app-nativo/regras/motor/economia.js';
 import { ehVendido } from './app-nativo/regras/motor/loja.js';
 
 const MAX_ACOES = 200, MAX_LISTA = 200, POR_BUSCA = 25, MAX_ALVOS = 5;
 const PAREDE = 115, ALTURA_PORTA = 84;   // os mesmos pixels do motor
 
-class Recusa extends Error {}
-const recusar = texto => { throw new Recusa(texto); };
+export class Recusa extends Error {}
+export const recusar = texto => { throw new Recusa(texto); };
 
 // ---------- O bloco na resposta. Sem o fecho, a resposta foi cortada: o JSON não fecha e o agente é avisado.
 
@@ -35,20 +35,21 @@ Ações:
 - {"op":"buscar","texto":"palavras","de":0}: procura no catálogo pelo nome, descrição, classe ou linha. Use sempre antes de colocar: a "classe" tem de existir. "de" pula resultados.
 - {"op":"colocar","classe":"...","x":4,"y":3,"dir":2,"estado":0,"apelido":"sofa1"}: põe um móvel de chão. "apelido" é opcional e serve de "id" nas ações seguintes do mesmo bloco.
 - {"op":"colocar","classe":"...","parede":"d","casa":5,"altura":60}: item de parede. Parede "e" é a da esquerda (casa = y); "d" é a do fundo (casa = x). Altura em pixels, de 0 a 115.
-- {"op":"mover","id":"...","x":5,"y":3,"dir":4}: muda de lugar ou gira (na parede: parede, casa, altura).
+- {"op":"mover","id":"...","x":5,"y":3,"dir":4}: muda de lugar ou gira (na parede: parede, casa, altura). O que está em cima de uma mesa vai junto com ela: mova só a mesa.
 - {"op":"estado","id":"...","estado":1}: liga, desliga, abre ou troca a aparência.
 - {"op":"guardar","id":"..."}: devolve o móvel ao inventário do dono; "id":"tudo" recolhe o quarto inteiro.
 - {"op":"sala","nome":"...","desc":"...","piso":"#rrggbb","xadrez":false,"parede":"#rrggbb","trama":false}: só o que quiser mudar.
 - {"op":"planta","planta":"modelo_a"} ou {"op":"planta","planta":{"porta":[0,3],"mapa":["x0000","x0000"]}}: troca o piso. Cada linha é um y e cada letra um x: x é vazio, 0-9 e a-w são a altura. Até 32x32. O que não couber vai para o inventário.
-- {"op":"configurar","id":"...","wired":{"campo":valor},"alvos":["id"],"alvos2":["id"]}: configura uma caixa WIRED. Os campos aparecem na busca. Empilhe na mesma casa um gatilho (wf_trg_), condições (wf_cnd_) e efeitos (wf_act_). Se as caixas não existem no quarto, busque, coloque e configure você. Por enquanto o WIRED só dispara na versão web do hotel, não no app: ao terminar, avise a pessoa.
+- {"op":"configurar","id":"...","wired":{"campo":valor},"alvos":["id"],"alvos2":["id"]}: configura uma caixa WIRED. Os campos aparecem na busca. Empilhe na mesma casa um gatilho (wf_trg_), condições (wf_cnd_) e efeitos (wf_act_). Se as caixas não existem no quarto, busque, coloque e configure você. Um gatilho que usa alvos não dispara sem eles.
 Regras:
 - x cresce para a direita e para baixo na tela; y cresce para a esquerda e para baixo. x e y são o canto de menor x e y do móvel. Tamanho 2x1 ocupa 2 em x e 1 em y com dir 0 ou 4, e o contrário com dir 2 ou 6.
 - dir é para onde o móvel olha: 0 = -y, 2 = +x, 4 = +y, 6 = -x. Encostado na parede "d" (y menor) use 4; na parede "e" (x menor) use 2.
+- Computador fica em cima de uma mesa, nunca no chão: ponha a mesa, o computador na mesma casa e a cadeira na casa para onde o computador olha, virada para ele. Exemplo: mesa e computador em 8,12 com o computador em dir 2, cadeira em 9,12 com dir 6.
 - Só se empilha sobre móvel que aceita. Deixe livre a frente da porta e um caminho de pelo menos uma casa até cada assento.
 - Pense no espaço antes de colocar. Divida o quarto em ambientes usando o mapa e as áreas livres. Para cada móvel, faça a conta das casas: em x,y com tamanho 3x1 e dir 0, ele ocupa de x a x+2. Encoste os móveis altos nas paredes, vire os assentos para a mesa ou para o centro do ambiente, centralize os tapetes e deixe os ambientes proporcionais ao quarto.
 - Você anda até cada móvel para mexer nele, um por vez. Escreva as ações na ordem de quem arruma: primeiro tapetes, depois móveis grandes, depois o que vai em cima, um ambiente de cada vez.
 - Depois de cada bloco, confira o mapa e os avisos, e conserte o que ficou torto antes de encerrar.
-- O móvel sai do inventário do dono; o que faltar é comprado com as moedas dele. Gaste só o necessário e não guarde nem mude o que não foi pedido.`;
+- O móvel sai do inventário do dono; o que faltar é comprado automaticamente com saldo ilimitado. Não guarde nem mude o que não foi pedido.`;
 
 const curto = id => String(id ?? '').slice(0, 8);
 const tamanho = i => `${i.x}x${i.y}`;
@@ -81,12 +82,28 @@ function areasLivres(sala) {
     return achadas;
 }
 
+// Os mesmos nomes de EhComputador, em app-nativo/EstacaoTrabalho.cs.
+const ehComputador = i => !i.parede && (/computador|laptop|notebook|desktop|monitor|terminal|maquina de escrever|imac|\bpc\b/.test(simples(i.nome)) || /(^|_)(computer|comp|laptop|notebook|desktop|monitor|terminal|pc|imac|macintosh|typewriter|typing|workstation|screen_pc|flatscreen_pc)(_|$|\d)/i.test(i.classe));
+
+// O que falta para alguém usar o computador, ou null.
+function faltaNoComputador(sala, m) {
+    const mesa = sala.em(m.x, m.y, m).findLast(o => o.z < m.z), f = FRENTE[m.dir];
+    if (m.z <= sala.base(m.x, m.y) + .05 || !mesa || sala.info(mesa).pisa) return 'está no chão; ponha em cima de uma mesa';
+    if (!f) return null;
+    let [x, y] = [m.x + f[0], m.y + f[1]];
+    while (sala.em(x, y).includes(mesa)) { x += f[0]; y += f[1]; }
+    const a = sala.apoio(x, y);
+    return a?.base === 'sit' && a.movel.dir === (m.dir + 4) % 8 ? null : `olha para ${x},${y}, e ali falta uma cadeira virada para ele (dir ${(m.dir + 4) % 8})`;
+}
+
 // O que uma pessoa notaria ao entrar no quarto.
 function avisosDe(sala, moveis) {
     const [px, py] = sala.porta, chega = (x, y) => x === px && y === py || sala.caminho(sala.porta, [x, y]).length > 0, avisos = [];
     if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => sala.apoio(px + a, py + b)?.base === 'std')) avisos.push('a frente da porta está bloqueada');
     for (const m of moveis) {
         const i = sala.info(m), nome = `"${i.nome}" (${curto(m.idMobi)})`;
+        const falta = !m.lado && ehComputador(i) && faltaNoComputador(sala, m);
+        if (falta) avisos.push(`${nome} ${falta}`);
         if (m.lado || !i.senta && !i.deita) continue;
         const lugares = sala.lugares(m);
         if (!lugares.length) avisos.push(`${nome} está coberto e ninguém consegue usar`);
@@ -97,7 +114,7 @@ function avisosDe(sala, moveis) {
     return avisos;
 }
 
-function descreverSala(dados, carteira, catalogo) {
+function descreverSala(dados, catalogo) {
     const sala = new Sala(dados, catalogo), l = dados.moveis.filter(m => catalogo.has(m.classe)), letras = new Map(l.map((m, i) => [m, LETRAS[i % LETRAS.length]]));
     const letra = (x, y) => sala.base(x, y) === null ? 'x' : x === sala.porta[0] && y === sala.porta[1] ? 'P' : letras.get(sala.em(x, y).at(-1)) ?? String(sala.base(x, y));
     sala.congelarIndice();
@@ -114,7 +131,7 @@ function descreverSala(dados, carteira, catalogo) {
         `Móveis (${l.length}): letra id classe "nome" lugar`, ...linhas,
         // shortcut: quarto com mais de 200 móveis mostra só os primeiros; criar uma ação de listar por área se fizer falta.
         ...(l.length > MAX_LISTA ? [`… e mais ${l.length - MAX_LISTA} que não aparecem aqui.`] : []),
-        `Moedas do dono: ${carteira.creditos} créditos, ${carteira.duckets} duckets, ${carteira.diamantes} diamantes.`,
+        'Créditos, duckets e diamantes ilimitados para todos. Não peça reposição de saldo.',
     ].join('\n');
 }
 
@@ -149,7 +166,7 @@ function conferirCampo(c, v) {
     }[c.t]();
     return certo ? v : recusar(`valor errado em ${descreverCampo(c)}`);
 }
-const ehCor = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+export const ehCor = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
 // ---------- Catálogo
 
@@ -168,9 +185,9 @@ function buscar(catalogo, { texto, de = 0 }) {
 }
 
 function descreverMovel(i, desenho, inventario) {
-    const p = precoDe(i), peca = pecaDe(i.classe);
+    const peca = pecaDe(i.classe);
     const jeito = [i.parede && 'de parede', i.senta && 'senta', i.deita && 'deita', i.pisa && 'pisa em cima', i.empilha && 'aceita coisas em cima', i.cat === 'teleport' && 'vem em par'].filter(Boolean).join(', ');
-    return `${i.classe} | ${i.nome} | ${i.cat} | ${i.parede ? '' : `${tamanho(i)} altura ${i.altura} | dir ${desenho.dirs.join('/')} | `}estados ${desenho.estados.slice(0, 12).join('/')} | ${jeito || 'fechado'} | ${p.valor} ${p.moeda}${p.diamantes ? ` + ${p.diamantes} diamantes` : ''}${inventario[i.classe] ? ` | tem ${inventario[i.classe].n} no inventário` : ''}`
+    return `${i.classe} | ${i.nome} | ${i.cat} | ${i.parede ? '' : `${tamanho(i)} altura ${i.altura} | dir ${desenho.dirs.join('/')} | `}estados ${desenho.estados.slice(0, 12).join('/')} | ${jeito || 'fechado'}${inventario[i.classe] ? ` | tem ${inventario[i.classe].n} no inventário` : ''}`
         + (peca ? `\n    campos: ${camposDe(peca).map(descreverCampo).join('; ') || 'nenhum'}${peca.mobis || peca.dono ? '; usa alvos' : ''}${peca.mobis2 ? '; usa alvos2' : ''}` : '');
 }
 
@@ -191,12 +208,25 @@ function motivo(sala, info, x, y, dir, menos, ocupada) {
     return 'o piso ali tem alturas diferentes ou a pilha ficou alta demais';
 }
 
-function lugarNoChao(sala, info, a, desenho, ocupada, atual) {
+function lugarNoChao(sala, info, a, desenho, ocupada, atual, menos = atual) {
     const x = inteiro(a.x ?? atual?.x, 'x'), y = inteiro(a.y ?? atual?.y, 'y'), { dirs } = desenho;
-    const dir = a.dir ?? atual?.dir ?? (dirs.includes(2) ? 2 : dirs[0]);
+    // Quem só tem um lado fica nele: recusar por isso deixaria o resto do bloco sem a mesa.
+    const dir = dirs.length === 1 ? dirs[0] : a.dir ?? atual?.dir ?? (dirs.includes(2) ? 2 : dirs[0]);
     if (dir !== atual?.dir && !dirs.includes(dir)) recusar(`este móvel só tem as direções ${dirs.join(', ')}`);
-    const z = sala.encaixe(info, x, y, dir, atual, ocupada);
-    return z === null ? recusar(`não cabe em ${x},${y}: ${motivo(sala, info, x, y, dir, atual, ocupada)}`) : { x, y, z, dir };
+    const z = sala.encaixe(info, x, y, dir, menos, ocupada);
+    return z === null ? recusar(`não cabe em ${x},${y}: ${motivo(sala, info, x, y, dir, menos, ocupada)}`) : { x, y, z, dir };
+}
+
+// O que está em cima do móvel e o lugar de cada um depois que ele muda. Null se algo ficaria de fora ou se é um piso, como o tapete.
+function levarJunto(sala, m, lugar) {
+    const info = sala.info(m), dentro = (o, x, y, base) => sala.casas(sala.info(o), x, y, o.dir).every(c => base.some(b => b[0] === c[0] && b[1] === c[1]));
+    if (info.pisa) return sala.emCima(m) ? null : [];
+    const casas = sala.casas(info, m.x, m.y, m.dir), novas = sala.casas(info, lugar.x, lugar.y, lugar.dir), virou = (lugar.dir - m.dir) % 4 !== 0;
+    const cima = [...new Set(casas.flatMap(c => { const l = sala.em(...c); return l.slice(l.indexOf(m) + 1); }))].map(o => {
+        const dx = o.x - m.x, dy = o.y - m.y;
+        return { o, lugar: { x: lugar.x + (virou ? dy : dx), y: lugar.y + (virou ? dx : dy), z: o.z - m.z + lugar.z, dir: o.dir } };
+    });
+    return cima.every(({ o, lugar: l }) => dentro(o, o.x, o.y, casas) && dentro(o, l.x, l.y, novas)) ? cima : null;
 }
 
 function lugarNaParede(sala, a, atual) {
@@ -206,6 +236,31 @@ function lugarNaParede(sala, a, atual) {
     const piso = sala.base(trecho.x, trecho.y) * 32, altura = a.altura ?? (atual ? atual.alt - piso : trecho.porta ? 95 : 60);
     if (!Number.isFinite(altura) || altura < (trecho.porta ? ALTURA_PORTA : 0) || altura > PAREDE) recusar(`"altura" vai de ${trecho.porta ? ALTURA_PORTA : 0} a ${PAREDE} nessa casa`);
     return { lado, linha: lado === 'e' ? trecho.x : trecho.y, pos: casa, alt: piso + altura, dir: lado === 'e' ? 2 : 4 };
+}
+
+// ---------- Troca de planta: também serve ao editor de quarto do app
+
+export function lerPlanta(p) {
+    if (typeof p === 'string') return Object.hasOwn(PLANTAS, p) ? p : recusar(`planta desconhecida; as prontas são ${Object.keys(PLANTAS).join(', ')}`);
+    const v = validarPlanta(p);
+    if (!v.ok) recusar(v.erro);
+    if (!p.porta.every(Number.isInteger)) recusar('a porta é [x, y]');
+    return { porta: [p.porta[0], p.porta[1]], mapa: p.mapa, ...([0, 2, 4, 6].includes(p.dirEntrada) && { dirEntrada: p.dirEntrada }), ...(p.alturaParede >= 0 && p.alturaParede <= 10 && { alturaParede: +p.alturaParede }) };
+}
+
+// Baú e presente levam coisas dentro, que o inventário não guarda.
+export const vazio = (m, catalogo) => m.presente || m.bau?.itens?.length || Object.values(m.bau?.moedas ?? {}).some(n => n > 0) ? recusar(`"${catalogo.get(m.classe)?.nome ?? m.classe}" tem coisas dentro; o dono precisa esvaziar antes`) : m;
+
+// Que móveis cabem na planta nova e quais voltam para o inventário. De baixo para cima: cada um assenta sobre os que já ficaram.
+export function trocarPlanta(dados, planta, catalogo, ocupada = () => false) {
+    const ficam = [], saem = [], sala = new Sala({ ...dados, planta, moveis: ficam }, catalogo), paredes = sala.paredes();
+    for (const m of (dados.moveis ?? []).toSorted((p, q) => (p.z ?? 0) - (q.z ?? 0))) {
+        if (!catalogo.has(m.classe)) { ficam.push(m); continue; }
+        const trecho = m.lado && paredes.find(p => p.lado === m.lado && (m.lado === 'e' ? p.y : p.x) === Math.round(m.pos));
+        const z = m.lado ? null : sala.encaixe(catalogo.get(m.classe), m.x, m.y, m.dir, m, ocupada);
+        if (z !== null) ficam.push({ ...m, z }); else if (trecho) ficam.push({ ...m, linha: m.lado === 'e' ? trecho.x : trecho.y }); else saem.push(vazio(m, catalogo));
+    }
+    return { ficam, saem };
 }
 
 // ---------- As ações
@@ -218,7 +273,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
     if (!donoDaqui()) return { contexto: 'Você não pode mudar os móveis nem as configurações deste quarto: ele não é um quarto da pessoa que fala com você. Se ela pedir para construir, diga que precisa cadastrar você em um quarto dela.', fala: semBloco(resposta ?? '') };
     const ler = () => { const { dados } = db.obterSala(salaId); dados.moveis ??= []; return dados; };
     const gravar = dados => db.salvarSala(conta.id, conta.nome, dados);
-    const verSala = () => descreverSala(ler(), db.obterCarteira(conta.id), catalogo);
+    const verSala = () => descreverSala(ler(), catalogo);
     // Quarto antigo pode ter móvel sem número, e é por ele que o agente os chama.
     const antes = ler();
     if (antes.moveis.some(m => !m.idMobi)) { for (const m of antes.moveis) m.idMobi ??= crypto.randomUUID(); gravar(antes); }
@@ -230,7 +285,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
     if (!acoes) return { fala };
     if (!obra && acoes.length > MAX_ACOES) return { fala, retorno: `São no máximo ${MAX_ACOES} ações por bloco. Nada foi feito. Divida em blocos menores.` };
 
-    const apelidos = new Map(obra?.apelidos), gastos = { ...obra?.gastos }, linhas = [...obra?.linhas ?? []], desenhos = new Map(), eventos = [];
+    const apelidos = new Map(obra?.apelidos), linhas = [...obra?.linhas ?? []], desenhos = new Map(), eventos = [];
     let mexeu = !!obra?.mexeu, reforma = false, inventario;
     const verDesenhos = classes => Promise.all(classes.map(async c => desenhos.has(c) || desenhos.set(c, await desenho(c))));
     const achar = (dados, id) => {
@@ -239,19 +294,15 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
         return quase.length === 1 ? quase[0] : recusar(`não achei o móvel "${id}" no quarto`);
     };
     const estadoCerto = (classe, estado) => desenhos.get(classe)?.estados.includes(estado) ? estado : recusar(`os estados deste móvel são ${desenhos.get(classe)?.estados.join(', ') ?? 'desconhecidos'}`);
-    // Baú e presente levam coisas dentro, que o inventário não guarda.
-    const vazio = m => m.presente || m.bau?.itens?.length || Object.values(m.bau?.moedas ?? {}).some(n => n > 0) ? recusar(`"${catalogo.get(m.classe).nome}" tem coisas dentro; só o dono pode guardar`) : m;
     const livre = (sala, m) => sala.emCima(m) ? recusar('tire primeiro o que está em cima') : m;
     // Sem evento, quem está na sala recebe ela inteira de novo.
     const mexer = (r, evento) => { mexeu = true; if (evento) eventos.push(evento); else reforma = true; if (r.inventario) inventario = r.inventario; return r; };
 
     function comprar(info) {
-        const c = db.obterCarteira(conta.id), r = comprarItem(c, info, 1, { ehHc: hcAtivo(c) });
+        const c = db.obterCarteira(conta.id), r = comprarItem(c, info);
         if (!r.ok) recusar(r.erro);
         c.itens[info.classe] = (c.itens[info.classe] ?? 0) + 1;
         ({ inventario } = db.entregarCompra(conta.id, c, info.classe, 1, info.cat === 'teleport'));
-        gastos[r.custo.moeda] = (gastos[r.custo.moeda] ?? 0) + r.custo.valor;
-        if (r.custo.diamantes) gastos.diamantes = (gastos.diamantes ?? 0) + r.custo.diamantes;
     }
 
     // Cada ação só espera antes de ler a sala: dali em diante ninguém mexe nela no meio.
@@ -280,9 +331,11 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
         async mover(a) {
             await verDesenhos([achar(ler(), a.id).classe]);
             const dados = ler(), sala = new Sala(dados, catalogo), m = achar(dados, a.id), info = catalogo.get(m.classe);
-            const lugar = m.lado ? lugarNaParede(sala, a, m) : lugarNoChao(sala, info, a, desenhos.get(m.classe) ?? { dirs: [m.dir] }, ocupada, livre(sala, m));
-            mexer(db.aplicarOperacaoSala(salaId, 'mover', { movelId: m.idMobi, lugar }), { op: 'mover', movelId: m.idMobi, lugar });
-            return `"${info.nome}" mudou de lugar${m.lado ? '' : `, ${casasDe(sala, { ...m, ...lugar })}`}`;
+            // O que vai junto não conta como obstáculo.
+            const cima = lugar => m.lado ? [] : levarJunto(sala, m, lugar) ?? recusar('tire primeiro o que está em cima');
+            const lugar = m.lado ? lugarNaParede(sala, a, m) : lugarNoChao(sala, info, a, desenhos.get(m.classe) ?? { dirs: [m.dir] }, ocupada, m, [m, ...cima(m).map(j => j.o)]), junto = cima(lugar);
+            for (const [movelId, l] of [[m.idMobi, lugar], ...junto.map(j => [j.o.idMobi, j.lugar])]) mexer(db.aplicarOperacaoSala(salaId, 'mover', { movelId, lugar: l }), { op: 'mover', movelId, lugar: l });
+            return `"${info.nome}" mudou de lugar${m.lado ? '' : `, ${casasDe(sala, { ...m, ...lugar })}`}${junto.length ? `, com o que estava em cima: ${junto.map(j => `"${sala.info(j.o).nome}"`).join(', ')}` : ''}`;
         },
         async estado(a) {
             await verDesenhos([achar(ler(), a.id).classe]);
@@ -293,7 +346,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
         },
         guardar(a) {
             const dados = ler();
-            const m = vazio(livre(new Sala(dados, catalogo), achar(dados, a.id)));
+            const m = vazio(livre(new Sala(dados, catalogo), achar(dados, a.id)), catalogo);
             mexer(db.moverComInventario(conta.id, salaId, 'guardar', { movelId: m.idMobi }), { op: 'guardar', movelId: m.idMobi });
             return `"${catalogo.get(m.classe).nome}" foi para o inventário`;
         },
@@ -307,17 +360,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
             return 'quarto configurado';
         },
         planta(a) {
-            const nova = typeof a.planta === 'string' ? Object.hasOwn(PLANTAS, a.planta) && a.planta : a.planta && { porta: a.planta.porta, mapa: a.planta.mapa };
-            if (!nova) recusar(`planta desconhecida; as prontas são ${Object.keys(PLANTAS).join(', ')}`);
-            if (typeof nova === 'object') { const v = validarPlanta(nova); if (!v.ok) recusar(v.erro); if (!nova.porta.every(Number.isInteger)) recusar('a porta é [x, y]'); }
-            const dados = ler(), ficam = [], saem = [], sala = new Sala({ ...dados, planta: nova, moveis: ficam }, catalogo), paredes = sala.paredes();
-            // De baixo para cima: cada um assenta sobre os que já ficaram.
-            for (const m of dados.moveis.toSorted((p, q) => (p.z ?? 0) - (q.z ?? 0))) {
-                if (!catalogo.has(m.classe)) { ficam.push(m); continue; }
-                const trecho = m.lado && paredes.find(p => p.lado === m.lado && (m.lado === 'e' ? p.y : p.x) === Math.round(m.pos));
-                const z = m.lado ? null : sala.encaixe(catalogo.get(m.classe), m.x, m.y, m.dir, m, ocupada);
-                if (z !== null) ficam.push({ ...m, z }); else if (trecho) ficam.push({ ...m, linha: m.lado === 'e' ? trecho.x : trecho.y }); else saem.push(vazio(m));
-            }
+            const nova = lerPlanta(a.planta), { ficam, saem } = trocarPlanta(ler(), nova, catalogo, ocupada);
             for (const m of saem) mexer(db.moverComInventario(conta.id, salaId, 'guardar', { movelId: m.idMobi }));
             mexer(db.aplicarOperacaoSala(salaId, 'planta', { planta: nova, moveis: ficam }));
             return `piso trocado${saem.length ? `; ${saem.length} móveis não couberam e foram para o inventário` : ''}`;
@@ -368,7 +411,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
         if (aosPoucos && COM_LUGAR.includes(a?.op) && !(obra && i === inicio)) {
             let ir = null;
             try { ir = alvoDe(a); } catch { /* a própria ação conta o que está errado */ }
-            if (ir) return { fala, eventos, reforma, inventario, ir, obra: { fala, acoes, i, linhas, gastos, mexeu, apelidos: [...apelidos] } };
+            if (ir) return { fala, eventos, reforma, inventario, ir, obra: { fala, acoes, i, linhas, mexeu, apelidos: [...apelidos] } };
         }
         try {
             if (!Object.hasOwn(FAZER, a?.op)) recusar(`não conheço a ação "${a?.op}"; use ${Object.keys(FAZER).join(', ')}`);
@@ -378,9 +421,8 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
             linhas.push(`${linhas.length + 1}. ${a?.op}: ERRO, ${e instanceof Recusa ? e.message : 'falha do hotel nesta ação'}`);
         }
     }
-    const gasto = Object.entries(gastos).map(([moeda, n]) => `${n} ${moeda === 'creditos' ? 'créditos' : moeda}`).join(' e ');
     return {
         fala, eventos, reforma, inventario,
-        retorno: `[Resultado do hotel]\n${linhas.join('\n')}${gasto ? `\nCompras deste bloco: ${gasto}.` : ''}${mexeu ? `\n\n[Como o quarto ficou]\n${verSala()}` : ''}\n\nContinue com outro bloco [QUARTO] ou, se terminou, responda sem bloco contando o que fez.`,
+        retorno: `[Resultado do hotel]\n${linhas.join('\n')}${mexeu ? `\n\n[Como o quarto ficou]\n${verSala()}` : ''}\n\nContinue com outro bloco [QUARTO] ou, se terminou, responda sem bloco contando o que fez.`,
     };
 }

@@ -7,11 +7,12 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { aplicarModeracao, criarDenuncia, estaBanido, estaSilenciado, limiteFlood, normalizarNome, removerModeracao, adicionarAmigo, registrarDm, estaBloqueado } from './app-nativo/regras/motor/social.js';
-import { BONUS_HC_DIARIO, PRECO_BC, PRECO_HC, comprarItem, precoDe, resgatarCredito, taxaMercado, tetoPrecoMercado } from './app-nativo/regras/motor/economia.js';
+import { BONUS_HC_DIARIO, comprarItem, precoDe, resgatarCredito, tetoPrecoMercado } from './app-nativo/regras/motor/economia.js';
 import { abrirBanco } from './banco.mjs';
 import { criarMuse } from './muse.mjs';
 import { criarAgente, nomeDoAgente } from './agentes.mjs';
-import { construir } from './construir.mjs';
+import { Recusa, construir, ehCor, lerPlanta, recusar, trocarPlanta, vazio } from './construir.mjs';
+import { acharPar } from './app-nativo/regras/motor/teleporte.js';
 import { arrumarCatalogo } from './app-nativo/regras/motor/loja.js';
 import { lerNitro } from './app-nativo/regras/motor/nitro.js';
 
@@ -710,7 +711,7 @@ export async function amizade(req, res) {
     return jsonResp(res, 200, { entregue: bloqueado ? 0 : enviarPara(alvo, { amizade: { acao, de: dela.nome, para } }) });
 }
 
-const resumoCarteira = c => ({ creditos: c.creditos, duckets: c.duckets, diamantes: c.diamantes, hcAte: c.hcAte, bcAte: c.bcAte, bcUsados: c.bcUsados, bcLimite: c.bcLimite, vendas: c.vendas, totalItens: Object.values(c.itens).reduce((s, n) => s + n, 0) });
+const resumoCarteira = c => ({ ilimitada: true, creditos: c.creditos, duckets: c.duckets, diamantes: c.diamantes, hcAte: c.hcAte, bcAte: c.bcAte, bcUsados: c.bcUsados, bcLimite: c.bcLimite, vendas: c.vendas, totalItens: Object.values(c.itens).reduce((s, n) => s + n, 0) });
 
 // O app nativo mudou algo desta conta: a versão web aberta em outro lugar atualiza a cópia dela, para não salvar a antiga por cima.
 function avisarConta(contaId, dados) {
@@ -741,7 +742,7 @@ export async function economia(req, res) {
         if (!info.classe) return jsonResp(res, 400);
         const qtd = Math.max(1, Math.min(100, Math.floor(Number(corpo.qtd) || 1)));
         const usarBc = !!corpo.usarBc && c.bcAte > agora;
-        const r = comprarItem(c, info, qtd, { usarBc, ehHc: c.hcAte > agora });
+        const r = comprarItem(c, info, qtd, { usarBc });
         if (!r.ok) return jsonResp(res, 409, { erro: r.erro, carteira: resumoCarteira(c) });
         if (!usarBc) c.itens[info.classe] = (c.itens[info.classe] ?? 0) + qtd;
         if (corpo.entregar === true) {
@@ -759,9 +760,7 @@ export async function economia(req, res) {
         return jsonResp(res, 200, { ...r, carteira: resumoCarteira(c) });
     }
     if (acao === 'assinar_clube') {
-        const tipo = corpo.tipo === 'bc' ? 'bc' : 'hc', preco = tipo === 'bc' ? PRECO_BC : PRECO_HC;
-        if (c.creditos < preco) return jsonResp(res, 409, { erro: `Saldo insuficiente (${c.creditos}/${preco}).`, carteira: resumoCarteira(c) });
-        c.creditos -= preco;
+        const tipo = corpo.tipo === 'bc' ? 'bc' : 'hc';
         const trintaDias = 30 * 864e5;
         if (tipo === 'hc') c.hcAte = Math.max(agora, c.hcAte) + trintaDias;
         else { c.bcAte = Math.max(agora, c.bcAte) + trintaDias; c.bcLimite += 250; }
@@ -780,21 +779,15 @@ export async function economia(req, res) {
         const preco = Math.floor(Number(corpo.preco) || 0), classe = String(corpo.classe || ''), nome = String(corpo.nome || classe).slice(0, 60);
         const teto = tetoPrecoMercado(c.vendas);
         if (!classe || preco < 1 || preco > teto) return jsonResp(res, 400, { erro: `Preço deve ficar entre 1 e ${teto} créditos.` });
-        const taxa = taxaMercado(preco);
-        if (c.creditos < taxa) return jsonResp(res, 409, { erro: `Saldo insuficiente para a taxa de ${taxa}c.` });
-        c.creditos -= taxa;
-        db.salvarCarteira(donoId, c);
         const oferta = { id: `mkt-${Date.now()}-${Math.floor(Math.random() * 1000)}`, classe, nome, vendedor: dela.nome, vendedorId: donoId, preco, criada: agora };
         mercado.unshift(oferta);
         db.inserirOferta(oferta);
-        return jsonResp(res, 201, { oferta, taxa, carteira: resumoCarteira(c), mercado: [...mercado] });
+        return jsonResp(res, 201, { oferta, taxa: 0, carteira: resumoCarteira(c), mercado: [...mercado] });
     }
     if (acao === 'comprar_mercado') {
         const idx = mercado.findIndex(o => o.id === corpo.id);
         if (idx < 0) return jsonResp(res, 404, { erro: 'Oferta não encontrada.' });
         const o = mercado[idx];
-        if (c.creditos < o.preco) return jsonResp(res, 409, { erro: `Saldo insuficiente (${c.creditos}/${o.preco}).` });
-        c.creditos -= o.preco;
         c.itens[o.classe] = (c.itens[o.classe] ?? 0) + 1;
         db.salvarCarteira(donoId, c);
         const vend = db.obterCarteira(o.vendedorId);   // o próprio hotel vende e não tem carteira
@@ -823,10 +816,6 @@ export async function economia(req, res) {
         return jsonResp(res, 204);
     }
     if (acao === 'troca_concluir') {
-        // Troca com quem não está online: é simulada, então só tira créditos, nunca cria.
-        const credA = Math.max(0, Math.floor(Number(corpo.creditosA) || 0));
-        if (c.creditos < credA) return jsonResp(res, 409, { erro: 'Saldo insuficiente para os créditos da troca.' });
-        c.creditos -= credA;
         c.vendas++;
         db.salvarCarteira(donoId, c);
         return jsonResp(res, 200, { ok: true, carteira: resumoCarteira(c) });
@@ -895,6 +884,85 @@ export async function conta(req, res) {
     return jsonResp(res, 400);
 }
 
+// ---------- Editor de quarto do app nativo: só os campos que ele manda mudam, e os móveis nunca vêm do app
+
+const CATEGORIAS = ['Bate-papo', 'Festas', 'Jogos', 'Casas', 'Construção e decoração', 'Outras'], ACESSOS = ['aberta', 'campainha', 'senha', 'invisivel'];
+function lerQuarto(q, antes = {}) {
+    const texto = (k, max, nome) => typeof q[k] === 'string' && q[k].trim().length <= max ? q[k].trim() : recusar(`${nome} vai até ${max} letras.`);
+    const um = (k, lista) => lista.includes(q[k]) ? q[k] : recusar(`"${k}" desconhecido.`), cor = k => ehCor(q[k]?.cor) ? q[k].cor : recusar('A cor precisa ser "#rrggbb".');
+    const LER = {
+        nome: () => texto('nome', 60, 'O nome') || recusar('Dê um nome ao quarto.'),
+        desc: () => texto('desc', 160, 'A descrição'),
+        categoria: () => um('categoria', CATEGORIAS),
+        etiquetas: () => Array.isArray(q.etiquetas) && q.etiquetas.length <= 2 && q.etiquetas.every(e => typeof e === 'string' && e.trim() && e.length <= 30) ? q.etiquetas.map(e => e.trim()) : recusar('São até duas etiquetas, de até 30 letras.'),
+        acesso: () => um('acesso', ACESSOS),
+        senha: () => texto('senha', 40, 'A senha'),
+        maxPessoas: () => Number.isInteger(q.maxPessoas) && q.maxPessoas >= 10 && q.maxPessoas <= 100 ? q.maxPessoas : recusar('A lotação vai de 10 a 100 pessoas.'),
+        piso: () => ({ cor: cor('piso'), xadrez: !!q.piso.xadrez }),
+        parede: () => ({ cor: cor('parede'), trama: !!q.parede.trama, oculta: !!q.parede.oculta }),
+        atravessar: () => !!q.atravessar,
+        planta: () => lerPlanta(q.planta),
+    };
+    const novo = Object.fromEntries(Object.keys(LER).filter(k => q[k] !== undefined).map(k => [k, LER[k]()])), fica = { ...antes, ...novo };
+    if (fica.acesso === 'senha' && !fica.senha) recusar('Escreva a senha do quarto.');
+    return novo;
+}
+
+function mexerNoQuarto(res, dela, corpo) {
+    const { acao } = corpo, id = String(corpo.salaId ?? ''), quarto = corpo.quarto ?? {};
+    const contar = salaEvento => { for (const c of presentes(id)) enviar(c, { salaEvento }); };
+    if (acao === 'criar') {
+        const novo = lerQuarto({ nome: '', planta: 'pequena', piso: { cor: '#989865' }, parede: { cor: '#bdbfce' }, ...quarto });
+        return jsonResp(res, 201, { id: db.salvarSala(dela.id, dela.nome, { ...novo, id: crypto.randomUUID(), moveis: [] }).id });
+    }
+    if (acao === 'par') {
+        // Para onde o teleporte leva. Quem está de visita também viaja; a porta do outro quarto continua valendo.
+        const reg = db.obterSala(id), movel = !barreira(id, dela.id) && reg?.dados.moveis?.find(m => m.idMobi && m.idMobi === corpo.movelId);
+        if (!movel) return jsonResp(res, 404, { erro: 'Este teleporte não está mais aqui.' });
+        const salas = [reg.dados, ...db.listarSalas(dela.id).filter(s => s.donoId === reg.donoId && s.id !== id).map(s => db.obterSala(s.id).dados)].map(d => ({ ...d, moveis: d.moveis ?? [] }));
+        const par = acharPar(salas, movel);
+        return par?.movel.idMobi ? jsonResp(res, 200, { sala: salas[par.sala].id, nome: salas[par.sala].nome, movelId: par.movel.idMobi }) : jsonResp(res, 404, { erro: 'O par deste teleporte não está em nenhum quarto.' });
+    }
+    if (acao === 'configurar') {
+        const ocupada = (x, y) => presentes(id).some(c => c.avatar?.x === x && c.avatar?.y === y);
+        const r = db.reformarSala(dela.id, id, dados => {
+            const novo = lerQuarto(quarto, dados), { ficam = dados.moveis, saem = [] } = novo.planta ? trocarPlanta(dados, novo.planta, obra.catalogo, ocupada) : {};
+            // Entrada nova: quem já saiu precisa passar por ela de novo; quem está dentro continua.
+            if (novo.acesso && novo.acesso !== dados.acesso || novo.senha !== undefined && novo.senha !== dados.senha) {
+                for (const k of liberados) if (k.startsWith(`${id}:`)) liberados.delete(k);
+                for (const c of presentes(id)) liberados.add(`${id}:${c.contaId}`);
+            }
+            Object.assign(dados, novo, { moveis: ficam });
+            return { saem };
+        });
+        if (!r) return jsonResp(res, 403, { erro: 'Você não é dono deste quarto.' });
+        const { senha, ...semSenha } = r.dados, { nome, desc, categoria, etiquetas, acesso, maxPessoas, planta, piso, parede, atravessar, moveis } = r.dados;
+        contar({ op: 'atualizada', sala: semSenha });
+        avisarConta(dela.id, { inventario: r.inventario, sala: { id, nome, desc, categoria, etiquetas, acesso, senha, maxPessoas, planta, piso, parede, atravessar, moveis } });
+        return jsonResp(res, 200, { ok: true, saiu: r.saem, inventario: r.inventario });
+    }
+    if (acao === 'excluir') {
+        const r = db.reformarSala(dela.id, id, ({ moveis = [] }) => ({ saem: moveis.map(m => vazio(m, obra.catalogo)), excluir: true }));
+        if (!r) return jsonResp(res, 403, { erro: 'Você não é dono deste quarto.' });
+        contar({ op: 'excluida' });
+        return jsonResp(res, 200, { ok: true, saiu: r.saem, inventario: r.inventario });
+    }
+    // "abrir": troca o móvel de crédito por moedas, ou tira o que está no presente.
+    let ganhou;
+    const r = db.reformarSala(dela.id, id, ({ moveis = [] }) => {
+        const i = moveis.findIndex(m => m.idMobi && m.idMobi === corpo.movelId), m = moveis[i], carteira = db.obterCarteira(dela.id), credito = m && resgatarCredito(carteira, m.classe);
+        if (!credito?.ok && !m?.presente?.item) recusar('Este móvel não está mais no quarto.');
+        moveis.splice(i, 1);
+        if (credito.ok) { db.salvarCarteira(dela.id, carteira); ganhou = { creditos: credito.valor }; return {}; }
+        ganhou = { classe: m.presente.item, de: m.presente.de };
+        return { saem: [{ classe: m.presente.item }] };
+    });
+    if (!r) return jsonResp(res, 403, { erro: 'Só o dono pode abrir.' });
+    contar({ op: 'guardar', movelId: corpo.movelId });
+    avisarConta(dela.id, { inventario: r.inventario, sala: { id, moveis: r.dados.moveis } });
+    return jsonResp(res, 200, { ...ganhou, inventario: r.inventario });
+}
+
 const OPS_DONO_SALA = new Set(['colocar', 'mover', 'girar', 'guardar', 'recolher_tudo', 'decorar', 'planta']);
 
 export async function salasRede(req, res) {
@@ -913,12 +981,17 @@ export async function salasRede(req, res) {
         const lotacao = {};
         for (const c of conexoes.values()) lotacao[c.sala] = (lotacao[c.sala] ?? 0) + 1;
         const salas = db.listarSalas(dela.id).map(s => ({ ...s, lotacao: lotacao[s.id] ?? 0 }));
-        return jsonResp(res, 200, { salas });
+        return jsonResp(res, 200, { salas, lotacao });
     }
     if (req.method !== 'POST') return jsonResp(res, 405);
     const corpo = await lerJson(req, res, LIMITE_ESTADO);
     if (!corpo) return;
     const { acao } = corpo;
+    // A versão web exclui sem "inventario": ela mesma já guardou os móveis na cópia dela.
+    if (['criar', 'configurar', 'abrir', 'par'].includes(acao) || acao === 'excluir' && corpo.inventario === true) {
+        try { return mexerNoQuarto(res, dela, corpo); }
+        catch (e) { if (!(e instanceof Recusa)) throw e; return jsonResp(res, 400, { erro: e.message[0].toUpperCase() + e.message.slice(1) }); }
+    }
     if (acao === 'salvar') {
         if (!corpo.sala) return jsonResp(res, 400);
         const r = db.salvarSala(dela.id, dela.nome, corpo.sala);
@@ -1089,12 +1162,8 @@ export async function trocaRede(req, res) {
         eu.confirmado = true;
         if (t.a.confirmado && t.b.confirmado) {
             const ca = db.obterCarteira(t.a.contaId), cb = db.obterCarteira(t.b.contaId);
-            if (ca.creditos < t.a.creditos || cb.creditos < t.b.creditos) {
-                zerarAceite(); notificarTroca(t);
-                return jsonResp(res, 409, { erro: 'Saldo insuficiente para concluir a troca.' });
-            }
-            ca.creditos += t.b.creditos - t.a.creditos; ca.vendas++; db.salvarCarteira(t.a.contaId, ca);
-            cb.creditos += t.a.creditos - t.b.creditos; cb.vendas++; db.salvarCarteira(t.b.contaId, cb);
+            ca.vendas++; db.salvarCarteira(t.a.contaId, ca);
+            cb.vendas++; db.salvarCarteira(t.b.contaId, cb);
             t.concluida = true;
             notificarTroca(t);
             trocasAtivas.delete(t.id);

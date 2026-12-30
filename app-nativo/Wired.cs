@@ -533,7 +533,7 @@ public partial class Janela
             case "parar": if (b is not null) b.Caminho = []; break;
             case "jeito":
                 if (b is null) break;
-                b.Dir = m.Int("dir", b.Dir); b.Figura = m.Texto("figura") ?? b.Figura; b.Item = m.Int("item"); b.Alfa = (uint)((m.Num("alfa") ?? 1) * 255);
+                b.Dir = m.Int("dir", b.Dir); b.Figura = m.Texto("figura") ?? b.Figura; if (m.Int("item") is int item && item != b.Item) { b.Item = item; b.Bebendo = item > 0 ? 1.6 : 0; } b.Alfa = (uint)((m.Num("alfa") ?? 1) * 255);
                 if (b == eu) rede.EnviarBoneco(eu);
                 break;
             case "nasce":
@@ -568,7 +568,7 @@ public partial class Janela
         {
             case "salvar":
                 // Em ordem, uma por vez: a mais nova não pode ser coberta pela anterior. No quarto dos outros nada é gravado.
-                if (!quartos.Any(q => q.Id == m.Texto("sala") && q.Dono == "Seu quarto")) return;
+                if (!quartos.Any(q => q.Id == m.Texto("sala") && q.Meu)) return;
                 var antes = gravacaoWired; gravacaoWired = Gravar(); await gravacaoWired;
                 async Task Gravar()
                 {

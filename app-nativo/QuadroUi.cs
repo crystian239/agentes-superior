@@ -1436,7 +1436,8 @@ public partial class Janela
                 var jaFalaram = new HashSet<string>();
                 string? resposta = await ExecutarTurnoAgenteAsync(ag, eu.Nome, pedido, eu, orcamento, jaFalaram, [], cts.Token, visitado: true);
 
-                if (cts.Token.IsCancellationRequested)
+                // Uma mensagem forçada também para a tarefa: ela volta para "a fazer" e o agente fica com a mensagem.
+                if (cts.Token.IsCancellationRequested || resposta is null && Preso(ag.Id))
                 {
                     var voltada = quadroKanban.AtualizarTarefa(salaId, ag.Nome, tarefa.Id, coluna: ColunaKanban.AFazer);
                     if (voltada is not null) quadroKanban.MarcarTarefasVistas(salaId, [voltada]);

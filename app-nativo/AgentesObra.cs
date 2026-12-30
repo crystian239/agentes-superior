@@ -26,10 +26,30 @@ partial class Janela
             r = await Pedir(new { sala = ag.SalaId, obra, aosPoucos = true });
         }
         string campo = bloco is null ? "contexto" : "retorno";
-        if (r.Texto(campo) is not string texto || !await FotografarAsync(ag, ct)) return r;
-        var comFoto = JsonNode.Parse(r.GetRawText())!;
-        comFoto[campo] = texto + $"\nFoto do quarto agora: {ArquivoFoto(ag)}. Se você mexeu no quarto, abra a imagem e confira a aparência antes de encerrar.";
-        return JsonSerializer.SerializeToElement(comFoto);
+        string? texto = r.Texto(campo);
+        string paredes = bloco is null ? ResumoParedesLocal(ag.SalaId) : "";
+        bool temFoto = texto is not null && await FotografarAsync(ag, ct);
+        if (texto is null || paredes.Length == 0 && !temFoto) return r;
+        var extra = new System.Text.StringBuilder(texto);
+        if (paredes.Length > 0) extra.Append('\n').Append(paredes);
+        if (temFoto) extra.Append($"\nFoto do quarto agora (opcional — se não conseguir abrir imagens, siga usando os dados em texto sem travar): {ArquivoFoto(ag)}.");
+        var comExtras = JsonNode.Parse(r.GetRawText())!;
+        comExtras[campo] = extra.ToString();
+        return JsonSerializer.SerializeToElement(comExtras);
+    }
+
+    string ResumoParedesLocal(string salaId)
+    {
+        if (motor.Sala is not Sala s || s.Id != salaId) return "";
+        var itens = s.Moveis.Where(m => m.Lado is not null).ToList();
+        if (itens.Count == 0) return "";
+        var linhas = itens.Select(m =>
+        {
+            var info = s.Info(m);
+            string lado = m.Lado == "e" ? "esquerda (e)" : "fundo (d)";
+            return $"- {info.Nome} (classe: {m.Classe}) em {lado}, linha={m.Linha}, pos={m.Pos}, alt={m.Alt}, estado={m.Estado}";
+        });
+        return "Itens de parede já colocados no quarto agora:\n" + string.Join('\n', linhas);
     }
 
     string ArquivoFoto(AgenteSala ag) => Path.Combine(memoriaAgentes!.PastaTrabalho(ag.Id), "quarto.png");

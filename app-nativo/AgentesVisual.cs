@@ -8,7 +8,7 @@ namespace HotelAurora;
 
 partial class Janela
 {
-    Action<string> MontarEditorVisual(StackPanel painel, string visual, Action<string> selecionar, Button novo)
+    Action<string> MontarEditorVisual(StackPanel painel, string visual, Action<string> selecionar, Button? novo = null)
     {
         var roupas = motor.Roupas;
         var linha = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 0) };
@@ -19,7 +19,7 @@ partial class Janela
         linha.Children.Add(opcoes);
         painel.Children.Add(linha);
         opcoes.Children.Add(new TextBlock { Text = "Visual", FontWeight = FontWeights.Bold });
-        opcoes.Children.Add(novo);
+        if (novo is not null) opcoes.Children.Add(novo);
         var categoria = Paleta.Fichas("Peça");
         foreach (var peca in new[] { "Rosto", "Cabelo", "Blusa", "Calça", "Calçado" }) categoria.Items.Add(peca);
         categoria.SelectedIndex = 0;

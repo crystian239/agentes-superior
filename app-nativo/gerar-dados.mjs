@@ -4,6 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PLANTAS, Sala } from './regras/motor/sala.js';
+import { ajustarAltura, exportarPlanta, importarPlanta, pintarCasa, redimensionarMapa } from './regras/motor/planta.js';
+import { entradaDe } from './regras/motor/teleporte.js';
 import { SALAS_PUBLICAS } from './regras/publicas.js';
 import { quadroGiro } from './regras/motor/motor.js';
 import { arrumarCatalogo, ehVendido, montarIndice } from './regras/motor/loja.js';
@@ -35,5 +37,10 @@ if (process.argv[2]) {
         const giros = dados.moveis.map(m => [s.encaixe(s.info(m), m.x, m.y, (m.dir + 2) % 8, m, (x, y) => x === m.x + 1 && y === m.y), s.emCima(m)]);
         return { id: p.id, z, rotas, giros };
     });
-    fs.writeFileSync(process.argv[2], JSON.stringify({ casos, pulo: [0, .05, .1, .15, .2].map(t => Object.values(quadroGiro(4, 2, t)).join(' ')), indice: indice.map(g => g.paginas.map(p => p.itens.length)) }));
+    // Editor de planta: os mesmos passos, na mesma ordem, em Programa.cs.
+    let mapa = ['x000', '0000', 'x0w0'];
+    const passos = [m => pintarCasa(m, 2, 0, 'c'), m => ajustarAltura(m, 2, 2, 1), m => ajustarAltura(m, 1, 1, -1), m => ajustarAltura(m, 0, 0, 1), m => ajustarAltura(m, 3, 1, 1), m => pintarCasa(m, 9, 9, '1'), m => redimensionarMapa(m, 6, 2), m => redimensionarMapa(m, 3, 5)];
+    const desenho = passos.map(f => exportarPlanta({ mapa: mapa = f(mapa) }).replaceAll('\n', '|'));
+    for (const t of ['x0\n 0Z1 \n\nx', 'xx\nx', 'x1\r\n00', '0'.repeat(40)]) { const p = importarPlanta(t, [0, 1]); desenho.push(p ? `${p.porta} ${p.mapa.join('|')}` : 'nada'); }
+    fs.writeFileSync(process.argv[2], JSON.stringify({ casos, desenho, teleporte: [0, 2, 4, 6].map(dir => Object.values(entradaDe({ x: 5, y: 7, dir }, { y: 2 })).join(' ')), pulo: [0, .05, .1, .15, .2].map(t => Object.values(quadroGiro(4, 2, t)).join(' ')), indice: indice.map(g => g.paginas.map(p => p.itens.length)) }));
 }

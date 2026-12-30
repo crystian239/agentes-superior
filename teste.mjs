@@ -585,10 +585,10 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         assert.equal(valorMobiCredito('CF_50_goldbar'), 50);
         assert.equal(precoDe({ classe: 'CF_20_moneybag' }).valor, 20);
         const cart = { creditos: 100, duckets: 100, diamantes: 10, bcUsados: 0, bcLimite: 5 };
-        const comp = comprarItem(cart, { classe: 'rare_dragonlamp', cat: 'lighting', linha: 'rare' }, 2, { ehHc: true });
-        assert(comp.ok); assert.equal(comp.cashback, 5); assert.equal(cart.creditos, 55);
+        const comp = comprarItem(cart, { classe: 'rare_dragonlamp', cat: 'lighting', linha: 'rare' }, 2);
+        assert(comp.ok); assert.equal(comp.cashback, 0); assert.equal(cart.creditos, 100);
         assert.equal(comprarItem(cart, { classe: 'x' }, 6, { usarBc: true }).ok, false, 'respeita limite BC');
-        assert.equal(resgatarCredito(cart, 'CF_10_coin_gold').valor, 10); assert.equal(cart.creditos, 65);
+        assert.equal(resgatarCredito(cart, 'CF_10_coin_gold').valor, 10); assert.equal(cart.creditos, 110);
         const pres = embrulharPresente('throne', 'Ana', 'Bia', 'Feliz dia!');
         assert.equal(desembrulharPresente(pres).item, 'throne');
         const tr = criarTroca('Ana', 'Bia');
@@ -683,7 +683,14 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         assert.equal((await eco({ token: '' }, { acao: 'comprar', donoId: silvio.id, classe: 'throne' })).status, 401, 'o id de outra pessoa não paga a compra');
         assert.equal((await eco(silvio, { acao: 'sincronizar' })).body.carteira.creditos, 2500);
         assert.equal((await eco(silvio, { acao: 'assinar_clube', tipo: 'hc' })).status, 200);
-        assert.equal((await eco(silvio, { acao: 'comprar', classe: 'chair_plasto', cat: 'chair', qtd: 10 })).body.cashback, 2);
+        assert.equal((await eco(silvio, { acao: 'comprar', classe: 'chair_plasto', cat: 'chair', qtd: 10 })).body.cashback, 0);
+        for (const item of [{ classe: 'tapete', cat: 'rug' }, { classe: 'joia', linha: 'diamond' }]) {
+            const compra = await eco(silvio, { acao: 'comprar', ...item, qtd: 100, entregar: true });
+            assert.equal(compra.status, 200);
+            assert.equal(compra.body.inventario[item.classe].n, 100);
+            const { ilimitada, creditos, duckets, diamantes } = compra.body.carteira;
+            assert.deepEqual([ilimitada, creditos, duckets, diamantes], [true, 2500, 1500, 200]);
+        }
         const an = await eco(silvio, { acao: 'anunciar', classe: 'chair_plasto', nome: 'Cadeira', preco: 10 });
         assert.equal(an.status, 201);
         assert.equal((await eco(vera, { acao: 'comprar_mercado', id: an.body.oferta.id })).status, 200);
@@ -868,11 +875,11 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         assert.equal((await chamar(presenca, pedido({ chave: sAlice.chave, tipo: 'wired', evento: { tipo: 'rede_msg', canal: 'c1', mensagem: 'vai' } }, rAlice.body.token))).status, 204);
         assert(sBob.lista.some(e => e.wiredSync?.evento?.canal === 'c1'));
 
-        // Troca ao vivo em 2 etapas com transferência atômica de créditos no banco
+        // Troca ao vivo em 2 etapas com oferta acima do saldo gravado.
         const tInit = await chamar(trocaRede, pedido({ acao: 'iniciar', chave: sAlice.chave, paraNome: 'Bob' }, rAlice.body.token));
         assert.equal(tInit.status, 201);
         const tid = tInit.body.id;
-        await chamar(trocaRede, pedido({ acao: 'creditos', chave: sAlice.chave, id: tid, valor: 100 }, rAlice.body.token));
+        await chamar(trocaRede, pedido({ acao: 'creditos', chave: sAlice.chave, id: tid, valor: 10000 }, rAlice.body.token));
         await chamar(trocaRede, pedido({ acao: 'aceitar', chave: sAlice.chave, id: tid }, rAlice.body.token));
         await chamar(trocaRede, pedido({ acao: 'aceitar', chave: sBob.chave, id: tid }, rBob.body.token));
         await chamar(trocaRede, pedido({ acao: 'confirmar', chave: sAlice.chave, id: tid }, rAlice.body.token));
@@ -880,16 +887,16 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         assert.equal(tFim.body.concluida, true);
         const contaAlice = await chamar(conta, consulta('/conta', rAlice.body.token));
         const contaBob = await chamar(conta, consulta('/conta', rBob.body.token));
-        assert.equal(contaAlice.body.estado.moedas.creditos, 2400);
-        assert.equal(contaBob.body.estado.moedas.creditos, 2600);
+        assert.equal(contaAlice.body.estado.moedas.creditos, 2500);
+        assert.equal(contaBob.body.estado.moedas.creditos, 2500);
         sAlice.sair(); sBob.sair();
 
         // Agente constrói no quarto do dono: compra o que falta, respeita as regras da sala e avisa quem está nela
         {
             const info = o => ({ nome: o.classe, desc: '', cat: 'other', linha: '', x: 1, y: 1, altura: 1, pisa: 0, senta: 0, deita: 0, empilha: 0, parede: 0, ...o });
             const moveis = [info({ classe: 'sofa', nome: 'Sofá Vermelho', x: 2, senta: 1, cat: 'chair' }), info({ classe: 'mesa', empilha: 1 }), info({ classe: 'quadro', parede: 1 }), info({ classe: 'fantasma' }),
-                info({ classe: 'tele', cat: 'teleport' }), ...['wf_trg_says_something', 'wf_act_toggle_state'].map(classe => info({ classe, altura: .65, pisa: 1, empilha: 1 }))];
-            definirObra({ catalogo: new Map(moveis.map(m => [m.classe, m])), desenho: async c => c === 'fantasma' ? null : { dirs: [0, 2, 4], estados: [0, 1] } });
+                info({ classe: 'tele', cat: 'teleport' }), info({ classe: 'bancada', x: 2, empilha: 1 }), info({ classe: 'computer_flat', nome: 'Computador' }), info({ classe: 'cadeira', senta: 1, cat: 'chair' }), ...['wf_trg_says_something', 'wf_act_toggle_state'].map(classe => info({ classe, altura: .65, pisa: 1, empilha: 1 }))];
+            definirObra({ catalogo: new Map(moveis.map(m => [m.classe, m])), desenho: async c => c === 'fantasma' ? null : { dirs: c === 'mesa' ? [0] : [0, 2, 4, 6], estados: [0, 1] } });
             await salaDe(rAlice.body, 'obra', { senha: 'segredo', piso: { cor: '#111111' }, parede: { cor: '#222222' } });
             const vendo = await noChat(rBob.body, 'obra'), token = rAlice.body.token;
             const daSala = async () => (await chamar(salasRede, consulta('/salas?id=obra', token))).body.sala, daConta = async () => (await chamar(conta, consulta('/conta', token))).body.estado;
@@ -907,9 +914,9 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
                 { op: 'colocar', classe: 'fantasma', x: 5, y: 5 }, { op: 'colocar', classe: 'quadro', parede: 'd', casa: 4, altura: 50 }, { op: 'colocar', classe: 'quadro', parede: 'd', casa: 40 }, { op: 'mover', id: 's', x: 4, y: 2, dir: 2 }, { op: 'voar' }]);
             assert.equal(r.fala, 'Vou lá.');
             assert.deepEqual(r.retorno.split('\n').slice(1, 10).map(l => !l.includes('ERRO')), [true, false, false, false, false, true, false, true, false]);
-            assert.match(r.retorno, /já está "Sofá Vermelho"[\s\S]*é a porta[\s\S]*fora do piso[\s\S]*Compras deste bloco: 4 créditos/);
+            assert.match(r.retorno, /já está "Sofá Vermelho"[\s\S]*é a porta[\s\S]*fora do piso[\s\S]*diamantes ilimitados/);
             assert.deepEqual((await daSala()).moveis.map(m => [m.classe, m.x ?? m.pos, m.y ?? m.linha, m.dir]), [['sofa', 4, 2, 2], ['quadro', 4, 0, 4]]);
-            assert.equal((await daConta()).moedas.creditos, antes.moedas.creditos - 4);
+            assert.equal((await daConta()).moedas.creditos, antes.moedas.creditos);
             const aviso = vendo.lista.at(-1).salaEvento;
             assert.deepEqual([aviso.op, aviso.lugar.x, aviso.lugar.y], ['mover', 4, 2], 'quem está na sala vê cada mudança');
             assert.match(r.retorno, /ocupa x 2 a 3, y 1, olha para \+y[\s\S]*Maiores áreas livres: x /);
@@ -917,7 +924,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             // Guardado volta ao inventário e é usado antes de comprar outro; teleporte vem em par
             await mandar([{ op: 'guardar', id: (await daSala()).moveis[0].idMobi.slice(0, 8) }, { op: 'colocar', classe: 'sofa', x: 2, y: 2 }, { op: 'colocar', classe: 'tele', x: 6, y: 6 }]);
             const depois = await daConta();
-            assert.equal(depois.moedas.creditos, antes.moedas.creditos - 10); assert(!depois.inventario.sofa); assert.equal(depois.inventario.tele.n, 1);
+            assert.equal(depois.moedas.creditos, antes.moedas.creditos); assert(!depois.inventario.sofa); assert.equal(depois.inventario.tele.n, 1);
             assert.equal(depois.inventario.tele.pares[0], (await daSala()).moveis.find(m => m.classe === 'tele').par);
 
             // WIRED: campos conferidos e alvos ligados
@@ -955,6 +962,22 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             const preso = await mandar([{ op: 'colocar', classe: 'sofa', x: 6, y: 9, dir: 0 }, { op: 'colocar', classe: 'sofa', x: 1, y: 0, dir: 0 }]);
             assert.match(preso.retorno, /Avisos: [^\n]*virado para a parede/);
 
+            // Mesa leva o computador junto, até virando; pedir um lado que a mesa não tem não atrapalha. Fora do lugar, vira aviso.
+            {
+                await salaDe(rAlice.body, 'mesas', {});
+                const montar = async acoes => (await chamar(construcao, pedido({ sala: 'mesas', resposta: `[QUARTO]${JSON.stringify(acoes)}[/QUARTO]` }, token))).body.retorno;
+                const onde = async c => { const m = (await chamar(salasRede, consulta('/salas?id=mesas', token))).body.sala.moveis.find(m => m.classe === c); return [m.x, m.y, m.z, m.dir]; }, id = async c => (await chamar(salasRede, consulta('/salas?id=mesas', token))).body.sala.moveis.find(m => m.classe === c).idMobi;
+                assert.match(await montar([{ op: 'colocar', classe: 'mesa', x: 2, y: 2 }, { op: 'colocar', classe: 'computer_flat', x: 2, y: 2, dir: 2 }, { op: 'colocar', classe: 'cadeira', x: 3, y: 2, dir: 6 }]), /Avisos: nenhum/);
+                const r = await montar([{ op: 'mover', id: await id('mesa'), x: 5, y: 4, dir: 4 }]);
+                assert(!r.includes('ERRO') && /com o que estava em cima: "Computador"[\s\S]*olha para 6,4, e ali falta uma cadeira virada para ele \(dir 6\)/.test(r), r);
+                assert.deepEqual([await onde('mesa'), await onde('computer_flat')], [[5, 4, 0, 0], [5, 4, 1, 2]]);
+                assert.match(await montar([{ op: 'mover', id: await id('computer_flat'), x: 6, y: 6 }]), /está no chão; ponha em cima de uma mesa/);
+                await montar([{ op: 'colocar', classe: 'bancada', x: 1, y: 6, dir: 0 }, { op: 'mover', id: await id('computer_flat'), x: 2, y: 6 }]);
+                assert(!(await montar([{ op: 'mover', id: await id('bancada'), x: 2, y: 5, dir: 2 }])).includes('ERRO'));
+                assert.deepEqual([await onde('bancada'), await onde('computer_flat')], [[2, 5, 0, 2], [2, 6, 1, 2]]);
+                assert.match(await montar([{ op: 'mover', id: await id('bancada'), x: 99, y: 5 }]), /ERRO/); assert.deepEqual(await onde('computer_flat'), [2, 6, 1, 2], 'recusado, nada sai do lugar');
+            }
+
             // Planta menor: o que não cabe vai para o inventário, nada some
             const total = await quantos(), antesDaPlanta = Object.values((await daConta()).inventario).reduce((s, i) => s + i.n, 0), p = await mandar([{ op: 'planta', planta: { porta: [0, 1], mapa: ['x0000', '00000', 'x0000', 'x0000'] } }, { op: 'planta', planta: 'nenhuma' }, { op: 'sala', nome: 'Café', piso: '#abcdef', xadrez: true }, { op: 'sala', piso: 'azul' }]);
             const nova = await daSala(), inv = (await daConta()).inventario, guardados = Object.values(inv).reduce((s, i) => s + i.n, 0);
@@ -969,6 +992,40 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             await salaDe(rAlice.body, 'obra', { moveis: [{ idMobi: 'm-baixo', classe: 'mesa', x: 1, y: 1, z: 0, dir: 0, estado: 0 }, { idMobi: 'm-cima', classe: 'mesa', x: 1, y: 1, z: 1, dir: 0, estado: 0 }] });
             await mandar([{ op: 'guardar', id: 'tudo' }]);
             assert.deepEqual(vendo.lista.slice(-2).map(e => e.salaEvento.movelId), ['m-cima', 'm-baixo']); assert.equal(await quantos(), 0);
+
+            // Editor de quarto do app: cria, muda só o que foi pedido, troca a planta e exclui sem perder móvel
+            {
+                const editar = (corpo, t = token) => chamar(salasRede, pedido(corpo, t)), bob = rBob.body.token, conta_ = async classe => (await daConta()).inventario[classe]?.n ?? 0;
+                for (const quarto of [{}, { nome: 'a', planta: { porta: [0, 0], mapa: ['x0'] } }, { nome: 'a', planta: 'toString' }, { nome: 'a', acesso: 'senha' }, { nome: 'a', piso: { cor: 'red' } }, { nome: 'a', maxPessoas: 5000 }]) assert.equal((await editar({ acao: 'criar', quarto })).status, 400, JSON.stringify(quarto));
+                const { status, body: { id } } = await editar({ acao: 'criar', quarto: { nome: 'Novo', planta: 'pequena', categoria: 'Casas', moveis: [{ classe: 'sofa' }] } });
+                const ver = async (t = token) => (await chamar(salasRede, consulta(`/salas?id=${id}`, t))).body.sala;
+                assert.deepEqual([status, (await ver()).moveis, (await ver()).categoria], [201, [], 'Casas'], 'o quarto nasce vazio');
+                const moveis = [{ idMobi: 'perto', classe: 'mesa', x: 1, y: 1, z: 0, dir: 0 }, { idMobi: 'longe', classe: 'mesa', x: 5, y: 5, z: 0, dir: 0 }, { idMobi: 't1', classe: 'tele', x: 2, y: 1, z: 0, dir: 2, par: 900 }];
+                await salaDe(rAlice.body, id, { ...await ver(), moveis }); await salaDe(rAlice.body, 'outro-lado', { moveis: [{ idMobi: 't2', classe: 'tele', x: 2, y: 1, z: 0, dir: 2, par: 900 }] });
+                assert.equal((await editar({ acao: 'configurar', salaId: id, quarto: { nome: 'x' } }, bob)).status, 403);
+                assert.equal((await editar({ acao: 'excluir', salaId: id, inventario: true }, bob)).status, 403);
+                const dentro = await noChat(rBob.body, id);
+                assert.equal((await editar({ acao: 'configurar', salaId: id, quarto: { nome: ' Sala nova ', acesso: 'senha', senha: 'abre', moveis: [], donoId: 'x' } })).status, 200);
+                const aviso = dentro.lista.at(-1).salaEvento;
+                assert.deepEqual([aviso.op, aviso.sala.nome, aviso.sala.senha, aviso.sala.moveis.length, (await ver()).senha], ['atualizada', 'Sala nova', undefined, 3, 'abre'], 'a senha não vai para os outros e os móveis ficam');
+                assert.equal((await ver(bob)).nome, 'Sala nova', 'quem está dentro continua vendo');
+                assert.deepEqual((await editar({ acao: 'par', salaId: id, movelId: 't1' }, bob)).body, { sala: 'outro-lado', nome: 'outro-lado', movelId: 't2' });
+                assert.equal((await editar({ acao: 'par', salaId: id, movelId: 'perto' })).status, 404);
+                const mesas = await conta_('mesa'), menor = (await editar({ acao: 'configurar', salaId: id, quarto: { planta: { porta: [0, 1], mapa: ['x000', '0000', 'x000'], alturaParede: 5, lixo: 1 } } })).body;
+                assert.deepEqual([menor.saiu, await conta_('mesa'), (await ver()).planta], [1, mesas + 1, { porta: [0, 1], mapa: ['x000', '0000', 'x000'], alturaParede: 5 }]);
+                // Moeda e presente: só o dono abre, e uma vez só
+                await salaDe(rAlice.body, id, { ...await ver(), moveis: [...(await ver()).moveis, { idMobi: 'moeda', classe: 'CF_10_coin_gold', x: 3, y: 0 }, { idMobi: 'caixa', classe: 'present_gen1', x: 3, y: 2, presente: { item: 'sofa', de: 'Bob' } }] });
+                const { creditos } = (await daConta()).moedas, sofas = await conta_('sofa'), abrir = (movelId, t) => editar({ acao: 'abrir', salaId: id, movelId }, t);
+                assert.equal((await abrir('moeda', bob)).status, 403);
+                assert.match((await editar({ acao: 'excluir', salaId: id, inventario: true })).body.erro, /coisas dentro/);
+                assert.deepEqual([(await abrir('moeda')).body.creditos, (await abrir('moeda')).status, (await daConta()).moedas.creditos], [10, 400, creditos + 10]);
+                assert.deepEqual([(await abrir('caixa')).body.classe, await conta_('sofa')], ['sofa', sofas + 1]);
+                const fim = await editar({ acao: 'excluir', salaId: id, inventario: true });
+                assert.deepEqual([fim.body.saiu, await conta_('mesa'), await ver(), dentro.lista.at(-1).salaEvento.op], [2, mesas + 2, undefined, 'excluida']);
+                assert((await daConta()).inventario.tele.pares.includes(900), 'o teleporte volta com o número do par');
+                dentro.sair();
+                await chamar(conta, pedido({ acao: 'salvar', estado: { favoritas: ['obra'] } }, token)); assert.deepEqual((await daConta()).favoritas, ['obra']);
+            }
             vendo.sair();
         }
     }

@@ -4,37 +4,59 @@
   <Grid>
     <Grid.RowDefinitions><RowDefinition /><RowDefinition Height="56" /></Grid.RowDefinitions>
 
-    <Grid x:Name="Palco" ClipToBounds="True" Background="Black" Cursor="Hand">
+    <Grid x:Name="Palco" Focusable="True" ClipToBounds="True" Background="Black" Cursor="Hand">
       <Canvas><Image x:Name="Cena" Stretch="Fill" AutomationProperties.Name="Sala. Clique no chão para andar e no seu boneco para ver as ações." /></Canvas>
       <local:Tinta x:Name="TintaWired" IsHitTestVisible="False" />
       <Canvas x:Name="Nomes" IsHitTestVisible="False" />
       <Canvas x:Name="Baloes" IsHitTestVisible="False" />
-      <StackPanel x:Name="Titulo" Margin="18,14" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
-        <TextBlock x:Name="NomeSala" Foreground="White" FontSize="17" FontWeight="Bold" />
-        <TextBlock x:Name="Presenca" Foreground="#a9c0c4" FontSize="12" />
+      <StackPanel x:Name="Titulo" Margin="18,14" HorizontalAlignment="Left" VerticalAlignment="Top">
+        <TextBlock x:Name="NomeSala" Foreground="White" FontSize="17" FontWeight="Bold" IsHitTestVisible="False" />
+        <TextBlock x:Name="Presenca" Foreground="#a9c0c4" FontSize="12" IsHitTestVisible="False" />
+        <Button x:Name="ConfigurarSala" Style="{StaticResource BotaoEscuro}" Margin="0,6,0,0" HorizontalAlignment="Left" Visibility="Collapsed" />
       </StackPanel>
 
-      <Border x:Name="Quartos" Style="{StaticResource Painel}" Width="330" Margin="12" HorizontalAlignment="Right" Visibility="Collapsed" Cursor="Arrow">
+      <Border x:Name="Quartos" Style="{StaticResource Painel}" Width="400" Margin="12" HorizontalAlignment="Right" Visibility="Collapsed" Cursor="Arrow">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="Quartos" FontWeight="Bold" FontSize="14" Margin="0,0,0,8" />
-          <TextBox x:Name="Busca" DockPanel.Dock="Top" Margin="0,0,0,8" AutomationProperties.Name="Buscar quarto" ToolTip="Buscar quarto" />
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button x:Name="CriarQuarto" DockPanel.Dock="Right" Content="Criar quarto" Background="{StaticResource Verde}" Padding="10,4" FontSize="11" />
+            <TextBlock Text="Quartos" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBox x:Name="Busca" DockPanel.Dock="Top" Margin="0,0,0,8" AutomationProperties.Name="Buscar quarto" ToolTip="Busca por nome, dono, categoria, descrição ou etiqueta" />
+          <ListBox x:Name="AbasQuartos" DockPanel.Dock="Top" Style="{DynamicResource Fichas}" Margin="0,0,0,4" AutomationProperties.Name="Quais quartos">
+            <ListBoxItem Content="Todos" /><ListBoxItem Content="Meus" /><ListBoxItem Content="Favoritos" /><ListBoxItem Content="Públicos" />
+          </ListBox>
+          <TextBlock x:Name="SemQuartos" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="2,4,2,8" Visibility="Collapsed" />
           <ListBox x:Name="ListaQuartos" BorderBrush="{StaticResource Linha}" BorderThickness="2" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Lista de quartos">
             <ListBox.ItemTemplate>
               <DataTemplate>
-                <DockPanel Margin="2,4">
-                  <StackPanel x:Name="Lotacao" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                    <Path Data="{DynamicResource IcoPessoa}" Stroke="#56666c" StrokeThickness="2" Width="16" Height="16" Margin="0,0,4,0">
+                <DockPanel Margin="2,3" Background="Transparent" ToolTip="{Binding Dica}">
+                  <Image DockPanel.Dock="Left" Source="{Binding Desenho}" Width="48" Height="34" Stretch="Uniform" Margin="0,0,8,0" />
+                  <Button x:Name="Engrenagem" DockPanel.Dock="Right" Style="{StaticResource BotaoBarra}" Click="ConfigurarDaLista" ToolTip="Configurar" AutomationProperties.Name="{Binding NomeEngrenagem}" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Path Data="{DynamicResource IcoEngrenagem}" Stroke="#14232a" StrokeThickness="1.6" Width="16" Height="16" />
+                  </Button>
+                  <Button DockPanel.Dock="Right" Style="{StaticResource BotaoBarra}" Click="FavoritarDaLista" ToolTip="Favorito" AutomationProperties.Name="{Binding NomeEstrela}" VerticalAlignment="Center">
+                    <Path x:Name="Estrela" Data="{DynamicResource IcoEstrela}" Stroke="#56666c" Fill="Transparent" StrokeThickness="1.4" StrokeLineJoin="Round" Width="16" Height="16" />
+                  </Button>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,2,0">
+                    <Path Data="{DynamicResource IcoPessoa}" Stroke="{Binding CorGente}" StrokeThickness="2" Width="16" Height="16" Margin="0,0,4,0">
                       <Path.LayoutTransform><ScaleTransform ScaleX=".75" ScaleY=".75" /></Path.LayoutTransform>
                     </Path>
-                    <TextBlock Text="{Binding Gente}" Foreground="#56666c" />
+                    <TextBlock Text="{Binding Gente}" Foreground="{Binding CorGente}" FontSize="11" VerticalAlignment="Center" />
                   </StackPanel>
                   <StackPanel>
-                    <TextBlock Text="{Binding Nome}" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Dono}" Foreground="#56666c" FontSize="11" TextTrimming="CharacterEllipsis" />
+                    <DockPanel>
+                      <Path x:Name="Tranca" DockPanel.Dock="Left" Data="{Binding Tranca}" ToolTip="{Binding ComoEntra}" Stroke="#14232a" StrokeThickness="1.6" Width="16" Height="16" Margin="0,0,4,0" VerticalAlignment="Center">
+                        <Path.LayoutTransform><ScaleTransform ScaleX=".8" ScaleY=".8" /></Path.LayoutTransform>
+                      </Path>
+                      <TextBlock Text="{Binding Nome}" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <TextBlock Text="{Binding Linha}" Foreground="#56666c" FontSize="11" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </DockPanel>
                 <DataTemplate.Triggers>
-                  <DataTrigger Binding="{Binding Gente}" Value=""><Setter TargetName="Lotacao" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                  <DataTrigger Binding="{Binding Tranca}" Value="{x:Null}"><Setter TargetName="Tranca" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                  <DataTrigger Binding="{Binding Meu}" Value="True"><Setter TargetName="Engrenagem" Property="Visibility" Value="Visible" /></DataTrigger>
+                  <DataTrigger Binding="{Binding Favorito}" Value="True"><Setter TargetName="Estrela" Property="Fill" Value="#f0b429" /></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate>
             </ListBox.ItemTemplate>
@@ -223,9 +245,9 @@
           </Border>
           <WrapPanel HorizontalAlignment="Right">
             <Button x:Name="UsarMovel" Content="Usar" Style="{StaticResource BotaoEscuro}" />
-            <Button x:Name="GirarMovel" Content="Girar" Style="{StaticResource BotaoEscuro}" ToolTip="Tecla R" />
-            <Button x:Name="MoverMovel" Content="Mover" Style="{StaticResource BotaoEscuro}" />
-            <Button x:Name="GuardarMovel" Content="Guardar" Style="{StaticResource BotaoEscuro}" ToolTip="Volta para o inventário (tecla Delete)" />
+            <Button x:Name="GirarMovel" Content="Girar" Style="{StaticResource BotaoEscuro}" ToolTip="Shift + clique no móvel ou R" />
+            <Button x:Name="MoverMovel" Content="Mover" Style="{StaticResource BotaoEscuro}" ToolTip="Alt + clique no móvel ou M" />
+            <Button x:Name="GuardarMovel" Content="Guardar" Style="{StaticResource BotaoEscuro}" ToolTip="Ctrl + clique no móvel ou Delete para guardar no inventário" />
           </WrapPanel>
           <WrapPanel x:Name="MenuWired" MaxWidth="260" HorizontalAlignment="Right" />
         </StackPanel>
@@ -264,7 +286,7 @@
           <StackPanel x:Name="BarraAmigos" Orientation="Horizontal" Margin="4,0,0,0" />
         </StackPanel>
         <TextBox x:Name="Fala" Style="{DynamicResource CaixaDeChat}" MaxLength="1014" AutomationProperties.Name="Mensagem"
-                 ToolTip="Enter envia, Shift+Enter grita. :sussurrar nome mensagem. @ chama um agente." />
+                 ToolTip="Digite :comandos para ver a lista. Enter envia, Shift+Enter grita. :sussurrar nome mensagem. @ chama um agente." />
       </DockPanel>
     </Border>
 

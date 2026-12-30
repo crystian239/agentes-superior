@@ -17,6 +17,7 @@ const { Sala } = await import('./regras/motor/sala.js');
 const { GESTOS, ehWired } = await import('./regras/motor/wired.js');
 const { arrumarCatalogo } = await import('./regras/motor/loja.js');
 const { ligarWired, ehRelogio } = await import('./regras/wired.js');
+const { ehDado, ehMaquinaOuComida, infoItemMao, itemDeMobi } = await import('./regras/motor/itens-mao.js');
 
 const catalogo = arrumarCatalogo(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../cache/dados/moveis.json'), 'utf8')));
 const espera = ms => new Promise(ok => setTimeout(ok, ms));
@@ -177,13 +178,13 @@ async function chegarPerto(m) {
     if (viajando) return false;
     if (longe([m.x, m.y]) <= 1) return true;
     const pedido = ++viagem;
-    if (!vizinhas(m).sort((a, b) => longe(a) - longe(b)).some(c => motor.andar(eu, ...c))) { avisar('Não dá para chegar perto da alavanca.'); return false; }
+    if (!vizinhas(m).sort((a, b) => longe(a) - longe(b)).some(c => motor.andar(eu, ...c))) { avisar('Não dá para chegar perto.'); return false; }
     do await espera(50); while (eu.de || eu.caminho.length);
     return !viajando && pedido === viagem && naSala(m, sala) && longe([m.x, m.y]) <= 1;
 }
 
-// A mesma ordem de usar() em legado/publico/app.js. "proprio" é o uso que o app ainda não sabe fazer: só avisa o WIRED.
-async function usar(m, tag, proprio) {
+// A mesma ordem de usar() em legado/publico/app.js. "proprio" é o móvel de que o app cuida: aqui só avisa o WIRED.
+async function usar(m, tag, proprio, soNaWeb) {
     if (motor.marcados) return;
     const usado = () => wired.disparar({ tipo: 'usado', mobi: m });
     if (ehWired(m)) return wired.configurar(m);
@@ -201,7 +202,22 @@ async function usar(m, tag, proprio) {
         }
         return usado();
     }
-    if (proprio) { avisar(`${motor.sala.info(m).nome} ainda só funciona na versão web.`); return usado(); }
+    if (proprio) return usado();
+    const info = motor.sala.info(m);
+    if (soNaWeb) { avisar(`${info.nome} ainda só funciona na versão web.`); return usado(); }
+    if (ehDado(info)) {
+        if (!await chegarPerto(m)) return;
+        m.estado = 1 + Math.floor(Math.random() * 6); m.desde = motor.tempo;
+        mandar({ t: 'usou', id: m.idMobi, estado: m.estado }); avisar(`${info.nome} rolou: ${m.estado}!`);
+        salvar(); wired.estadoMudou(m);
+        return usado();
+    }
+    if (ehMaquinaOuComida(info)) {
+        if (!await chegarPerto(m)) return;
+        eu.handitem = itemDeMobi(info);
+        avisar(`Você pegou: ${infoItemMao(eu.handitem)?.nome ?? 'item'}.`);
+        return usado();
+    }
     if (m.classe.startsWith('wf_floor_switch') && !await chegarPerto(m)) return;
     if (motor.usar(m)) { motor.assentar(); mandar({ t: 'usou', id: m.idMobi, estado: m.estado }); salvar(); wired.estadoMudou(m); }
     usado();
@@ -390,7 +406,7 @@ const chegou = {
     clique(m) { wired.disparar({ tipo: 'clique', mobi: movel(m.id), avatar: boneco(m.quem), casa: m.casa ?? null }); },
     marcar(m) { const a = movel(m.id); if (a) motor.eventos.marcar?.(a); },
     casa(m) { motor.eventos.marcarCasa?.(m.casa); },
-    usar(m) { const a = movel(m.id); if (a) return usar(a, m.tag, m.proprio); },
+    usar(m) { const a = movel(m.id); if (a) return usar(a, m.tag, m.proprio, m.soNaWeb); },
     menu(m) { const item = wired.itensMenuContexto(m.onde)[m.k]; if (item) wired.clicarMenuContexto(item, movel(m.id)); },
     fala(m) { const r = !!(motor.sala && wired.disparar({ tipo: 'fala', fala: m.fala }).ocultar); mandar({ t: 'falou', r: m.r, ocultar: r }); },
     acao(m) { wired.disparar({ tipo: 'acao', acao: GESTOS.indexOf(m.acao), danca: m.danca }); },
