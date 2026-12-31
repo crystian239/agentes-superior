@@ -1085,11 +1085,18 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             if (event === 'phx_join') {
                 const metas = {};
                 for (const { key, meta } of noCanal(topic).map(c => c.canais.get(topic))) if (meta) metas[key] = { metas: [meta] };
-                eu.canais.set(topic, { key: payload.config.presence.key });
+                eu.canais.set(topic, { key: payload.config.presence.key, pedido, avisos: [] });
                 eu.mandar({ topic, event: 'phx_reply', ref: pedido, payload: { status: 'ok', response: {} } });
                 eu.mandar({ topic, event: 'presence_state', ref: null, payload: metas });
             } else if (event === 'phx_leave') sair(topic);
-            else if (event === 'presence' && canal) publicar(topic, canal, payload.payload);
+            else if (event === 'presence' && canal) {
+                // O limite do Supabase: 5 presenças por pessoa a cada 30 s; quem passa cai do canal.
+                canal.avisos = canal.avisos.filter(h => Date.now() - h < 30_000);
+                if (canal.avisos.push(Date.now()) <= 5) return publicar(topic, canal, payload.payload);
+                falso.derrubados = (falso.derrubados ?? 0) + 1;
+                sair(topic);
+                eu.mandar({ topic, event: 'phx_close', ref: canal.pedido, payload: {} });
+            }
             else if (event === 'broadcast' && canal) for (const c of noCanal(topic)) if (c !== eu) c.mandar({ topic, event, ref: null, payload });
             else if (event === 'heartbeat' && !falso.mudo) eu.mandar({ topic, event: 'phx_reply', ref: pedido, payload: { status: 'ok', response: {} } });
         };
