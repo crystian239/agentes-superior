@@ -14,8 +14,8 @@ try {
  return r.fulfill({path:file});
  });
  const desenhos=[];page.on('request',r=>{if(r.url().includes('.nitro'))desenhos.push(r.url());});
- let realtime;const enviados=[];
- await page.routeWebSocket(/\/realtime\/v1\//,ws=>{realtime=ws;ws.onMessage(t=>enviados.push(JSON.parse(t)));});
+ let realtime,entradaB;const enviados=[],pedidoB=()=>entradaB;
+ await page.routeWebSocket(/\/realtime\/v1\//,ws=>{realtime=ws;ws.onMessage(t=>{const m=JSON.parse(t);enviados.push(m);if(m.event==='phx_join'&&m.topic.endsWith('teste-b'))entradaB=m.ref;});});
  await page.goto('https://hotel.test/index.html',{waitUntil:'domcontentloaded'});
  await page.evaluate(()=>go('escritorio'));
  await page.frameLocator('#hotelFrame').locator('#quadro').waitFor({state:'visible',timeout:10000});
@@ -79,6 +79,16 @@ try {
  enviados.length=0;await realtime.close();
  await aguardar(()=>foi('phx_join','teste-b')&&foi('presence','teste-b'),'reconecta e volta a aparecer');
  assert.ok(!foi('phx_join','teste-a'),'não volta para a sala antiga');
+ // O Supabase derruba quem publica a presença mais de 5 vezes em 30 s: andar só pode mandar "avatar".
+ const quantos=(evento,tipo)=>enviados.filter(m=>m.topic===sala('teste-b')&&m.event===evento&&(!tipo||m.payload.event===tipo)).length;
+ await new Promise(r=>setTimeout(r,400));enviados.length=0;
+ for(let x=1;x<=8;x++)await frame.evaluate(x=>fetch('/presenca',{method:'POST',body:JSON.stringify({x:1,y:1,danca:0,destino:[x,2]})}),x);
+ await aguardar(()=>quantos('broadcast','avatar')===8,'os oito passos saem');assert.equal(quantos('presence'),0,'andar não republica a presença');
+ const paraB=(event,payload,ref=null)=>realtime.send(JSON.stringify({topic:sala('teste-b'),event,payload,ref}));
+ paraB('presence_diff',{joins:{bia:meta('r4',1)},leaves:{}});await aguardar(()=>enviados.some(m=>m.payload.event==='avatar'&&m.payload.payload.avatar.x===8&&!m.payload.payload.avatar.destino),'quem chega recebe a posição de agora');
+ paraB('broadcast',{event:'avatar',payload:{deId:'bia',avatar:{id:'bia',nome:'Bia2',x:1,y:1,destino:[7,3]}}});
+ await aguardar(()=>frame.evaluate(()=>window.pessoasTeste.some(p=>p.nome==='Bia2'&&p.avatar.x===7&&p.avatar.y===3)),'a lista acompanha quem anda e troca de nome');
+ enviados.length=0;paraB('phx_close',{},pedidoB());await aguardar(()=>foi('phx_join','teste-b')&&foi('presence','teste-b'),'derrubado do canal, volta sozinho');
  // O CDN não deixa outros sites lerem os desenhos: eles precisam estar em docs/hotel/desenhos, com o nome que o jogo pede.
  assert.ok(desenhos.length>0&&desenhos.every(u=>u.startsWith('https://hotel.test/hotel/desenhos/')),'desenhos vêm do próprio site');
  const faltam=await frame.evaluate(async()=>{const r=[];for(const n of ['furni/sofa_silo','furni/exe_chair','roupas/hh_human_body','roupas/acc_chest_M_fish'])if(!(await fetch('/assets/'+n+'.nitro').catch(()=>({}))).ok)r.push(n);return r;});
