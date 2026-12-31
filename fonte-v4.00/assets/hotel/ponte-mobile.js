@@ -460,7 +460,14 @@
           var metas = joins[k].metas || [];
           if (metas.length) c.presenca[k] = metas[metas.length - 1];
         });
-        Object.keys(leaves).forEach(function (k) { delete c.presenca[k]; });
+        // Republicar a presenca chega como entrada e saida juntas: so
+        // sai quem nao voltou com outra referencia.
+        Object.keys(leaves).forEach(function (k) {
+          var atual = c.presenca[k];
+          if (atual && (leaves[k].metas || []).some(function (m) {
+            return m.phx_ref === atual.phx_ref;
+          })) delete c.presenca[k];
+        });
         if (c.aoPresenca) c.aoPresenca();
       } else if (m.event === 'broadcast' && c.aoEvento) {
         c.aoEvento(m.payload.event, m.payload.payload || {});
@@ -481,6 +488,13 @@
     wsEnviar({ topic: topico, event: 'phx_join', ref: String(++wsRef),
       payload: { config: { broadcast: { self: false },
         presence: { key: meuId } } } });
+    // Ao reconectar, quem ja estava na sala volta a aparecer.
+    if (canais[topico].marca) marcarPresenca(topico, canais[topico].marca);
+  }
+  function sairCanal(topico) {
+    delete canais[topico];
+    if (wsPronto) wsEnviar({ topic: topico, event: 'phx_leave',
+      ref: String(++wsRef), payload: {} });
   }
   function canal(nome, aoEvento, aoPresenca) {
     var topico = 'realtime:' + nome;
@@ -501,7 +515,9 @@
       payload: { type: 'broadcast', event: evento, payload: dados } });
   }
   function marcarPresenca(topico, dados) {
-    wsEnviar({ topic: topico, event: 'presence', ref: String(++wsRef),
+    if (canais[topico]) canais[topico].marca = dados;
+    // Sem conexao, entrarCanal publica assim que ela voltar.
+    if (wsPronto) wsEnviar({ topic: topico, event: 'presence', ref: String(++wsRef),
       payload: { type: 'presence', event: 'track', payload: dados } });
   }
 
@@ -602,6 +618,11 @@
     var avatar = { x: +q.get('x') || 0, y: +q.get('y') || 0,
       dir: +q.get('dir') || 2, figura: q.get('figura') || '',
       lema: q.get('lema') || '' };
+    // Trocou de sala: sai da anterior, senao continua visto e ouvindo la.
+    if (topicoSala && topicoSala !== 'realtime:hotel-sala-' + salaAtual) {
+      sairCanal(topicoSala);
+      pessoasSala = {};
+    }
     pessoasSala[meuId] = avatar;
     topicoSala = canal('hotel-sala-' + salaAtual, aoEventoSala,
       aoPresencaSala);
