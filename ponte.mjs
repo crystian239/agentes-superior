@@ -74,21 +74,28 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
     const lembrados = new Map(hotel.agentesFora?.ler() ?? []);   // sala -> { dono: { deId, lista } }: os agentes dos outros, que ficam aqui mesmo com o dono fora
     const bonecos = new Map();     // sala -> Map(dono:agente -> conexão fantasma)
     let ref = 0, webrtc = null;
-    // Ligação direta com cada navegador: passos e falas não gastam a cota do Supabase, que só apresenta os dois.
-    if (env.PONTE_DIRETO === '1') import('node-datachannel').then(m => { webrtc = m; }, e => console.warn(`Ligação direta desligada: ${e.message}`));
+    // Ligação direta com cada navegador: ligada por padrão (só desliga com PONTE_DIRETO=0).
+    // Passos e falas não gastam a cota do Supabase, que só apresenta os dois.
+    if (env.PONTE_DIRETO !== '0') import('node-datachannel').then(m => {
+        webrtc = m;
+        for (const [sala, daSala] of fantasmas)
+            for (const [id, f] of daSala)
+                if (f.querDireto && !f.pc) ligarDireto(sala, id, f);
+    }, e => console.warn(`Ligação direta desligada: ${e.message}`));
 
     function mandar(elo, event, payload, topic = elo.topico) {
         if (elo.ws?.readyState !== WebSocket.OPEN) return;
         elo.ws.send(JSON.stringify({ topic, event, payload, ref: String(++ref) }));
         return String(ref);
     }
-    // Direto se todos de fora estão ligados direto (ou se não há ninguém); senão, uma vez só pelo Supabase, que chega a todos.
+    // Só transmite passos, falas e agentes pelos canais P2P WebRTC abertos (sem fallback pelo Supabase).
     function difundir(elo, event, payload) {
         if (!elo.dentro) return;
         const { sala } = elo.c, presenca = ouvinte(sala)?.presenca;
-        const canais = presenca && [...presenca.keys()].filter(id => !id.startsWith(marca)).map(id => fantasmas.get(sala)?.get(id)?.canal);
-        if (!canais?.every(c => c?.isOpen())) return mandar(elo, 'broadcast', { type: 'broadcast', event, payload });
-        for (const c of canais) try { c.sendMessage(JSON.stringify({ event, payload })); } catch { /* fechou agora: o próximo passo já vai pelo Supabase */ }
+        const canais = presenca && [...presenca.keys()].filter(id => !id.startsWith(marca)).map(id => fantasmas.get(sala)?.get(id)?.canal).filter(c => c?.isOpen());
+        if (!canais?.length) return;
+        const texto = JSON.stringify({ event, payload });
+        for (const c of canais) try { c.sendMessage(texto); } catch { /* canal fechou agora */ }
     }
     const publico = a => Object.fromEntries(CAMPOS.filter(k => a[k] !== undefined).map(k => [k, a[k]]));
 
@@ -141,7 +148,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             // Republicar a presença chega como entrada e saída juntas: só sai quem ficou sem nenhuma.
             for (const [id, { phx_ref }] of metas(p.leaves)) if (presenca.get(id)?.delete(phx_ref) && !presenca.get(id).size) presenca.delete(id);
             if (elo === ouvinte(sala)) sincronizar(sala);
-        } else if (m.event === 'broadcast' && elo === ouvinte(sala)) ouvir(sala, p.event, p.payload);
+        } else if (m.event === 'broadcast' && elo === ouvinte(sala) && p.event === 'direto') ouvir(sala, p.event, p.payload);
     }
 
     // ---------- Ligação direta
@@ -162,7 +169,15 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             // Um pacote só, com todos os caminhos; se o STUN demorar, vai com os que já achou.
             pc.onGatheringStateChange(estado => { if (estado === 'complete') oferecer(); });
             setTimeout(oferecer, 2000).unref();
-            canal.onOpen(() => { f.canal = canal; });
+            canal.onOpen(() => {
+                f.canal = canal;
+                const atual = ouvinte(sala);
+                if (atual) {
+                    const texto = JSON.stringify({ event: 'avatar', payload: { deId: atual.id, avatar: { id: atual.id, nome: atual.c.nome, ...publico({ ...atual.c.avatar, gesto: null, destino: atual.destino }) } } });
+                    try { canal.sendMessage(texto); } catch { /* fechou agora */ }
+                    contarAgentes(atual, false);
+                }
+            });
             canal.onClosed(() => { if (f.pc === pc) desligar(f); });
             pc.onStateChange(estado => { if (['disconnected', 'failed', 'closed'].includes(estado) && f.pc === pc) desligar(f); });
             canal.onMessage(texto => {
@@ -255,9 +270,9 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             if (daSala.size >= MAX_REMOTOS) break;
             if (daSala.has(id) || id.startsWith(marca) || id.length > 64) continue;
             const meta = [...metas.values()].at(-1);
-            const f = { ...fantasma(sala, meta.nome, parado(lerAvatar(meta.avatar))), passos: [] };
+            const f = { ...fantasma(sala, meta.nome, parado(lerAvatar(meta.avatar))), passos: [], querDireto: meta.direto === true };
             daSala.set(id, f); hotel.conexoes.set(f.chave, f); entraram++;
-            if (meta.direto === true) ligarDireto(sala, id, f);
+            if (f.querDireto) ligarDireto(sala, id, f);
         }
         fantasmas.set(sala, daSala);
         arrumarAgentes(sala);
@@ -276,6 +291,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             try { f.pc.setRemoteDescription(d.resposta, 'answer'); } catch { desligar(f); }
             return;
         }
+        // Passos, falas e agentes chegam somente via canal P2P direto.
         const todos = dados => { for (const p of hotel.presentes(sala)) hotel.enviar(p, dados); };
         if (evento === 'avatar' || evento === 'agentes') {
             const agora = Date.now();

@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hotel Aurora</title>
 <link rel="icon" href="hotel/icones/barra/sair.png">
-<link rel="stylesheet" href="estilo.css">
+<script>
+/* O navegador guarda cada arquivo por minutos: sem a data da página no endereço, uma publicação misturava página nova com app.js antigo. */
+var versao = '?v=' + (Date.parse(document.lastModified) || '');
+document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
+</script>
 </head>
 <body>
 <header class="site"><div>
@@ -73,13 +77,11 @@
   }catch(e){}
 })();
 </script>
-<script src="config.js"></script>
-<script src="core.js"></script>
-<script src="convidados-sql.js"></script>
-<script src="ponte-web.js"></script>
-<script src="equipe.js"></script>
-<script src="gerente.js"></script>
-<script src="app.js"></script>
+<script>
+['config.js', 'core.js', 'convidados-sql.js', 'ponte-web.js', 'equipe.js', 'gerente.js', 'app.js'].forEach(function(f){
+  document.write('<script src="' + f + versao + '"><\/script>');
+});
+</script>
 <script>
 /* Se algum arquivo falhar ao carregar, avisa em vez de tela vazia.
    Nao apaga nada: contas e dados continuam salvos no aparelho. */

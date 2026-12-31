@@ -548,18 +548,14 @@
       return id !== meuId && !(d && d.canal && d.canal.readyState === 'open');
     });
   }
+  // Só transmite passos, falas e agentes pelos canais P2P WebRTC abertos (sem fallback pelo Supabase).
   function difundirNaSala(evento, dados) {
-    var c = canais[topicoSala], abertos = {};
-    var todos = c && c.presenca[meuId] && Object.keys(c.presenca).every(function (id) {
-      if (id === meuId) return true;
-      var d = diretos[id.slice(0, 13)];
-      if (!d || !d.canal || d.canal.readyState !== 'open') return false;
-      abertos[id.slice(0, 13)] = d.canal;
-      return true;
-    });
-    if (!todos) return difundir(topicoSala, evento, dados);
-    Object.keys(abertos).forEach(function (k) {
-      try { abertos[k].send(JSON.stringify({ event: evento, payload: dados })); } catch (e) {}
+    var texto = JSON.stringify({ event: evento, payload: dados });
+    Object.keys(diretos).forEach(function (k) {
+      var d = diretos[k];
+      if (d && d.canal && d.canal.readyState === 'open') {
+        try { d.canal.send(texto); } catch (e) {}
+      }
     });
   }
   function desligarDireto(marca) {
