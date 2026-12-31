@@ -544,8 +544,71 @@
   // O Supabase derruba quem publica a presenca mais de 5 vezes em 30s:
   // ela so vai ao entrar. Dai em diante o boneco segue como "avatar".
   function difundirAvatar(av) {
-    difundir(topicoSala, 'avatar', { deId: meuId,
+    difundirNaSala('avatar', { deId: meuId,
       avatar: Object.assign({ id: meuId, nome: meuNome() }, av) });
+  }
+  // ===== LIGACAO DIRETA com o .exe (ponte.mjs) =====
+  // O Supabase so apresenta os dois. Com todos da sala ligados direto,
+  // passos e falas nao gastam a cota; se nao der, seguem por ele.
+  var podeDireto = !!window.RTCPeerConnection;
+  var diretos = {}; // comeco dos ids de um .exe (exe-xxxxxxxx-) -> {pc, canal}
+  function difundirNaSala(evento, dados) {
+    var c = canais[topicoSala], abertos = {};
+    var todos = c && c.presenca[meuId] && Object.keys(c.presenca).every(function (id) {
+      if (id === meuId) return true;
+      var d = diretos[id.slice(0, 13)];
+      if (!d || !d.canal || d.canal.readyState !== 'open') return false;
+      abertos[id.slice(0, 13)] = d.canal;
+      return true;
+    });
+    if (!todos) return difundir(topicoSala, evento, dados);
+    Object.keys(abertos).forEach(function (k) {
+      try { abertos[k].send(JSON.stringify({ event: evento, payload: dados })); } catch (e) {}
+    });
+  }
+  function desligarDireto(marca) {
+    var d = diretos[marca];
+    delete diretos[marca];
+    if (d) d.pc.close();
+  }
+  function responderDireto(d) {
+    if (!podeDireto || d.para !== meuId || typeof d.oferta !== 'string' ||
+        !/^exe-\w{8}-/.test(d.deId)) return;
+    var marca = d.deId.slice(0, 13), topico = topicoSala;
+    desligarDireto(marca);
+    var pc = new RTCPeerConnection({ iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' }] });
+    var este = diretos[marca] = { pc: pc, canal: null };
+    function cair() { if (diretos[marca] === este) desligarDireto(marca); }
+    pc.onconnectionstatechange = function () {
+      if (/disconnected|failed|closed/.test(pc.connectionState)) cair();
+    };
+    pc.ondatachannel = function (ev) {
+      este.canal = ev.channel;
+      ev.channel.onclose = cair;
+      ev.channel.onmessage = function (e) {
+        var m; try { m = JSON.parse(e.data); } catch (x) { return; }
+        if (diretos[marca] !== este || !m || !m.payload ||
+            String(m.payload.deId).indexOf(marca) !== 0) return;
+        if (m.event === 'avatar' || m.event === 'fala')
+          aoEventoSala(m.event, m.payload);
+      };
+    };
+    pc.setRemoteDescription({ type: 'offer', sdp: d.oferta }).then(function () {
+      return pc.setLocalDescription();
+    }).then(function () {
+      // Um pacote so, com todos os caminhos; no maximo 2 s procurando.
+      return new Promise(function (ok) {
+        if (pc.iceGatheringState === 'complete') return ok();
+        pc.onicegatheringstatechange = function () {
+          if (pc.iceGatheringState === 'complete') ok();
+        };
+        setTimeout(ok, 2000);
+      });
+    }).then(function () {
+      if (diretos[marca] === este) difundir(topico, 'direto', { deId: meuId,
+        para: d.deId, resposta: pc.localDescription.sdp });
+    }).catch(cair);
   }
   // Como a pessoa fica para quem chega depois: ja no destino, sem gesto.
   function parado(av) {
@@ -619,7 +682,8 @@
       entregar({ modo: d.modo || 'falar', texto: d.texto, nome: d.nome,
         de: d.deId, para: d.para ? meuNome() : undefined,
         x: d.x, y: d.y });
-    } else if (evento === 'agentes-quarto') aplicarRemotoAgentes(d);
+    } else if (evento === 'direto') responderDireto(d);
+    else if (evento === 'agentes-quarto') aplicarRemotoAgentes(d);
     else if (evento === 'avatar') {
       // A presenca so guarda a entrada: atualiza a copia daqui.
       var c = canais[topicoSala], quem = c && c.presenca[d.deId];
@@ -671,6 +735,7 @@
     // Trocou de sala: sai da anterior, senao continua visto e ouvindo la.
     if (topicoSala && topicoSala !== 'realtime:hotel-sala-' + salaAtual) {
       sairCanal(topicoSala);
+      Object.keys(diretos).forEach(desligarDireto);
       pessoasSala = {};
     }
     pessoasSala[meuId] = avatar;
@@ -681,7 +746,7 @@
       if (fonteChat !== self) return;
       entregar({ chave: minhaChave, id: meuId });
       marcarPresenca(topicoSala,
-        { nome: meuNome(), avatar: avatar, sala: salaAtual });
+        { nome: meuNome(), avatar: avatar, sala: salaAtual, direto: podeDireto });
       marcarPresenca(topicoGeral,
         { nome: meuNome(), sala: salaAtual });
       listaPessoas();
@@ -1574,7 +1639,7 @@
         enviarPedidoAgente('@' + fala.texto.trim().slice(1)
           .split(/\s+/)[0], fala.texto.trim(),
           [fala.x, fala.y]);
-      if (topicoSala) difundir(topicoSala, 'fala', fala);
+      if (topicoSala) difundirNaSala('fala', fala);
       entregar({ modo: fala.modo, texto: fala.texto, nome: fala.nome,
         de: meuId, para: corpo.para ? (pessoasSala[corpo.para] || {}).nome
           : undefined, x: fala.x, y: fala.y });
@@ -1612,7 +1677,7 @@
           difundirAvatar(av);
           // Guardada para publicar de novo so se a conexao cair.
           canais[topicoSala].marca =
-            { nome: meuNome(), avatar: parado(av), sala: salaAtual };
+            { nome: meuNome(), avatar: parado(av), sala: salaAtual, direto: podeDireto };
         }
       }
       return respostaJson({ ok: true });
