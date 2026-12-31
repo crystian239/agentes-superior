@@ -303,7 +303,7 @@ export function abrirBanco(caminho = ':memory:') {
                 planta: d.planta, piso: d.piso || { cor: '#989865', xadrez: false }, parede: d.parede || { cor: '#bdbfce' },
                 visitas: d.visitas || 0, ultima: d.ultima || r.atualizado_em,
             };
-        }).filter(s => s.acesso !== 'invisivel' || (solicitanteId && s.donoId === solicitanteId));
+        }).filter(s => s.acesso !== 'invisivel' || (solicitanteId && (s.donoId === solicitanteId || convidadoPode(lerModeracao(s.id), solicitanteId, 'entrar'))));
     }
 
     function migrarEstadoLocal(contaId, estadoLocal) {
@@ -520,6 +520,39 @@ export function abrirBanco(caminho = ':memory:') {
 
     const verInventario = contaId => mexerInventario(contaId, inventario => { for (const i of Object.values(inventario)) i.novos = 0; return {}; }).inventario;
 
+    // Mercado no app nativo: o móvel sai do inventário (fica guardado na oferta) ou volta a ele na mesma gravação.
+    // Teleporte em par fica de fora: a oferta e a troca com o site não guardam o número do par.
+    const contem = (inventario, classes) => classes.every(c => Object.hasOwn(inventario, c) && !inventario[c].pares?.length && inventario[c].n >= classes.filter(x => x === c).length);
+    const lerInventario = contaId => parse(qContaId.get(contaId)?.inventario_json, {});
+    const temMoveis = (contaId, classes) => contem(lerInventario(contaId), classes);
+    const anunciarDoInventario = (contaId, oferta) => mexerInventario(contaId, inventario => {
+        if (!contem(inventario, [oferta.classe])) return null;
+        tirar(inventario, oferta.classe); inserirOferta(oferta);
+        return {};
+    });
+    const entregarDoMercado = (contaId, classe, gravar) => mexerInventario(contaId, inventario => { guardar(inventario, classe, 1); gravar(); return {}; });
+
+    // Troca com alguém no app nativo: os dois lados mudam juntos, ou nenhum. Devolve quem não tem o que ofereceu, ou null.
+    function trocarMoveis(a, b) {
+        sqlite.exec('BEGIN IMMEDIATE');
+        try {
+            const lados = [a, b].map(l => ({ ...l, inventario: lerInventario(l.contaId), carteira: obterCarteira(l.contaId) }));
+            const falta = lados.find(l => !l.carteira || !contem(l.inventario, l.itens) || l.carteira.creditos < l.creditos);
+            if (!falta) {
+                for (const l of lados) for (const c of l.itens) tirar(l.inventario, c);
+                lados.forEach((l, i) => {
+                    const outro = lados[1 - i];
+                    for (const c of outro.itens) guardar(l.inventario, c, 1);
+                    l.carteira.creditos += outro.creditos - l.creditos; l.carteira.vendas++;
+                    salvarCarteira(l.contaId, l.carteira);
+                    sqlite.prepare('UPDATE contas SET inventario_json = ? WHERE id = ?').run(JSON.stringify(l.inventario), l.contaId);
+                });
+            }
+            sqlite.exec('COMMIT');
+            return falta ? falta.nome : null;
+        } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+    }
+
     const listarMercado = () => sqlite.prepare('SELECT id, classe, nome, vendedor, vendedor_id AS vendedorId, preco, criada FROM mercado ORDER BY criada DESC').all();
     const inserirOferta = o => sqlite.prepare('INSERT OR REPLACE INTO mercado (id, classe, nome, vendedor, vendedor_id, preco, criada) VALUES (?, ?, ?, ?, ?, ?, ?)').run(o.id, o.classe, o.nome, o.vendedor, o.vendedorId, o.preco, o.criada);
     const removerOferta = id => sqlite.prepare('DELETE FROM mercado WHERE id = ?').run(String(id));
@@ -527,6 +560,8 @@ export function abrirBanco(caminho = ':memory:') {
     const lerWiredVar = chave => sqlite.prepare('SELECT valor FROM wired_vars WHERE chave = ?').get(chave)?.valor ?? 0;
     const gravarWiredVar = (chave, valor) => sqlite.prepare('INSERT INTO wired_vars (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor').run(chave, valor);
 
+    // Convidado do dono: até quando vale (0 = sem prazo) e o que pode fazer na sala.
+    const convidadoPode = (m, contaId, o) => { const c = m.convidados?.[contaId]; return !!c && (!c.expira || c.expira > Date.now()) && (!o || c.pode.includes(o)); };
     const lerModeracao = salaId => parse(sqlite.prepare('SELECT dados_json FROM moderacao_salas WHERE sala_id = ?').get(salaId)?.dados_json, { silenciados: {}, banidos: {} });
     const gravarModeracao = (salaId, m) => sqlite.prepare('INSERT INTO moderacao_salas (sala_id, dados_json) VALUES (?, ?) ON CONFLICT(sala_id) DO UPDATE SET dados_json = excluded.dados_json').run(salaId, JSON.stringify(m));
 
@@ -537,10 +572,11 @@ export function abrirBanco(caminho = ':memory:') {
         carregarEstadoConta, salvarEstadoConta, migrarEstadoLocal,
         obterCarteira, salvarCarteira,
         moverComInventario, reformarSala, entregarCompra, premiar, verInventario, gravarWired,
+        temMoveis, anunciarDoInventario, entregarDoMercado, trocarMoveis, lerInventario,
         listarSalas, obterSala, salvarSala, excluirSala, aplicarOperacaoSala,
         listarMercado, inserirOferta, removerOferta,
         lerWiredVar, gravarWiredVar,
-        lerModeracao, gravarModeracao,
+        lerModeracao, gravarModeracao, convidadoPode,
         inserirDenuncia,
         fechar: () => sqlite.close(),
     };

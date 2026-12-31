@@ -324,6 +324,9 @@ function enviarPara(contaId, dados) {
     return abas.length;
 }
 
+// O que cada convidado pode: entrar sem senha, mudar móveis de lugar, falar com os agentes do dono e mexer no quadro.
+const PODE_CONVIDADO = ['entrar', 'arrumar', 'agentes', 'tarefas'], MAX_CONVIDADOS = 8;
+const podeDoConvidado = (sala, contaId) => { const m = obterModSala(sala); return db.convidadoPode(m, contaId) ? m.convidados[contaId].pode : []; };
 // As regras de cada sala ficam no banco, junto da sala; as públicas não estão lá e são abertas.
 const liberados = new Set();   // `sala:conta` de quem acertou a senha ou teve a campainha atendida
 const ehDono = (sala, contaId) => !!contaId && db.obterSala(sala)?.donoId === contaId;
@@ -331,6 +334,7 @@ function barreira(sala, contaId) {
     const reg = db.obterSala(sala), acesso = reg?.dados.acesso || 'aberta';
     if (!reg || reg.donoId === contaId) return null;
     if (estaBanido(obterModSala(sala), contaId)) return 'banido';
+    if (db.convidadoPode(obterModSala(sala), contaId, 'entrar')) return null;
     return acesso === 'aberta' || acesso !== 'invisivel' && liberados.has(`${sala}:${contaId}`) ? null : acesso;
 }
 
@@ -382,11 +386,13 @@ export async function chat(req, res) {
         };
         const c = { res, id, chave, sala, nome: apelido, contaId: dela.id, recentes: [], avatar,
             // O app nativo ainda não guarda presentes e trocas: para eles, quem está só no app conta como fora do hotel.
-            semCaixa: p.get('app') === '1' };
+            semCaixa: p.get('app') === '1',
+            // O app novo troca móveis: quem mexe no inventário dele é o servidor.
+            trocaNativa: p.get('app') === '1' && p.get('troca') === '1' };
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
         conexoes.set(chave, c);
-        res.on('close', () => { conexoes.delete(chave); ponte?.sair(c); atualizarLista(sala); });
-        enviar(c, { chave, id });
+        res.on('close', () => { conexoes.delete(chave); largarTrocas(chave); ponte?.sair(c); atualizarLista(sala); });
+        enviar(c, { chave, id, convidado: podeDoConvidado(sala, dela.id) });
         ponte?.entrar(c);
         return atualizarLista(sala);
     }
@@ -404,13 +410,22 @@ export async function chat(req, res) {
     const { chave, modo, texto, para, x, y } = corpo ?? {}, c = conexoes.get(chave);
     if (!c) return fim(401);
     if (estaSilenciado(obterModSala(c.sala), c.contaId)) return fim(403);
+    // O agente vive no PC do dono: é ele quem conta aos convidados o que o agente respondeu.
+    if (corpo.agente !== undefined) {
+        const agente = String(corpo.agente).replace(/\p{C}/gu, '').trim().slice(0, 30);
+        if (!ehDono(c.sala, c.contaId)) return fim(403);
+        if (!agente || typeof texto !== 'string' || !texto.trim() || texto.length > 900 || /\p{Cc}/u.test(texto)) return fim(400);
+        for (const a of presentes(c.sala)) enviar(a, { modo: 'falar', texto: texto.trim(), de: c.id, nome: agente, agente: true });
+        return fim(204);
+    }
     if (!['falar', 'gritar', 'sussurrar'].includes(modo) || !falaValida(texto)) return fim(400);
     const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
     if (modo === 'sussurrar' ? !alvo || alvo === c : para != null) return fim(409);
     if (alvo?.remoto) return jsonResp(res, 400, SO_CONVERSA);   // 409 apareceria como "o destinatário saiu da sala"
     if (flood(c, texto)) return fim(429);
     const pos = typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? { x, y } : {};
-    for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome, ...pos });
+    const pode = alvo ? [] : podeDoConvidado(c.sala, c.contaId);
+    for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome, ...pos, ...(pode.length && ehDono(c.sala, a.contaId) && { convidado: pode }) });
     if (!alvo) ponte?.falar(c, { modo, texto: texto.trim(), ...pos });
     return fim(204);
 }
@@ -615,7 +630,7 @@ export async function moderacao(req, res) {
         if (!ehDono(sala, dela.id)) return jsonResp(res, 403, { erro: 'proibido' });
         const m = obterModSala(sala), agora = Date.now();
         const ativos = mapa => Object.values(mapa ?? {}).filter(e => e.expira === 0 || e.expira > agora);
-        return jsonResp(res, 200, { silenciados: ativos(m.silenciados), banidos: ativos(m.banidos) });
+        return jsonResp(res, 200, { silenciados: ativos(m.silenciados), banidos: ativos(m.banidos), convidados: Object.values(m.convidados ?? {}) });
     }
     if (req.method !== 'POST') return jsonResp(res, 405);
     const corpo = await lerJson(req, res, 2048);
@@ -637,6 +652,19 @@ export async function moderacao(req, res) {
     if (id === dela.id) return jsonResp(res, 400, { erro: 'Você é o dono desta sala.' });
     const avisarAlvo = extra => { for (const c of presentes(sala)) if (c.contaId === id) enviar(c, { moderacao: { acao, sala, alvo, motivo, ...extra } }); };
     const tipo = { silenciar: 'silenciados', dessilenciar: 'silenciados', banir: 'banidos', desbanir: 'banidos' }[acao];
+    if (acao === 'convidar' || acao === 'desconvidar') {
+        const lista = m.convidados ??= {};
+        if (acao === 'desconvidar') { delete lista[id]; liberados.delete(`${sala}:${id}`); }
+        else {
+            const pode = PODE_CONVIDADO.filter(p => Array.isArray(corpo.pode) && corpo.pode.includes(p)), dias = Number(corpo.dias) || 0;
+            if (!pode.length || dias < 0 || dias > 365) return jsonResp(res, 400, { erro: 'Marque o que a pessoa pode fazer.' });
+            if (!lista[id] && Object.keys(lista).length >= MAX_CONVIDADOS) return jsonResp(res, 409, { erro: `O quarto já tem ${MAX_CONVIDADOS} convidados.` });
+            lista[id] = { nome: String(alvo), pode, expira: dias ? Date.now() + dias * 864e5 : 0 };
+        }
+        db.gravarModeracao(sala, m);
+        avisarAlvo({ pode: podeDoConvidado(sala, id) });
+        return jsonResp(res, 204);
+    }
     if (acao === 'expulsar') avisarAlvo();
     else if (acao === 'dessilenciar' || acao === 'desbanir') removerModeracao(m, tipo, id);
     else if (tipo) {
@@ -645,6 +673,7 @@ export async function moderacao(req, res) {
         m[tipo][id].nome = String(alvo);
         avisarAlvo(acao === 'silenciar' ? { minutos: min } : {});
         if (acao === 'banir') {
+            delete m.convidados?.[id];
             liberados.delete(`${sala}:${id}`);
             for (const c of presentes(sala)) if (c.contaId === id) c.res.end();
         }
@@ -798,8 +827,8 @@ export async function amizade(req, res) {
 const resumoCarteira = c => ({ ilimitada: true, creditos: c.creditos, duckets: c.duckets, diamantes: c.diamantes, hcAte: c.hcAte, bcAte: c.bcAte, bcUsados: c.bcUsados, bcLimite: c.bcLimite, vendas: c.vendas, totalItens: Object.values(c.itens).reduce((s, n) => s + n, 0) });
 
 // O app nativo mudou algo desta conta: a versão web aberta em outro lugar atualiza a cópia dela, para não salvar a antiga por cima.
-function avisarConta(contaId, dados) {
-    for (const c of conexoes.values()) if (c.contaId === contaId && !c.semCaixa) enviar(c, { contaMudou: dados });
+function avisarConta(contaId, dados, menos) {
+    for (const c of conexoes.values()) if (c.contaId === contaId && !c.semCaixa && c.chave !== menos) enviar(c, { contaMudou: dados });
 }
 
 export async function economia(req, res) {
@@ -864,31 +893,50 @@ export async function economia(req, res) {
         const teto = tetoPrecoMercado(c.vendas);
         if (!classe || preco < 1 || preco > teto) return jsonResp(res, 400, { erro: `Preço deve ficar entre 1 e ${teto} créditos.` });
         const oferta = { id: `mkt-${Date.now()}-${Math.floor(Math.random() * 1000)}`, classe, nome, vendedor: dela.nome, vendedorId: donoId, preco, criada: agora };
+        // "entregar" (app nativo): o móvel sai do inventário aqui. O site tira o dele por conta própria.
+        let inventario;
+        if (corpo.entregar === true) {
+            const r = db.anunciarDoInventario(donoId, oferta);
+            if (!r) return jsonResp(res, 409, { erro: 'Você não tem esse móvel no inventário (teleporte em par não pode ser anunciado).' });
+            ({ inventario } = r);
+            avisarConta(donoId, { inventario });
+        } else db.inserirOferta(oferta);
         mercado.unshift(oferta);
-        db.inserirOferta(oferta);
-        return jsonResp(res, 201, { oferta, taxa: 0, carteira: resumoCarteira(c), mercado: [...mercado] });
+        return jsonResp(res, 201, { oferta, taxa: 0, carteira: resumoCarteira(c), mercado: [...mercado], inventario });
     }
     if (acao === 'comprar_mercado') {
         const idx = mercado.findIndex(o => o.id === corpo.id);
         if (idx < 0) return jsonResp(res, 404, { erro: 'Oferta não encontrada.' });
         const o = mercado[idx];
-        c.itens[o.classe] = (c.itens[o.classe] ?? 0) + 1;
-        db.salvarCarteira(donoId, c);
-        const vend = db.obterCarteira(o.vendedorId);   // o próprio hotel vende e não tem carteira
-        if (vend) {
-            vend.creditos += o.preco; vend.vendas++;
-            db.salvarCarteira(o.vendedorId, vend);
-        }
+        const pagar = () => {
+            c.itens[o.classe] = (c.itens[o.classe] ?? 0) + 1;
+            db.salvarCarteira(donoId, c);
+            const vend = db.obterCarteira(o.vendedorId);   // o próprio hotel vende e não tem carteira
+            if (vend) {
+                vend.creditos += o.preco; vend.vendas++;
+                db.salvarCarteira(o.vendedorId, vend);
+            }
+            db.removerOferta(o.id);
+        };
+        let inventario;
+        if (corpo.entregar === true) {
+            ({ inventario } = db.entregarDoMercado(donoId, o.classe, pagar));
+            avisarConta(donoId, { inventario });
+        } else pagar();
         mercado.splice(idx, 1);
-        db.removerOferta(o.id);
-        return jsonResp(res, 200, { ok: true, oferta: o, carteira: resumoCarteira(c), mercado: [...mercado] });
+        return jsonResp(res, 200, { ok: true, oferta: o, carteira: resumoCarteira(c), mercado: [...mercado], inventario });
     }
     if (acao === 'cancelar_mercado') {
         const idx = mercado.findIndex(o => o.id === corpo.id && o.vendedorId === donoId);
         if (idx < 0) return jsonResp(res, 404);
-        const [removida] = mercado.splice(idx, 1);
-        db.removerOferta(removida.id);
-        return jsonResp(res, 200, { ok: true, oferta: removida, mercado: [...mercado] });
+        const removida = mercado[idx];
+        let inventario;
+        if (corpo.entregar === true) {
+            ({ inventario } = db.entregarDoMercado(donoId, removida.classe, () => db.removerOferta(removida.id)));
+            avisarConta(donoId, { inventario });
+        } else db.removerOferta(removida.id);
+        mercado.splice(idx, 1);
+        return jsonResp(res, 200, { ok: true, oferta: removida, mercado: [...mercado], inventario });
     }
     if (acao === 'presentear') {
         const { para, classe, mensagem = '' } = corpo;
@@ -1110,7 +1158,8 @@ export async function salasRede(req, res) {
         const { op } = corpo;
         if (!op) return jsonResp(res, 400);
         const reg = db.obterSala(c.sala);
-        if (reg && OPS_DONO_SALA.has(op) && c.contaId !== reg.donoId) return jsonResp(res, 403, { erro: 'Apenas o dono pode editar esta sala.' });
+        const arrumando = reg && c.contaId !== reg.donoId && ['mover', 'girar'].includes(op) && podeDoConvidado(c.sala, c.contaId).includes('arrumar');
+        if (reg && OPS_DONO_SALA.has(op) && c.contaId !== reg.donoId && !arrumando) return jsonResp(res, 403, { erro: 'Apenas o dono pode editar esta sala.' });
         let feito = null;
         if (reg && op === 'colocar' && corpo.movel && typeof corpo.movel === 'object') {
             corpo.movel.colocadoPor = 'jogador ' + reg.donoNome;
@@ -1118,7 +1167,7 @@ export async function salasRede(req, res) {
         }
         if (reg && op === 'mover' && corpo.lugar && typeof corpo.lugar === 'object') {
             delete corpo.lugar.colocadoPor;
-            corpo.lugar.movidoPor = 'jogador ' + reg.donoNome;
+            corpo.lugar.movidoPor = 'jogador ' + (arrumando ? c.nome : reg.donoNome);
         }
         if (corpo.inventario === true) {
             if (!reg || !['colocar', 'guardar', 'recolher_tudo'].includes(op)) return jsonResp(res, 400);
@@ -1231,6 +1280,15 @@ function notificarTroca(t) {
     }
 }
 
+// Quem sai da sala com o app no meio desfaz a troca: a chave dele não volta.
+function largarTrocas(chave) {
+    for (const t of trocasAtivas.values()) if (t.nativa && (t.a.chave === chave || t.b.chave === chave)) {
+        t.cancelada = true;
+        notificarTroca(t);
+        trocasAtivas.delete(t.id);
+    }
+}
+
 export async function trocaRede(req, res) {
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
     if (req.method !== 'POST') return jsonResp(res, 405);
@@ -1241,12 +1299,14 @@ export async function trocaRede(req, res) {
     const { acao } = corpo;
     if (acao === 'iniciar') {
         if (doSite(corpo.paraId, corpo.paraNome)) return jsonResp(res, 409, SO_CONVERSA);
-        const alvo = [...conexoes.values()].find(x => x.contaId && !x.semCaixa && x.contaId !== c.contaId && (x.id === corpo.paraId || (corpo.paraNome && normalizarNome(x.nome) === normalizarNome(corpo.paraNome))));
+        const alvo = [...conexoes.values()].find(x => x.contaId && (!x.semCaixa || x.trocaNativa) && x.contaId !== c.contaId && (x.id === corpo.paraId || (corpo.paraNome && normalizarNome(x.nome) === normalizarNome(corpo.paraNome))));
         if (!alvo) return jsonResp(res, 404, { erro: 'Usuário não encontrado online.' });
         const t = {
             id: `trd-${crypto.randomUUID()}`, sala: c.sala, concluida: false, cancelada: false,
-            a: { chave: c.chave, id: c.id, contaId: c.contaId, nome: c.nome, itens: [], creditos: 0, aceito: false, confirmado: false },
-            b: { chave: alvo.chave, id: alvo.id, contaId: alvo.contaId, nome: alvo.nome, itens: [], creditos: 0, aceito: false, confirmado: false },
+            // Com o app nativo num dos lados, o servidor confere e move os móveis; entre duas pessoas no site, cada tela move os seus.
+            nativa: !!(c.semCaixa || alvo.semCaixa),
+            a: { chave: c.chave, id: c.id, contaId: c.contaId, nome: c.nome, app: !!c.semCaixa, itens: [], creditos: 0, aceito: false, confirmado: false },
+            b: { chave: alvo.chave, id: alvo.id, contaId: alvo.contaId, nome: alvo.nome, app: !!alvo.semCaixa, itens: [], creditos: 0, aceito: false, confirmado: false },
         };
         trocasAtivas.set(t.id, t);
         notificarTroca(t);
@@ -1265,20 +1325,33 @@ export async function trocaRede(req, res) {
     }
     const zerarAceite = () => { t.a.aceito = t.b.aceito = t.a.confirmado = t.b.confirmado = false; };
     if (acao === 'adicionar' && typeof corpo.classe === 'string' && eu.itens.length < 9) {
+        if (t.nativa && !db.temMoveis(eu.contaId, [...eu.itens, corpo.classe])) return jsonResp(res, 409, { erro: 'Você não tem esse móvel no inventário (teleporte em par não entra na troca).' });
         eu.itens.push(corpo.classe); zerarAceite();
     } else if (acao === 'remover' && typeof corpo.indice === 'number') {
         eu.itens.splice(corpo.indice, 1); zerarAceite();
     } else if (acao === 'creditos') {
-        eu.creditos = Math.max(0, Math.floor(Number(corpo.valor) || 0)); zerarAceite();
+        const valor = Math.max(0, Math.floor(Number(corpo.valor) || 0));
+        if (t.nativa && valor > db.obterCarteira(eu.contaId).creditos) return jsonResp(res, 409, { erro: 'Você não tem tantos créditos.' });
+        eu.creditos = valor; zerarAceite();
     } else if (acao === 'aceitar') {
         eu.aceito = !eu.aceito; eu.confirmado = false;
     } else if (acao === 'confirmar') {
         if (!t.a.aceito || !t.b.aceito) return jsonResp(res, 409, { erro: 'Ambos precisam aceitar antes de confirmar.' });
         eu.confirmado = true;
         if (t.a.confirmado && t.b.confirmado) {
-            const ca = db.obterCarteira(t.a.contaId), cb = db.obterCarteira(t.b.contaId);
-            ca.vendas++; db.salvarCarteira(t.a.contaId, ca);
-            cb.vendas++; db.salvarCarteira(t.b.contaId, cb);
+            if (t.nativa) {
+                const falta = db.trocarMoveis(t.a, t.b);
+                if (falta) {
+                    zerarAceite(); notificarTroca(t);
+                    return jsonResp(res, 409, { erro: `${falta} não tem mais o que ofereceu. Nada foi trocado.` });
+                }
+                // A aba que participa move os móveis na tela dela; avisá-la também faria a mudança duas vezes.
+                for (const p of [t.a, t.b]) avisarConta(p.contaId, { inventario: db.lerInventario(p.contaId) }, p.app ? undefined : p.chave);
+            } else {
+                const ca = db.obterCarteira(t.a.contaId), cb = db.obterCarteira(t.b.contaId);
+                ca.vendas++; db.salvarCarteira(t.a.contaId, ca);
+                cb.vendas++; db.salvarCarteira(t.b.contaId, cb);
+            }
             t.concluida = true;
             notificarTroca(t);
             trocasAtivas.delete(t.id);
