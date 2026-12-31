@@ -1326,7 +1326,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     {
         const avisar = console.warn, jwt = role => `a.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.b`;
         console.warn = () => {};
-        for (const e of [{}, { ...env, PONTE_SITE: '0' }, { PONTE_SITE: '1' }, { ...env, PONTE_CHAVE: 'sb_secret_x' }, { ...env, PONTE_CHAVE: jwt('service_role') }]) {
+        for (const e of [{ PONTE_SITE: '0' }, { ...env, PONTE_SITE: '0' }, { ...env, PONTE_URL: 'invalido' }, { ...env, PONTE_CHAVE: 'sb_secret_x' }, { ...env, PONTE_CHAVE: jwt('service_role') }]) {
             ligarPonte(e, rapida);
             const a = await noChat(ana, 'pub-recepcao');
             assert.equal((await dizer(a, { texto: 'só aqui' })).status, 204); a.sair();

@@ -57,10 +57,14 @@ function ehPublica(chave) {
     try { return JSON.parse(Buffer.from(chave.split('.')[1], 'base64url')).role === 'anon'; } catch { return false; }
 }
 
-/** Cria a ponte se o .env pedir. "hotel" é o que o servidor empresta: conexoes, presentes, enviar, atualizarLista, falaValida e flood. */
+const PONTE_URL_PADRAO = 'https://xrnasaatjalabztqsgpx.supabase.co';
+const PONTE_CHAVE_PADRAO = 'sb_publishable_evCBh1_V5maHrXXGxfGbBQ_UbYByfe2';
+
+/** Cria a ponte por padrão (só desliga com PONTE_SITE=0). "hotel" é o que o servidor empresta: conexoes, presentes, enviar, atualizarLista, falaValida e flood. */
 export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = ['stun:stun.l.google.com:19302'] } = {}) {
-    if (env.PONTE_SITE !== '1') return null;
-    const { PONTE_URL = '', PONTE_CHAVE = '' } = env;
+    if (env.PONTE_SITE === '0') return null;
+    const PONTE_URL = env.PONTE_URL || PONTE_URL_PADRAO;
+    const PONTE_CHAVE = env.PONTE_CHAVE || PONTE_CHAVE_PADRAO;
     if (!/^https?:\/\//.test(PONTE_URL) || !URL.canParse(PONTE_URL) || !ehPublica(PONTE_CHAVE)) {
         console.warn('Ponte com o site desligada: confira PONTE_URL e PONTE_CHAVE no .env (só a chave pública do Supabase).');
         return null;
