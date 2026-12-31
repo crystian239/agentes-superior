@@ -1,0 +1,352 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.crystian.agentessuperior"
+    android:versionCode="115"
+    android:versionName="3.93">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+
+    <application
+        android:label="Agentes Superior"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:allowBackup="true"
+        android:supportsRtl="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="fullSensor"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".Slot_muse_01" android:exported="false"
+            android:process=":muse01"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_02" android:exported="false"
+            android:process=":muse02"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_03" android:exported="false"
+            android:process=":muse03"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_04" android:exported="false"
+            android:process=":muse04"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_05" android:exported="false"
+            android:process=":muse05"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_06" android:exported="false"
+            android:process=":muse06"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_07" android:exported="false"
+            android:process=":muse07"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_08" android:exported="false"
+            android:process=":muse08"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_09" android:exported="false"
+            android:process=":muse09"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_10" android:exported="false"
+            android:process=":muse10"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_11" android:exported="false"
+            android:process=":muse11"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_12" android:exported="false"
+            android:process=":muse12"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_13" android:exported="false"
+            android:process=":muse13"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_14" android:exported="false"
+            android:process=":muse14"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_15" android:exported="false"
+            android:process=":muse15"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_16" android:exported="false"
+            android:process=":muse16"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_17" android:exported="false"
+            android:process=":muse17"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_18" android:exported="false"
+            android:process=":muse18"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_19" android:exported="false"
+            android:process=":muse19"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_muse_20" android:exported="false"
+            android:process=":muse20"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_01" android:exported="false"
+            android:process=":claude01"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_02" android:exported="false"
+            android:process=":claude02"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_03" android:exported="false"
+            android:process=":claude03"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_04" android:exported="false"
+            android:process=":claude04"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_05" android:exported="false"
+            android:process=":claude05"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_06" android:exported="false"
+            android:process=":claude06"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_07" android:exported="false"
+            android:process=":claude07"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_08" android:exported="false"
+            android:process=":claude08"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_09" android:exported="false"
+            android:process=":claude09"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_10" android:exported="false"
+            android:process=":claude10"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_11" android:exported="false"
+            android:process=":claude11"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_12" android:exported="false"
+            android:process=":claude12"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_13" android:exported="false"
+            android:process=":claude13"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_14" android:exported="false"
+            android:process=":claude14"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_15" android:exported="false"
+            android:process=":claude15"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_16" android:exported="false"
+            android:process=":claude16"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_17" android:exported="false"
+            android:process=":claude17"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_18" android:exported="false"
+            android:process=":claude18"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_19" android:exported="false"
+            android:process=":claude19"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_claude_20" android:exported="false"
+            android:process=":claude20"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_01" android:exported="false"
+            android:process=":gemini01"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_02" android:exported="false"
+            android:process=":gemini02"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_03" android:exported="false"
+            android:process=":gemini03"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_04" android:exported="false"
+            android:process=":gemini04"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_05" android:exported="false"
+            android:process=":gemini05"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_06" android:exported="false"
+            android:process=":gemini06"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_07" android:exported="false"
+            android:process=":gemini07"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_08" android:exported="false"
+            android:process=":gemini08"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_09" android:exported="false"
+            android:process=":gemini09"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_10" android:exported="false"
+            android:process=":gemini10"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_11" android:exported="false"
+            android:process=":gemini11"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_12" android:exported="false"
+            android:process=":gemini12"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_13" android:exported="false"
+            android:process=":gemini13"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_14" android:exported="false"
+            android:process=":gemini14"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_15" android:exported="false"
+            android:process=":gemini15"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_16" android:exported="false"
+            android:process=":gemini16"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_17" android:exported="false"
+            android:process=":gemini17"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_18" android:exported="false"
+            android:process=":gemini18"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_19" android:exported="false"
+            android:process=":gemini19"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_gemini_20" android:exported="false"
+            android:process=":gemini20"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_01" android:exported="false"
+            android:process=":chatgpt01"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_02" android:exported="false"
+            android:process=":chatgpt02"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_03" android:exported="false"
+            android:process=":chatgpt03"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_04" android:exported="false"
+            android:process=":chatgpt04"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_05" android:exported="false"
+            android:process=":chatgpt05"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_06" android:exported="false"
+            android:process=":chatgpt06"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_07" android:exported="false"
+            android:process=":chatgpt07"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_08" android:exported="false"
+            android:process=":chatgpt08"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_09" android:exported="false"
+            android:process=":chatgpt09"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_10" android:exported="false"
+            android:process=":chatgpt10"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_11" android:exported="false"
+            android:process=":chatgpt11"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_12" android:exported="false"
+            android:process=":chatgpt12"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_13" android:exported="false"
+            android:process=":chatgpt13"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_14" android:exported="false"
+            android:process=":chatgpt14"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_15" android:exported="false"
+            android:process=":chatgpt15"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_16" android:exported="false"
+            android:process=":chatgpt16"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_17" android:exported="false"
+            android:process=":chatgpt17"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_18" android:exported="false"
+            android:process=":chatgpt18"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_19" android:exported="false"
+            android:process=":chatgpt19"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Slot_chatgpt_20" android:exported="false"
+            android:process=":chatgpt20"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+    </application>
+</manifest>

@@ -6,13 +6,13 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
-import { comando } from './legado/publico/chat.js';
+import { comando } from './docs/hotel/chat.js';
 import { CLASSES, GESTOS, acionar, calcularNivel, ehWired, hojeStr, mobisDe, montarPlacar, operar, pecaDe, planejar, preencherTexto, resolverVariavel } from './app-nativo/regras/motor/wired.js';
 import { quadroGiro, profSentado, profundidadeMobi, noQuadro, atalhoMobi } from './app-nativo/regras/motor/motor.js';
 import { centroDaMao, normalizarDirPose } from './app-nativo/regras/motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './app-nativo/regras/motor/sala.js';
 import { validarPlanta, pintarCasa, ajustarAltura, redimensionarMapa, exportarPlanta, importarPlanta, MAX_LADO } from './app-nativo/regras/motor/planta.js';
-import { ehEsteira, passoEsteiras } from './legado/publico/motor/esteira.js';
+import { ehEsteira, passoEsteiras } from './docs/hotel/motor/esteira.js';
 import { ehDado, ehMaquinaOuComida, infoItemMao, itemDeMobi } from './app-nativo/regras/motor/itens-mao.js';
 import { SALAS_PUBLICAS } from './app-nativo/regras/publicas.js';
 import { quadroDaCamada } from './app-nativo/regras/motor/mobi.js';
@@ -21,11 +21,11 @@ import { acharSalas } from './app-nativo/regras/motor/navegador.js';
 import { ehTeleporte, entradaDe, acharPar, formarPares } from './app-nativo/regras/motor/teleporte.js';
 import { alcanceFala, abafarFala, extrairCorHc, limiteFlood, alternarBloqueio, estaBloqueado, aplicarModeracao, estaSilenciado, estaBanido, removerModeracao, adicionarAmigo, registrarDm, criarGrupo, sairDoGrupo, entrarNoGrupo, criarDenuncia, adicionarNotificacao } from './app-nativo/regras/motor/social.js';
 import { precoDe, valorMobiCredito, comprarItem, resgatarCredito, embrulharPresente, desembrulharPresente, criarTroca, adicionarItemTroca, alternarAceiteTroca, confirmarTroca, taxaMercado, tetoPrecoMercado, filtrarOfertas } from './app-nativo/regras/motor/economia.js';
-import { criarBot, proximaFalaBot, respostaGarcom, criarMascote, decaimentoPet, acariciarPet, alimentarPet, treinarPet } from './legado/publico/motor/companheiros.js';
-import { nivelJogador, registrarProgresso, obterMissoes, resgatarMissao, entrarEquipePortao, iniciarPartida, pisarBanzai, explodirFreeze, encerrarPartida } from './legado/publico/motor/jogos.js';
+import { criarBot, proximaFalaBot, respostaGarcom, criarMascote, decaimentoPet, acariciarPet, alimentarPet, treinarPet } from './docs/hotel/motor/companheiros.js';
+import { nivelJogador, registrarProgresso, obterMissoes, resgatarMissao, entrarEquipePortao, iniciarPartida, pisarBanzai, explodirFreeze, encerrarPartida } from './docs/hotel/motor/jogos.js';
 import { respostaNova } from './muse.mjs';
 import { lerLinha, limparFala } from './agentes.mjs';
-import { chat, wiredVar, salasEstado, salasAcesso, interacao, moderacao, mensagens, amizade, economia, eventosSala, conta, salasRede, presenca, trocaRede, definirBanco, agente, definirMotor, construcao, definirObra, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
+import { atender, chat, wiredVar, salasEstado, salasAcesso, interacao, moderacao, mensagens, amizade, economia, eventosSala, conta, salasRede, presenca, trocaRede, definirBanco, agente, definirMotor, construcao, definirObra, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
 import { abrirBanco } from './banco.mjs';
 
 // Pedidos ao servidor: quem é a pessoa vem só da sessão.
@@ -37,6 +37,16 @@ async function chamar(fn, req) {
     let status, payload = '';
     await fn(req, { writeHead(s) { status = s; return { end(d) { payload = d ?? ''; } }; } });
     return { status, body: payload ? JSON.parse(payload) : null };
+}
+// A mesma entrada precisa funcionar no Pages e no Node, sem substituir a sessão do servidor.
+for (const [url, dir] of [['/', 'docs'], ['/hotel/index.html', 'docs/hotel']]) {
+    const html = fs.readFileSync(path.join(import.meta.dirname, dir, 'index.html'), 'utf8');
+    for (const [, src] of html.matchAll(/<script [^>]*src="([^"]+)"/g))
+        assert.ok(fs.existsSync(path.join(import.meta.dirname, dir, src)), src);
+    await atender(consulta(url), { writeHead(status) {
+        assert.equal(status, 200);
+        return { end(dados) { assert.equal(String(dados), html.replace('<script src="ponte-mobile.js"></script>', '')); } };
+    } });
 }
 async function cadastrar(usuario) {
     const { body } = await chamar(conta, pedido({ acao: 'registrar', usuario, senha: 'teste123', nome: usuario }));

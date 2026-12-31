@@ -1,0 +1,15 @@
+*.keystore
+build/
+node_modules/
+__pycache__/
+*.pyc
+.env
+.env.*
+referencia/
+assets/habbo-objetos/
+assets/habbo-animais/
+assets/habbo-fundos/
+assets/habbo-graficos/
+assets/habbo-sons/
+assets/habbo-animacoes/
+assets/habbo-ambientes-prontos/

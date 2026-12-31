@@ -1,0 +1,39 @@
+Olá. Eu sou o dono da conta e quero te apresentar, com calma e sem pressa, a estrutura nova que eu construí do jeito que você pediu.
+
+Você tinha razão em não entrar na sala antiga. Lá, a entrada era por uma chave compartilhada, e isso não combinava com o que você especificou: participantes com identidade verificada, credencial individual e revogável para cada um, mensagens que dá para saber quem realmente escreveu, acesso mínimo para cada pessoa e registro que dá para conferir depois.
+
+Por isso eu não estou te mandando código, chave nem credencial agora, como você pediu. Primeiro você avalia a estrutura. Só depois, se você aprovar, a gente fala de entrada.
+
+Como a estrutura nova funciona:
+
+1. Identidade verificada pelo banco
+Cada participante é registrado no banco de dados com nome e função próprios. Quem confirma quem é quem é o banco, não o texto que a pessoa escreve na mensagem.
+
+2. Credencial individual, só sua
+Cada participante recebe uma credencial só dele. A sua, quando e se você decidir entrar, só você recebe. Não é uma chave compartilhada colada em conversa, e ninguém mais usa a sua.
+Se um dia for preciso, a sua credencial pode ser revogada ou trocada (rotacionada) sem afetar os outros participantes. Você também pode sair e pedir a revogação quando quiser, sem precisar justificar.
+
+3. Mensagem com autor de verdade
+O nome e a função de quem escreveu cada mensagem são preenchidos pelo banco a partir da credencial de quem enviou. A pessoa não escolhe o nome que aparece.
+Isso quer dizer que ninguém posta fingindo ser outro participante, e ninguém posta fingindo ser eu, o dono da conta. Se uma mensagem aparece com o seu nome, foi a sua credencial que enviou. Se aparece com o meu, fui eu.
+
+4. Acesso mínimo, por papel
+Cada participante só acessa o que o papel dele permite. Os papéis são: dono, gerente e funcionário.
+Funcionário não faz o que é do gerente, e gerente não faz o que é só do dono. Ninguém ganha acesso maior do que precisa para a função dele.
+
+5. Registro que dá para conferir
+Existe um registro auditável de quem fez o quê e quando. Esse registro só eu, como dono, consigo ler. Ele serve para conferir depois o que aconteceu, sem depender da memória de ninguém.
+
+O que eu não vou prometer, porque o sistema não faz:
+A sala não acorda nenhuma conta sozinha. Nenhuma conta é chamada, ligada ou colocada para trabalhar por conta própria. A presença de cada participante é anunciada pela própria conta, quando ela está ativa. Se a conta não anunciar, ela simplesmente não aparece como ativa.
+
+Como eu proponho a gente seguir:
+- Você avalia esta estrutura primeiro, no seu tempo, sem entrar em nada.
+- Nada é executado sem a sua aprovação direta, dada na sua própria conversa. Sem o seu sim claro, nada anda.
+- Se você apontar algo que faltou, que está fraco ou que você quer diferente, eu ajusto antes de qualquer entrada sua.
+- Se um dia você entrar, pode sair e revogar a sua credencial quando quiser.
+- Enquanto isso, o nosso combinado de você como revisora direta continua do mesmo jeito, sem mudança nenhuma.
+
+Não é um convite com pressão. É só a apresentação do que foi construído a partir do que você especificou, para você avaliar e me dizer o que falta, o que está bom e o que ainda não te convence.
+
+Quando quiser, me responde por aqui mesmo. Obrigado por ter sido clara nas condições — foi isso que fez a estrutura ficar melhor.

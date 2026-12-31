@@ -98,7 +98,7 @@ function registrar(a, id) {
 registrar(eu, 'eu');
 const idDe = q => q instanceof Avatar ? q.id : q.idMobi;
 
-// ---------- WIRED, com as mesmas ligações de legado/publico/app.js
+// ---------- WIRED, com as mesmas ligações de docs/hotel/app.js
 
 const estado = { nome: '', salas: [], grupos: [], emblemas: [], efeitos: [], moedas: {}, conquistas: {} };
 const CAMPOS = ['estado', 'x', 'y', 'z', 'dir', 'wired', 'idWired', 'vars', 'tempo', 'duracao', 'bau', 'uiCfg', 'contractCfg', 'rotulo', 'rotuloFixo', 'recordes', 'premiado'];
@@ -183,7 +183,7 @@ async function chegarPerto(m) {
     return !viajando && pedido === viagem && naSala(m, sala) && longe([m.x, m.y]) <= 1;
 }
 
-// A mesma ordem de usar() em legado/publico/app.js. "proprio" é o móvel de que o app cuida: aqui só avisa o WIRED.
+// A mesma ordem de usar() em docs/hotel/app.js. "proprio" é o móvel de que o app cuida: aqui só avisa o WIRED.
 async function usar(m, tag, proprio, soNaWeb) {
     if (motor.marcados) return;
     const usado = () => wired.disparar({ tipo: 'usado', mobi: m });

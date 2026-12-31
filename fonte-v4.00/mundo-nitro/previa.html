@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mundo dos Agentes — prévia Nitro</title>
+<style>html,body{margin:0;background:#070b06;color:#f2f7ec;font-family:system-ui,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:14px}
+h1{font-size:19px}.salas{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.salas button{background:#0d130b;color:#f2f7ec;border:1px solid #26341d;border-radius:99px;padding:7px 11px;font-weight:700;font-size:12.5px}
+#log{color:#9db08f;font-size:12.5px;margin-top:8px}</style>
+<script>
+window.__MUNDO_BASE = location.origin + '/mundo';
+var modo = new URLSearchParams(location.search).get('modo') || 'trabalho';
+window.officePresence = function(){
+  return [0,1,2,3,4].map(function(i){
+    if (modo === 'trabalho') return {modo:'trabalho', texto:'trabalhando na missão', fresco:true};
+    if (modo === 'livre') return {modo:'livre', texto:'livre', fresco:true};
+    return {modo:'offline', texto:'', fresco:false};
+  });
+};
+window.officeChatLines = function(){ return ['missão nova na sala, equipe!']; };
+window.officeTarefas = function(){ return ['🔄 Mundo Nitro no app','⏳ Revisar cinema']; };
+window.officeTap = function(nome){ document.getElementById('log').textContent = 'tocou em ' + nome; };
+</script>
+</head><body><div class="wrap">
+<h1>🌍 Mundo dos Agentes <span style="color:#a6f750">Nitro</span></h1>
+<div class="salas" id="salas"></div>
+<div id="officeWorld"></div>
+<div id="log">carregando motor…</div>
+</div>
+<script src="/mundo.js"></script>
+<script>
+window.startOffice();
+var salas = window.officeSalas();
+document.getElementById('salas').innerHTML = salas.map(function(s){
+  return '<button onclick="officeIrSala(\''+s.id+'\')">'+s.nome+'</button>';
+}).join('');
+var cenario = new URLSearchParams(location.search).get('cenario');
+if (cenario === 'cinema') setTimeout(function(){ window.officeSessaoCinema(); }, 2500);
+if (cenario === 'festa') setTimeout(function(){ window.officeFesta(); }, 2500);
+if (cenario === 'reuniao') setTimeout(function(){ window.officeReuniao(); }, 2500);
+if (cenario === 'corrida') setTimeout(function(){ window.officeCorridaAgora(); }, 2500);
+var sala = new URLSearchParams(location.search).get('sala');
+if (sala) setTimeout(function(){ window.officeIrSala(sala); }, 1800);
+setInterval(function(){
+  document.getElementById('log').textContent =
+    (window.__mundoPronto ? 'motor pronto · ' : 'carregando · ') +
+    window.officeOnde().map(function(a){ return a.name.split(' ')[0]+': '+a.onde; }).join(' · ');
+}, 1000);
+</script></body></html>

@@ -1,0 +1,8 @@
+-- Agentes Superior PRO — SALA SEGURA (v1.5): arquivo de referencia.
+--
+-- NAO rode este arquivo inteiro de uma vez: a etapa 2 cortaria a sala
+-- antiga antes do registro/teste das credenciais.
+-- Rode, nesta ordem e com conferencia entre elas:
+--   1) api/sala-segura-etapa1.sql  (aditiva, nao quebra a sala atual)
+--   2) api/sala-segura-etapa2.sql  (corte, so com todo mundo testado)
+-- Passo a passo em api/MIGRACAO-SALA-SEGURA.md.

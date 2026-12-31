@@ -6,7 +6,7 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Rode com sudo."; exit 1; }
 
 REPO=https://github.com/crystian239/agentes-superior.git
-RAMO=habbo-agentes
+RAMO=main
 PASTA=/opt/hotel
 
 apt-get update
@@ -16,7 +16,10 @@ if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split("."
     apt-get install -y nodejs
 fi
 
-if [ -d "$PASTA/.git" ]; then git -C "$PASTA" pull --ff-only
+if [ -d "$PASTA/.git" ]; then
+    git -C "$PASTA" fetch origin "$RAMO:refs/remotes/origin/$RAMO"
+    git -C "$PASTA" switch "$RAMO"
+    git -C "$PASTA" merge --ff-only "origin/$RAMO"
 else git clone --depth 1 -b "$RAMO" "$REPO" "$PASTA"; fi
 
 # O serviço só escreve em cache/ (contas, salas e assets); o código fica com o root.

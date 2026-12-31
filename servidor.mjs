@@ -1,4 +1,4 @@
-// Servidor do hotel: contas, salas e assets do HabboAssets, com cópia permanente em cache/. Também entrega legado/publico/, a versão web.
+// Servidor do hotel: contas, salas e assets do HabboAssets, com cópia permanente em cache/. Também entrega docs/, a versão web.
 //   node servidor.mjs                 abre em http://127.0.0.1:3000
 //   node servidor.mjs --baixar-tudo   copia o catálogo inteiro para cache/ e sai (pode interromper e repetir)
 import http from 'node:http';
@@ -29,7 +29,7 @@ export function definirBanco(novo) {
 }
 
 const RAIZ = import.meta.dirname;
-const PUBLICO = path.join(RAIZ, 'legado', 'publico');
+const PUBLICO = path.join(RAIZ, 'docs');
 const CACHE = path.join(RAIZ, 'cache');
 const DADOS = path.join(CACHE, 'dados');
 const API = 'https://www.habboassets.com/api/v2';
@@ -283,7 +283,7 @@ async function baixarTudo() {
 
 // ---------- HTTP
 
-const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.nitro': 'application/octet-stream' };
+const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.nitro': 'application/octet-stream' };
 
 // Cada aba recebe uma chave privada para enviar e um identificador público para receber sussurros.
 const conexoes = new Map();
@@ -1219,7 +1219,7 @@ export async function eventosSala(req, res) {
     return jsonResp(res, 400);
 }
 
-async function atender(req, res) {
+export async function atender(req, res) {
     let caminho;
     try { caminho = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
     try {
@@ -1246,7 +1246,10 @@ async function atender(req, res) {
             arquivo = path.join(PUBLICO, caminho === '/' ? 'index.html' : caminho);
             if (!arquivo.startsWith(PUBLICO + path.sep)) throw Object.assign(new Error('Fora da pasta'), { status: 404 });
         }
-        const dados = await fs.promises.readFile(arquivo);
+        let dados = await fs.promises.readFile(arquivo);
+        // A ponte estática substitui fetch e EventSource. No Node valem as rotas autenticadas do hotel.
+        if (arquivo === path.join(PUBLICO, 'hotel', 'index.html'))
+            dados = dados.toString().replace('<script src="ponte-mobile.js"></script>', '');
         const tipo = TIPOS[path.extname(arquivo)] ?? 'application/octet-stream';
         res.writeHead(200, {
             'Content-Type': /text|json/.test(tipo) ? `${tipo}; charset=utf-8` : tipo,

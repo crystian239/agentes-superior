@@ -2,7 +2,7 @@
 
 **29/12/2026 · 96% de cobertura funcional estimada · Em desenvolvimento local**
 
-> **A versão web (`legado/publico/`) e o protótipo (`legado/antigo/`) são legado desde 29/12/2026.** Tudo que é novo, WIRED incluído, vai no app nativo (`app-nativo/`). As regras que o app e o servidor usam ficam em `app-nativo/regras/`; a web continua abrindo, mas não recebe mais mudanças. Os assets são um só para os dois, em `cache/`, entregues pelo servidor.
+> A web agora fica em `docs/`, com o Hotel em `docs/hotel/`. O protótipo original continua em `legado/antigo/` e o cliente Windows em `app-nativo/`.
 
 ## Objetivo final
 
