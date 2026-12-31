@@ -80,8 +80,14 @@ partial class Janela
         foreach (var c in quem) presentes.Children.Add(c);
         var ok = new Button { Content = "Gerar proposta", Background = CorHex("#b4e48b") };
         var online = new Button { Content = "Convidar ou responder ao vivo", Background = CorHex("#b4e48b") };
-        assunto.TextChanged += (_, _) => ok.Content = Recebido() ? "Aprovar e responder" : "Gerar proposta";
+        var chkPlano = new CheckBox { Content = "Gerar plano e tarefas no Kanban ao concluir", IsChecked = true, Margin = new(0, 0, 0, 10) };
         bool Recebido() => assunto.Text.Trim().StartsWith("Convite IA · ") || assunto.Text.Trim().StartsWith("Resposta IA · ");
+        assunto.TextChanged += (_, _) =>
+        {
+            bool rec = Recebido();
+            ok.Content = rec ? "Aprovar e responder" : "Gerar proposta";
+            chkPlano.IsChecked = !rec;
+        };
         var cancelar = new Button { Content = "Cancelar", IsCancel = true, Margin = new(0, 0, 8, 0) };
         var janela = new Window
         {
@@ -97,6 +103,7 @@ partial class Janela
                     new Label { Content = "Objetivo ou convite recebido", Target = assunto }, assunto,
                     new TextBlock { Text = "Onde" }, onde,
                     new TextBlock { Text = "Quem participa" }, presentes,
+                    chkPlano,
                     online,
                     new TextBlock { Text = "Usa a cota dos agentes.", FontSize = 11, Foreground = CorHex("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) },
                     new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancelar, ok } },
@@ -140,8 +147,9 @@ partial class Janela
         if (janela.ShowDialog() != true || motor.Sala?.Id != sala.Id || (onde.SelectedItem as ListBoxItem)?.Tag is not LocalReuniao local) return;
         var pauta = assunto.Text.Trim().ReplaceLineEndings("\n");
         var membros = Marcados();
+        bool gerarPlano = chkPlano.IsChecked == true;
         var titulo = (Recebido() ? "Resposta IA" : "Convite IA") + $" · {nome.Text.Trim()} ({string.Join(", ", membros.Select(a => a.Nome))})";
-        _ = ReuniaoAsync(sala, System.Text.RegularExpressions.Regex.Replace(pauta, @"\s+", " "), local, membros, concluir: fala =>
+        _ = ReuniaoAsync(sala, System.Text.RegularExpressions.Regex.Replace(pauta, @"\s+", " "), local, membros, gerarPlano: gerarPlano, concluir: fala =>
         {
             var objetivo = pauta.Split("\nProposta:")[0];
             var texto = $"{titulo}\n{objetivo[..Math.Min(2500, objetivo.Length)]}\nProposta: {fala[..Math.Min(2500, fala.Length)]}";
@@ -154,8 +162,9 @@ partial class Janela
     }
 
     // Com tarefas > 0 foi a própria equipe que convocou (Liberdade): a conclusão vira até tantas tarefas no quadro.
+    // Com gerarPlano = true (reunião convocada pelo jogador), a conclusão pode virar plano e até 5 tarefas no Kanban.
     // Devolve quantas criou.
-    async Task<int> ReuniaoAsync(Sala sala, string assunto, LocalReuniao? local, List<AgenteSala> equipe, int tarefas = 0, Action<string>? concluir = null)
+    async Task<int> ReuniaoAsync(Sala sala, string assunto, LocalReuniao? local, List<AgenteSala> equipe, int tarefas = 0, Action<string>? concluir = null, bool gerarPlano = false)
     {
         if (memoriaAgentes is null || executorAgente is null) return 0;
         if (OcupadoComAgentes || decisaoAtiva is not null) { Avisar("Aguarde a tarefa atual ou use :parar."); return 0; }
@@ -177,12 +186,21 @@ partial class Janela
             if (tarefas == 0) FalarNaConversa(sala.Id, eu.Nome, $"Reunião: {assunto}", eu, meu: true);
             else await FalarEntreAgentesAsync(sala.Id, equipe[0].Nome, "Pessoal, reunião: vamos ver o que fazer aqui.", Avatar(equipe[0]), cts.Token);
             await ReunirAgentesAsync(sala, equipe, cts.Token, local);
+            PlanoPendente? planoCriado = null;
             var roteiro = RoteiroDaReuniao(assunto, equipe);
             for (int i = 0; i < roteiro.Count; i++)
             {
                 var (a, pedido) = roteiro[i];
-                bool anota = tarefas > 0 && i == roteiro.Count - 1 && quadroKanban is not null;
-                if (anota) pedido += "\n" + PedidoDeTarefas(tarefas, equipe);
+                bool ehFechamento = i == roteiro.Count - 1;
+                bool anota = ehFechamento && (tarefas > 0 || gerarPlano) && quadroKanban is not null;
+                bool proporPlano = ehFechamento && gerarPlano && repositorioPlanos is not null;
+                int limiteTarefas = tarefas > 0 ? tarefas : 5;
+                if (anota) pedido += "\n" + PedidoDeTarefas(limiteTarefas, equipe);
+                if (proporPlano)
+                {
+                    pedido = pedido.Replace("É só conversa: não mexa em arquivos, no quarto nem no quadro.", "Na conclusão, registre o plano e as tarefas combinadas.");
+                    pedido += "\n" + PlanoGerente.InstrucoesPrompt(true, equipe.Count > 1);
+                }
                 cts.Token.ThrowIfCancellationRequested();
                 if (fora.Contains(a.Id)) continue;
                 var b = Avatar(a);
@@ -192,16 +210,28 @@ partial class Janela
                     string fala = await executorAgente.ExecutarAsync(a, eu.Nome, eu.Nome, pedido, _ => { },
                         passo => Dispatcher.Invoke(() => LinhaDeRaciocinio(b, passo)), cts.Token, conversa: ata,
                         lerQuadro: anota ? () => quadroKanban!.FormatarParaPrompt(sala.Id, a, SalaTemQuadro(sala)) : null,
-                        aoQuadro: anota ? AnotarIdeias(sala.Id, a, equipe, tarefas, cts.Token, n => criadas += n) : null);
+                        aoQuadro: anota ? AnotarIdeias(sala.Id, a, equipe, limiteTarefas, cts.Token, n => criadas += n) : null);
                     cts.Token.ThrowIfCancellationRequested();
+                    if (proporPlano && PlanoGerente.Extrair(fala, a, assunto) is PlanoPendente extraido)
+                    {
+                        repositorioPlanos!.Salvar(extraido);
+                        planoCriado = extraido;
+                        fala = PlanoGerente.SemBloco(fala);
+                        if (fala.Length == 0) fala = "O plano está pronto para revisão.";
+                    }
                     if (fala.Length == 0) continue;
                     ata.Add($"{a.Nome}: {System.Text.RegularExpressions.Regex.Replace(fala, @"\s+", " ")}");
                     // A discussão fica nos balões; no chat entra só a conclusão.
-                    if (i < roteiro.Count - 1) await FalarEntreAgentesAsync(sala.Id, a.Nome, fala, b, cts.Token);
+                    if (!ehFechamento) await FalarEntreAgentesAsync(sala.Id, a.Nome, fala, b, cts.Token);
                     else
                     {
                         FalarNaConversa(sala.Id, a.Nome, fala, b);
-                        concluir?.Invoke(fala);
+                        if (planoCriado is not null)
+                        {
+                            var abrir = planoCriado;
+                            Dispatcher.BeginInvoke(() => { DesenharPainelAgentes(); AbrirRevisaoPlano(abrir); });
+                        }
+                        else concluir?.Invoke(fala);
                     }
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
