@@ -1121,10 +1121,10 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     const calma = () => new Promise(ok => setTimeout(ok, 60));
 
     // Alguém no navegador, como em docs/hotel/ponte-mobile.js
-    async function noSite(id, nome, sala = 'pub-recepcao', avatar = { x: 3, y: 3, dir: 2, figura: 'hd-180-1', lema: 'oi' }) {
+    async function noSite(id, nome, sala = 'pub-recepcao', avatar = { x: 3, y: 3, dir: 2, figura: 'hd-180-1', lema: 'oi' }, extra = {}) {
         const ws = new WebSocket(`${PONTE_URL.replace('http', 'ws')}/realtime/v1/websocket`), topic = `realtime:hotel-sala-${sala}`, ouviu = [];
         const mandar = (event, payload) => ws.send(JSON.stringify({ topic, event, payload, ref: '1' }));
-        const difundir = (event, payload) => mandar('broadcast', { type: 'broadcast', event, payload }), marcar = a => mandar('presence', { type: 'presence', event: 'track', payload: { nome, avatar: a, sala } });
+        const difundir = (event, payload) => mandar('broadcast', { type: 'broadcast', event, payload }), marcar = a => mandar('presence', { type: 'presence', event: 'track', payload: { nome, avatar: a, sala, ...extra } });
         ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.event === 'broadcast') ouviu.push({ evento: m.payload.event, ...m.payload.payload }); };
         await new Promise(ok => { ws.onopen = ok; });
         mandar('phx_join', { config: { broadcast: { self: false }, presence: { key: id } } });
@@ -1257,6 +1257,35 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     // Conexão que morre calada: sem resposta ao sinal, liga de novo
     falso.mudo = true; ligarPonte(env, { espera: 10, batida: 40 }); const ligacoes = abertas, c = await noChat(ana, 'pub-arena');
     await ate(() => abertas >= ligacoes + 2, 'percebe a conexão morta'); c.sair(); await ate(() => clientes.size === 0, 'fim');
+    falso.mudo = false;
+
+    // Ligação direta (PONTE_DIRETO): o Supabase só apresenta; passos e falas não passam por ele
+    {
+        const rtc = await import('node-datachannel');
+        ligarPonte({ ...env, PONTE_DIRETO: '1' }, { ...rapida, stun: [] }); await import('node-datachannel'); await calma();
+        const d = await noChat(ana, 'pub-recepcao'); await ate(() => naSala().join() === 'ana', 'ana entrou');
+        const dani = await noSite('h-dani', 'Dani', 'pub-recepcao', { x: 3, y: 3 }, { direto: true });
+        await ate(() => dani.ouviu.some(m => m.evento === 'direto'), 'a ponte oferece a ligação');
+        const { oferta, deId, para } = dani.ouviu.find(m => m.evento === 'direto'), direto = []; assert.equal(para, 'h-dani');
+        const pc = new rtc.PeerConnection('dani', { iceServers: [] }); let canal;
+        pc.onDataChannel(c => { canal = c; c.onMessage(m => direto.push(JSON.parse(m))); });
+        pc.onGatheringStateChange(e => { if (e === 'complete') dani.difundir('direto', { deId: 'h-dani', para: deId, resposta: pc.localDescription().sdp }); });
+        pc.setRemoteDescription(oferta, 'offer');
+        await ate(() => canal?.isOpen(), 'ligou direto'); await calma();
+        const noSupabase = () => pedidos.filter(p => p.event === 'broadcast').length, inicio = noSupabase();
+        await mexer(d, { x: 1, y: 1, destino: [4, 4] }); await dizer(d, { texto: 'direto daqui' });
+        await ate(() => direto.some(m => m.payload.texto === 'direto daqui') && direto.some(m => m.payload.avatar?.destino?.join() === '4,4'), 'o site recebe direto');
+        const mandar = (event, payload) => canal.sendMessage(JSON.stringify({ event, payload }));
+        // Por aqui só entra andar e falar, sempre em nome de quem está ligado
+        d.lista.length = 0; canal.sendMessage('{torto'); canal.sendMessage('null'); mandar('moderacao', { acao: 'banir' }); mandar('fala', { deId, modo: 'falar', texto: 'sou a ana?' }); mandar('avatar', { avatar: { destino: [5, 5] } });
+        await ate(() => d.lista.some(m => m.avatar), 'o hotel recebe direto');
+        assert.deepEqual(falas(d), ['Dani (site): sou a ana?']); assert.equal(d.lista.length, 2); assert.equal(noSupabase(), inicio, 'nada passou pelo Supabase');
+        // Quem exagera perde a ligação direta, e a conversa segue pelo Supabase
+        for (let i = 0; i < 100 && canal.isOpen(); i++) mandar('avatar', { avatar: { x: 1, y: 1 } });
+        await ate(() => !canal.isOpen(), 'exagero desliga'); await calma();
+        await dizer(d, { texto: 'pelo Supabase' }); await ate(() => dani.ouviu.some(m => m.texto === 'pelo Supabase'), 'segue pelo Supabase');
+        assert(!d.lista.some(m => m.pessoas), 'a Dani não saiu da sala'); pc.close(); d.sair(); dani.sair(); await ate(() => clientes.size === 0, 'fim da ligação direta'); rtc.cleanup();
+    }
     ligarPonte({}); falso.close();
 
     // O site manda a dança por número (0 a 4)

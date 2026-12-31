@@ -7,6 +7,7 @@ const PUBLICAS = new Set(SALAS_PUBLICAS.map(s => s.id));
 const CAMPOS = ['x', 'y', 'z', 'dir', 'base', 'gesto', 'figura', 'lema', 'danca', 'noChao', 'dormindo', 'handitem', 'efeitoId', 'destino'];
 const MAX_REMOTOS = 30;   // por sala, abaixo das 50 vagas: ninguém do site tranca a porta para as contas daqui
 const MAX_PASSOS = 20;    // atualizações do boneco por segundo, por pessoa
+const MAX_DIRETO = 60;    // mensagens por segundo na ligação direta, por pessoa; quem passa disso volta ao Supabase
 
 const inteiro = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
 const casa = c => Array.isArray(c) && c.length === 2 && c.every(v => inteiro(v, MAX_LADO - 1));
@@ -38,7 +39,7 @@ function ehPublica(chave) {
 }
 
 /** Cria a ponte se o .env pedir. "hotel" é o que o servidor empresta: conexoes, presentes, enviar, atualizarLista, falaValida e flood. */
-export function criarPonte(env, hotel, { espera = 1000, batida = 25_000 } = {}) {
+export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = ['stun:stun.l.google.com:19302'] } = {}) {
     if (env.PONTE_SITE !== '1') return null;
     const { PONTE_URL = '', PONTE_CHAVE = '' } = env;
     if (!/^https?:\/\//.test(PONTE_URL) || !URL.canParse(PONTE_URL) || !ehPublica(PONTE_CHAVE)) {
@@ -49,14 +50,23 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000 } = {}) 
     const marca = `exe-${crypto.randomUUID().slice(0, 8)}-`;   // começo dos ids daqui no site: é por ela que o eco é reconhecido
     const elos = new Map();        // conexão local -> a ligação dela com o site
     const fantasmas = new Map();   // sala -> Map(id no site -> conexão fantasma)
-    let ref = 0;
+    let ref = 0, webrtc = null;
+    // Ligação direta com cada navegador: passos e falas não gastam a cota do Supabase, que só apresenta os dois.
+    if (env.PONTE_DIRETO === '1') import('node-datachannel').then(m => { webrtc = m; }, e => console.warn(`Ligação direta desligada: ${e.message}`));
 
     function mandar(elo, event, payload, topic = elo.topico) {
         if (elo.ws?.readyState !== WebSocket.OPEN) return;
         elo.ws.send(JSON.stringify({ topic, event, payload, ref: String(++ref) }));
         return String(ref);
     }
-    const difundir = (elo, event, payload) => { if (elo.dentro) mandar(elo, 'broadcast', { type: 'broadcast', event, payload }); };
+    // Direto se todos de fora estão ligados direto (ou se não há ninguém); senão, uma vez só pelo Supabase, que chega a todos.
+    function difundir(elo, event, payload) {
+        if (!elo.dentro) return;
+        const { sala } = elo.c, presenca = ouvinte(sala)?.presenca;
+        const canais = presenca && [...presenca.keys()].filter(id => !id.startsWith(marca)).map(id => fantasmas.get(sala)?.get(id)?.canal);
+        if (!canais?.every(c => c?.isOpen())) return mandar(elo, 'broadcast', { type: 'broadcast', event, payload });
+        for (const c of canais) try { c.sendMessage(JSON.stringify({ event, payload })); } catch { /* fechou agora: o próximo passo já vai pelo Supabase */ }
+    }
     const publico = a => Object.fromEntries(CAMPOS.filter(k => a[k] !== undefined).map(k => [k, a[k]]));
 
     // ---------- Ligação de cada jogador local
@@ -110,6 +120,45 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000 } = {}) 
         } else if (m.event === 'broadcast' && elo === ouvinte(sala)) ouvir(sala, p.event, p.payload);
     }
 
+    // ---------- Ligação direta
+
+    // shortcut: uma tentativa por entrada na sala; se cair, segue pelo Supabase até a pessoa entrar de novo.
+    function ligarDireto(sala, id, f) {
+        const elo = ouvinte(sala);
+        if (!webrtc || !elo) return;
+        try {
+            const pc = f.pc = new webrtc.PeerConnection('hotel', { iceServers: stun, maxMessageSize: 16_384 }), canal = pc.createDataChannel('hotel');
+            let mandou = false, recentes = [];
+            const oferecer = () => {
+                const oferta = !mandou && f.pc === pc && pc.localDescription()?.sdp;
+                if (!oferta) return;
+                mandou = true; f.oferta = elo.id;
+                mandar(elo, 'broadcast', { type: 'broadcast', event: 'direto', payload: { deId: elo.id, para: id, oferta } });
+            };
+            // Um pacote só, com todos os caminhos; se o STUN demorar, vai com os que já achou.
+            pc.onGatheringStateChange(estado => { if (estado === 'complete') oferecer(); });
+            setTimeout(oferecer, 2000).unref();
+            canal.onOpen(() => { f.canal = canal; });
+            canal.onClosed(() => { if (f.pc === pc) desligar(f); });
+            pc.onStateChange(estado => { if (['disconnected', 'failed', 'closed'].includes(estado) && f.pc === pc) desligar(f); });
+            canal.onMessage(texto => {
+                const agora = Date.now();
+                recentes = recentes.filter(hora => agora - hora < 1000);
+                if (f.pc !== pc || typeof texto !== 'string') return;
+                if (recentes.push(agora) > MAX_DIRETO) return desligar(f);
+                try {
+                    const { event, payload } = JSON.parse(texto);
+                    if (event === 'avatar' || event === 'fala') ouvir(sala, event, { ...payload, deId: id });   // por aqui ninguém fala por outro
+                } catch { /* mensagem torta */ }
+            });
+        } catch (e) { console.warn(`Ligação direta: ${e.message}`); desligar(f); }
+    }
+    function desligar(f) {
+        const { pc } = f;
+        f.pc = f.canal = f.oferta = null;
+        try { pc?.close(); } catch { /* já fechada */ }
+    }
+
     // ---------- Quem é do site
 
     // Dois jogadores daqui na mesma sala recebem tudo em dobro: só um deles escuta.
@@ -118,7 +167,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000 } = {}) 
     function sincronizar(sala) {
         const presenca = ouvinte(sala)?.presenca ?? new Map(), daSala = fantasmas.get(sala) ?? new Map();
         let sairam = 0, entraram = 0;
-        for (const [id, f] of daSala) if (!presenca.has(id)) { daSala.delete(id); hotel.conexoes.delete(f.chave); sairam++; }
+        for (const [id, f] of daSala) if (!presenca.has(id)) { desligar(f); daSala.delete(id); hotel.conexoes.delete(f.chave); sairam++; }
         for (const [id, metas] of presenca) {
             if (daSala.size >= MAX_REMOTOS) break;
             if (daSala.has(id) || id.startsWith(marca) || id.length > 64) continue;
@@ -126,6 +175,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000 } = {}) 
             const f = { res: { write() {} }, id: crypto.randomUUID(), chave: crypto.randomUUID(), sala, nome: nomeDoSite(meta.nome), contaId: null,
                 semCaixa: true, remoto: true, recentes: [], passos: [], avatar: parado(lerAvatar(meta.avatar)) };
             daSala.set(id, f); hotel.conexoes.set(f.chave, f); entraram++;
+            if (meta.direto === true) ligarDireto(sala, id, f);
         }
         fantasmas.set(sala, daSala);
         if (sairam || entraram) hotel.atualizarLista(sala);
@@ -136,6 +186,12 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000 } = {}) 
     function ouvir(sala, evento, d) {
         const f = fantasmas.get(sala)?.get(d?.deId);
         if (!f) return;
+        if (evento === 'direto') {
+            if (!f.pc || !f.oferta || d.para !== f.oferta || typeof d.resposta !== 'string') return;
+            f.oferta = null;
+            try { f.pc.setRemoteDescription(d.resposta, 'answer'); } catch { desligar(f); }
+            return;
+        }
         const todos = dados => { for (const p of hotel.presentes(sala)) hotel.enviar(p, dados); };
         if (evento === 'avatar') {
             const agora = Date.now();
