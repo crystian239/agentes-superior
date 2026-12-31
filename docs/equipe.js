@@ -78,7 +78,7 @@ function filaHtml(){
     ' · '+esc(p.item?.direta ? 'Mensagem direta' : p.texto.slice(0,110))+'</p>').join('') : '<p>Sem pedidos na fila.</p>')+
     (projetoAtual ? '<button class="chip" onclick="interromper(projetoAtual)">Interromper projeto</button>' : '')+'</div>';
 }
-async function discutir(p,pauta,falar){
+async function discutir(p,pauta,falar,privada=false){
   const ata = [], lider = p.quem.find(a=>/gerente/i.test(a.role)) || p.quem[0];
   for (const a of [...p.quem,...p.quem,lider]) {
     conferirTurno(p);
@@ -86,13 +86,14 @@ async function discutir(p,pauta,falar){
     const texto = await callApi(a,pauta,'Reunião pública do Hotel. Apenas discuta, sem executar ações. '+instrucao+
       ' Até 400 caracteres. Pauta: '+pauta+'\n'+JSON.stringify(ata),{semContexto:true});
     conferirTurno(p);
-    falar(a.id,texto);
+    falar(a.id,texto,ata.length === p.quem.length*2);   // a última é a conclusão
     ata.push({agente:a.name,funcao:C.roleLabel(a.role),texto});
   }
   const conclusao = ata.pop().texto;
-  if (!p.livre) receberReuniaoQuartoHotel({id:C.uid(),pauta,opinioes:ata,conclusao,sala:p.sala,participantes:p.quem.map(a=>a.name),em:Date.now()});
+  if (!privada && !p.livre) receberReuniaoQuartoHotel({id:C.uid(),pauta,opinioes:ata,conclusao,sala:p.sala,participantes:p.quem.map(a=>a.name),em:Date.now()});
   return conclusao;
 }
+function temAgenteOcupado(){ return Object.values(ocupadoAgente).some(Boolean); }
 function reuniaoAoVivo(pauta,ids,falar){
   const quem = equipeAtiva().filter(a=>ids.includes(a.id));
   if (quem.length !== ids.length) return Promise.reject(new Error('Configure provedor e chave para cada participante.'));
@@ -163,6 +164,54 @@ async function pulsoQuarto(){
 }
 setInterval(pulsoQuarto,2000);
 
+// Uns segundos depois que o dono sai do quadro, cada agente livre pega o que ficou "a fazer" para ele.
+// A gerência não sai do lugar: um colega livre olha o quadro e vai avisar.
+let noQuadro = 0;
+const cargo = a => C.roleLabel(a.role)+' '+(a.funcaoExtra || '');
+const chefia = a => /\b(gerente|coordenador|chefe|diretor)/i.test(cargo(a));
+const auxiliar = a => /auxiliar|assistente|secret[aá]ri/i.test(cargo(a));
+function auxiliarDe(a){
+  return !chefia(a) ? undefined : agentesCadastrados()
+    .filter(x=>x.id !== a.id && x.status !== 'pausado' && !chefia(x) && !ocupadoAgente[x.id] && !x.fila?.length)
+    .sort((x,y)=>auxiliar(y)-auxiliar(x))[0];
+}
+function olharQuadro(){
+  if (screen === 'tarefas') noQuadro = Date.now();
+  if (guestSession || previewMode || screen !== 'escritorio' || document.hidden || Date.now()-noQuadro < 10000 || !quartoAberto()) return;
+  for (const a of equipeAtiva()) {
+    if (ocupadoAgente[a.id] || a.filaPausada || filaGlobal().some(p=>p.quem.includes(a))) continue;
+    const t = S.tasks.filter(t=>t.avisar && t.agentId === a.id && t.status === 'a fazer' && !t.aguardandoAprovacao)
+      .sort((x,y)=>peso(x)-peso(y) || x.created-y.created)[0];
+    if (t) fazerDoQuadro(a,t);
+  }
+}
+async function fazerDoQuadro(a,t){
+  t.avisar = false;
+  try {
+    await emGrupo([a],'Quadro · '+t.title,async p=>{
+      const aux = auxiliarDe(a);
+      if (aux) ocupadoAgente[aux.id] = true;
+      try {
+        await document.getElementById('hotelFrame').contentWindow.agentesQuarto?.olharQuadro((aux || a).id,aux && a.id,
+          'Oi, '+a.name+'! Tudo bem? Achei uma tarefa no quadro: «'+t.title.slice(0,90)+'».');
+      } finally { if (aux) { ocupadoAgente[aux.id] = false; despachar(); } }
+      conferirTurno(p);
+      t.peloQuadro = true;   // se a página fechar no meio, a tarefa é retomada na volta
+      setTaskStatus(t.id,'fazendo');
+      const texto = t.title+(t.desc ? '\n'+t.desc : '')+(t.notas ? '\nNotas: '+t.notas : ''), item = {texto,hotel:true,turno:p};
+      const ctx = await contextoQuartoSePreciso(a,item);
+      registrar(t,await trabalharComQuarto(a,item,1,texto+'\n'+ctx));
+      delete t.peloQuadro;
+      setTaskStatus(t.id,'revisão');
+    },quartoAberto().id);
+  } catch(e) {
+    delete t.peloQuadro;
+    registrar(t,e.message); setTaskStatus(t.id,'a fazer');
+    t.avisar = false; save(); toast(e.message);   // falhou: só tenta de novo quando o dono mexer no cartão
+  }
+}
+setInterval(olharQuadro,2000);
+
 function peso(t){ return ({Alta:0,Normal:1,Baixa:2})[t.prioridade] ?? 1; }
 function registrar(t,texto){
   (t.historico ||= []).push({em:Date.now(),texto:String(texto).slice(0,2000)});
@@ -189,10 +238,12 @@ function editarCartao(id){
       '<p>'+new Date(h.em).toLocaleString('pt-BR')+' · '+esc(h.texto)+'</p>').join('')+'</form>');
   document.getElementById('cartao').onsubmit = ev=>{
     ev.preventDefault();
+    const antes = t.historico?.length;
     for (const [k,v] of new FormData(ev.target)) {
       if (k === 'comentario') { if (v.trim()) registrar(t,'Comentário · '+v); }
       else if ((t[k] || '') !== v) { t[k] = v; registrar(t,k+' · '+(v || 'removido')); }
     }
+    if (t.historico?.length !== antes && t.status === 'a fazer' && !t.quartoLivre) t.avisar = true;
     save(); closeModal(); render();
   };
 }
@@ -269,3 +320,168 @@ function testarEntrega(arquivos){
   }
   return erros;
 }
+
+function timesIA(indice = -1){
+  if (guestSession) return;
+  const times = S.timesIA ||= [], time = times[indice], agentes = equipeAtiva();
+  showModal(`<h2>Times de IA</h2>
+    <select aria-label="Time salvo" onchange="timesIA(Number(this.value))"><option value="-1">Novo time</option>
+    ${times.map((t,i)=>`<option value="${i}" ${indice===i?'selected':''}>${esc(t.nome)}</option>`).join('')}</select>
+    <p><input id="nomeTime" maxlength="45" aria-label="Nome do time" placeholder="Nome do time" value="${esc(time?.nome)}"></p>
+    ${agentes.map((a,i)=>`<label><input type="checkbox" name="membroIA" value="${i}" ${time?.ids.includes(a.id)?'checked':''}> ${esc(a.name)}</label><br>`).join('') || 'Ative uma IA com chave de API.'}
+    <p><button class="btn" id="salvarTime">Salvar time</button>
+    ${time?'<button class="btn" id="excluirTime">Excluir time</button>':''}</p>
+    <label>Objetivo ou convite recebido<textarea id="pautaTime" rows="5" maxlength="6000"></textarea></label>
+    <h3>Com um amigo ao vivo</h3>
+    <p>As respostas são compartilhadas. Cada IA usa sua cota uma vez e a primeira do anfitrião fecha a discussão.</p>
+    <div id="timeOnline">Consultando o Hotel…</div>
+    <button class="btn" onclick="closeModal()">Fechar painel</button>
+    <details><summary>Rodada manual</summary>
+    <div class="actions"><button class="btn" id="rodadaTime">Gerar proposta</button>
+    <button class="btn" id="aceitarTime">Aprovar e responder</button>
+    <button class="btn" onclick="closeModal()">Cancelar</button></div>
+    <p id="estadoTime" role="status"></p></details>`);
+  const el = id=>document.getElementById(id), estado = el('estadoTime');
+  const membros = ()=>Array.from(document.querySelectorAll('[name=membroIA]:checked'),c=>agentes[c.value]);
+  painelAoVivo(el('timeOnline'),membros);
+  el('salvarTime').onclick = ()=>{
+    const nome = el('nomeTime').value.trim(), ids = membros().map(a=>a.id);
+    if (!nome || !ids.length) return toast('Nomeie o time e escolha as IAs.');
+    if (times.some((t,i)=>i!==indice && t.nome===nome)) return toast('Esse time já existe.');
+    const i = time ? indice : times.length;
+    if (time) Object.assign(time,{nome,ids});
+    else times[i] = {nome,ids};
+    const pauta = el('pautaTime').value;
+    save(); timesIA(i); el('pautaTime').value = pauta;
+  };
+  if (time) el('excluirTime').onclick = ()=>{
+    if (confirm('Excluir este time? As IAs serão mantidas.')) { times.splice(indice,1); save(); timesIA(); }
+  };
+  async function rodar(responder){
+    const pauta = el('pautaTime').value.trim(), quem = membros();
+    if (!time || !quem.length || el('nomeTime').value.trim()!==time.nome ||
+        JSON.stringify(quem.map(a=>a.id))!==JSON.stringify(time.ids)) return toast('Salve o time antes de começar.');
+    if (!pauta || responder!==/^(Convite IA|Resposta IA) · /.test(pauta)) return toast('Confira a pauta ou cole o convite completo e use Aprovar.');
+    if (quem.some(a=>a.filaPausada)) return toast('Retome a fila das IAs selecionadas.');
+    if (!confirm('Usar a cota de '+quem.map(a=>a.name).join(', ')+' para discutir esta pauta?')) return;
+    el('rodadaTime').disabled = el('aceitarTime').disabled = true;
+    estado.textContent = 'Na fila de discussão…';
+    try {
+      const fim = await emGrupo(quem,'Time · '+time.nome,p=>discutir(p,pauta,(id,texto)=>{
+        estado.textContent = agentById(id).name+' · '+texto;
+      },true));
+      const convite = (responder?'Resposta IA':'Convite IA')+' · '+time.nome+' ('+quem.map(a=>a.name).join(', ')+')\n'+
+        pauta.split('\nProposta:')[0].slice(0,2500)+'\nProposta: '+fim.slice(0,2500);
+      time.ultima = convite;
+      save();
+      if (estado.isConnected) resultado();
+      else toast('Rodada salva em Times de IA.');
+    } catch(e){ estado.textContent = e.message; }
+    finally { if (estado.isConnected) el('rodadaTime').disabled = el('aceitarTime').disabled = false; }
+  }
+  function resultado(){
+    estado.innerHTML = 'Revise e envie ao amigo. A pauta e a conclusão têm limite de 2.500 caracteres cada.<textarea rows="6" readonly aria-label="Última rodada"></textarea><button class="btn">Copiar para enviar</button>';
+    estado.querySelector('textarea').value = time.ultima;
+    estado.querySelector('button').onclick = ()=>copyText(time.ultima,'Rodada copiada');
+    if (navigator.share) {
+      const enviar = document.createElement('button');
+      enviar.className = 'btn'; enviar.textContent = 'Compartilhar';
+      enviar.onclick = ()=>navigator.share({text:time.ultima}).catch(()=>toast('Envio cancelado.'));
+      estado.append(enviar);
+    }
+  }
+  if (time?.ultima) resultado();
+  el('rodadaTime').onclick = ()=>rodar(false);
+  el('aceitarTime').onclick = ()=>rodar(true);
+}
+
+let parceria, ultimoConvite, lendoTime = false;
+async function hotelTime(corpo,rota='/times'){
+  const {pedir,lerToken} = await import('./hotel/conta-ui.js');
+  if (!lerToken()) throw Error('Entre no Hotel pelo servidor do app para convidar amigos.');
+  const r = await pedir(rota,corpo ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corpo)} : {});
+  const dados = await r.json().catch(()=>null);
+  if (!r.ok || !dados) throw Error(dados?.erro || 'Conecte-se ao mesmo servidor do Hotel.');
+  return dados;
+}
+async function painelAoVivo(box,membros){
+  box.membros = membros;
+  box.resumo = null;
+  try {
+    const t = await hotelTime();
+    if (!box.isConnected) return;
+    if (t.id && !t.fim) return pintarTime(box,t);
+    const {amigos} = await hotelTime(null,'/amizade');
+    box.innerHTML = '<select aria-label="Amigo">'+amigos.map(a=>`<option value="${esc(a.nome)}">${esc(a.nome)}${a.online?' · online':''}</option>`).join('')+'</select> <button class="btn">Enviar convite</button><p role="status"></p>';
+    if (!amigos.length) box.textContent='Adicione um amigo no Hotel para começar.';
+    else box.querySelector('button').onclick=()=>acaoTime(box,{acao:'convidar',para:box.querySelector('select').value,pauta:document.getElementById('pautaTime').value.trim()});
+    if (t.fim && box.lastElementChild) box.lastElementChild.textContent=resumoTime(t);
+  } catch(e){ box.textContent=e.message; }
+}
+function resumoTime(t){
+  return [t.amigo+' · '+t.pauta,...t.falas.map(f=>f.nome+': '+f.texto),t.fim||(!t.total?'Aguardando aprovação…':(t.falas.length+' de '+t.total+' respostas'))].join('\n');
+}
+function pintarTime(box,t){
+  const resumo = resumoTime(t);
+  if (box.resumo===resumo) return;
+  box.resumo=resumo;
+  box.innerHTML='<p style="white-space:pre-wrap;overflow-wrap:anywhere"></p>';
+  box.firstChild.textContent=resumo;
+  function botao(texto,acao){
+    const b=document.createElement('button');
+    b.className='btn'; b.textContent=texto;
+    b.onclick=()=>acaoTime(box,{acao,id:t.id});
+    box.append(b);
+  }
+  if (!t.total && t.lado && !t.fim) botao('Aprovar com as IAs marcadas','aceitar');
+  if (!t.fim) botao(!t.total && t.lado?'Recusar':'Encerrar','sair');
+  else { const b=document.createElement('button'); b.textContent='Novo convite'; b.className='btn'; b.onclick=()=>painelAoVivo(box,box.membros); box.append(b); }
+}
+async function acaoTime(box,corpo){
+  try {
+    const quem=box.membros();
+    if (corpo.acao!=='sair'){
+      if (!quem.length || quem.some(a=>a.filaPausada)) return toast('Marque IAs com fila ativa.');
+      corpo.nomes=quem.map(a=>a.name);
+      if (!confirm('Compartilhar as respostas de '+corpo.nomes.join(', ')+' e usar sua cota quando a sessão começar?')) return;
+    }
+    const t=await hotelTime(corpo);
+    parceria=t.fim?null:{id:t.id,quem};
+    pintarTime(box,t);
+  } catch(e){ toast(e.message); }
+}
+async function atualizarTime(){
+  if (lendoTime || guestSession || !/^https?:$/.test(location.protocol)) return;
+  lendoTime=true;
+  try {
+    const {lerToken}=await import('./hotel/conta-ui.js');
+    if (!lerToken()) { parceria=null; return; }
+    const t=await hotelTime(), box=document.getElementById('timeOnline');
+    if (!t.id && box?.resumo) await painelAoVivo(box,box.membros);
+    if (t.id && box && (!t.fim || parceria)) pintarTime(box,t);
+    if (t.id && t.lado && !t.total && !t.fim && ultimoConvite!==t.id){
+      ultimoConvite=t.id;
+      if (!box && confirm(t.amigo+' convidou você para uma sessão de IA. Ver convite?')) timesIA();
+    }
+    if (!parceria) return;
+    if (parceria.id!==t.id || t.fim) { parceria=null; toast(t.fim||'Sessão expirada'); return; }
+    if (t.indice<0) return;
+    const local=parceria, a=local.quem[t.indice], turno=t.falas.length;
+    try {
+      if (!equipeAtiva().includes(a) || a.filaPausada) throw Error('IA indisponível');
+      const texto=await emGrupo([a],'Time ao vivo',async()=>{
+        const atual=await hotelTime();
+        if (local!==parceria || atual.id!==t.id || atual.fim || atual.falas.length!==turno) throw Error('Sessão encerrada');
+        const prompt=(turno===t.total-1?'Conclua com a solução conjunta.':'Contribua com uma proposta concreta, considerando as respostas anteriores.')+
+          ' Apenas texto, até 1200 caracteres. Objetivo e contribuições: '+JSON.stringify([t.pauta,t.falas]);
+        return callApi({...a,mission:''},t.pauta,prompt,{semContexto:true});
+      });
+      if (parceria===local) await hotelTime({acao:'falar',id:t.id,turno,texto:texto.slice(0,2000)});
+    } catch(e){
+      if (parceria===local) { parceria=null; await hotelTime({acao:'sair',id:t.id}).catch(()=>{}); toast(e.message); }
+    }
+  } catch(e){ if (parceria) toast(e.message); }
+  finally { lendoTime=false; }
+}
+setInterval(()=>{if (parceria || document.getElementById('timeOnline')) atualizarTime();},1000);
+setInterval(()=>{if (!parceria) atualizarTime();},12000);

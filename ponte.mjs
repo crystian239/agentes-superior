@@ -1,5 +1,9 @@
 // Ponte com o site (docs/hotel/ponte-mobile.js): quem está no .exe e quem está no navegador se veem nas salas públicas.
 // Só abre conexões de saída, para o Realtime do Supabase, e não grava nada lá. Tudo que chega de lá é de gente sem conta.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { SALAS_PUBLICAS } from './app-nativo/regras/publicas.js';
 import { MAX_LADO } from './app-nativo/regras/motor/planta.js';
 
@@ -8,6 +12,8 @@ const CAMPOS = ['x', 'y', 'z', 'dir', 'base', 'gesto', 'figura', 'lema', 'danca'
 const MAX_REMOTOS = 30;   // por sala, abaixo das 50 vagas: ninguém do site tranca a porta para as contas daqui
 const MAX_PASSOS = 20;    // atualizações do boneco por segundo, por pessoa
 const MAX_DIRETO = 60;    // mensagens por segundo na ligação direta, por pessoa; quem passa disso volta ao Supabase
+
+const MAX_AGENTES = 10;   // agentes de fora por sala, somados aos MAX_REMOTOS sem encher as 50 vagas
 
 const inteiro = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
 const casa = c => Array.isArray(c) && c.length === 2 && c.every(v => inteiro(v, MAX_LADO - 1));
@@ -33,6 +39,19 @@ const nomeDoSite = n => `${String(typeof n === 'string' ? n : '').normalize('NFC
 // Como a pessoa fica para quem chega depois: já no destino e sem repetir o gesto.
 const parado = ({ destino, gesto, ...a }) => destino ? { ...a, x: destino[0], y: destino[1] } : a;
 
+// Os agentes que o .exe guarda, para o site desenhar: nome, roupa e se rodam por API (os de app/Api.cs). Nada da conversa nem da chave sai daqui.
+const POR_API = new Set(['openrouter', 'opencodezen', 'opencodego', 'openai', 'geminiapi', 'groq', 'deepseek', 'mistral', 'apipropria']);
+export function lerAgentes(pasta, sala) {
+    let ids;
+    try { ids = fs.readdirSync(pasta); } catch { return []; }
+    return ids.flatMap(dir => {
+        try {
+            const a = JSON.parse(fs.readFileSync(path.join(pasta, dir, 'agente.json'), 'utf8').replace(/^\uFEFF/, ''));
+            return a.SalaId === sala ? [{ id: String(a.Id), nome: String(a.Nome).slice(0, 18), figura: a.Figura, api: POR_API.has(a.Provedor) }] : [];
+        } catch { return []; }   // pasta que não é de agente, ou arquivo sendo gravado agora
+    });
+}
+
 function ehPublica(chave) {
     if (chave.startsWith('sb_publishable_')) return true;
     try { return JSON.parse(Buffer.from(chave.split('.')[1], 'base64url')).role === 'anon'; } catch { return false; }
@@ -48,8 +67,12 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
     }
     const endereco = `${PONTE_URL.replace(/^http/, 'ws').replace(/\/+$/, '')}/realtime/v1/websocket?apikey=${encodeURIComponent(PONTE_CHAVE)}&vsn=1.0.0`;
     const marca = `exe-${crypto.randomUUID().slice(0, 8)}-`;   // começo dos ids daqui no site: é por ela que o eco é reconhecido
+    const dono = `pc-${createHash('sha256').update(`${os.hostname()}|${import.meta.dirname}`).digest('hex').slice(0, 16)}`;   // o mesmo a cada abertura: o site troca a lista em vez de somar
+    const lugares = new Map();     // agente daqui -> casa onde está, contada pelo .exe
     const elos = new Map();        // conexão local -> a ligação dela com o site
     const fantasmas = new Map();   // sala -> Map(id no site -> conexão fantasma)
+    const lembrados = new Map(hotel.agentesFora?.ler() ?? []);   // sala -> { dono: { deId, lista } }: os agentes dos outros, que ficam aqui mesmo com o dono fora
+    const bonecos = new Map();     // sala -> Map(dono:agente -> conexão fantasma)
     let ref = 0, webrtc = null;
     // Ligação direta com cada navegador: passos e falas não gastam a cota do Supabase, que só apresenta os dois.
     if (env.PONTE_DIRETO === '1') import('node-datachannel').then(m => { webrtc = m; }, e => console.warn(`Ligação direta desligada: ${e.message}`));
@@ -86,6 +109,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             if (!elo.vivo) return cair(elo, ws);   // sem resposta desde o último sinal: a conexão morreu calada
             elo.vivo = false;
             mandar(elo, 'heartbeat', {}, 'phoenix');
+            if (elo === ouvinte(elo.c.sala)) contarAgentes(elo, true);
         }, batida);
     }
     function largar(elo) {
@@ -148,7 +172,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
                 if (recentes.push(agora) > MAX_DIRETO) return desligar(f);
                 try {
                     const { event, payload } = JSON.parse(texto);
-                    if (event === 'avatar' || event === 'fala') ouvir(sala, event, { ...payload, deId: id });   // por aqui ninguém fala por outro
+                    if (['avatar', 'fala', 'agentes', 'agentes-quarto'].includes(event)) ouvir(sala, event, { ...payload, deId: id });   // por aqui ninguém fala por outro
                 } catch { /* mensagem torta */ }
             });
         } catch (e) { console.warn(`Ligação direta: ${e.message}`); desligar(f); }
@@ -159,10 +183,69 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
         try { pc?.close(); } catch { /* já fechada */ }
     }
 
+    // ---------- Agentes de IA daqui
+
+    function contarAgentes(elo, soSeMudou) {
+        const lista = (hotel.agentesDaSala?.(elo.c.sala) ?? []).map(a => ({ ...a, ...(lugares.has(a.id) && { casa: lugares.get(a.id) }) })), texto = JSON.stringify(lista);
+        if (!elo.dentro || soSeMudou && texto === (elo.agentes ?? '[]')) return;
+        elo.agentes = texto;
+        difundir(elo, 'agentes', { deId: elo.id, dono, lista });
+    }
+
+    // ---------- Agentes de IA dos outros
+
+    // Quem fala pelo site é dono de si; outro .exe diz de que PC é, porque o id dele muda a cada abertura.
+    const donoDe = d => d.deId.startsWith('exe-') ? /^pc-[0-9a-f]{16}$/.test(d.dono) && d.dono !== dono ? d.dono : null : d.deId;
+    function lembrar(sala, d) {
+        const deQuem = donoDe(d);
+        if (!deQuem || !Array.isArray(d.lista)) return;
+        const lista = d.lista.slice(0, MAX_AGENTES).filter(a => typeof a?.id === 'string' && a.id.length <= 64 && lerAvatar(a).figura)
+            .map(a => ({ id: a.id, nome: nomeDoSite(a.nome), figura: a.figura, api: a.api === true, ...(casa(a.casa) && { casa: a.casa }) }));
+        // Um agente fica numa sala só: o último aviso vale.
+        for (const [outra, donos] of lembrados) if (outra !== sala && donos[deQuem]) {
+            donos[deQuem].lista = donos[deQuem].lista.filter(a => !lista.some(n => n.id === a.id));
+            if (!donos[deQuem].lista.length) delete donos[deQuem];
+            arrumarAgentes(outra);
+        }
+        const donos = lembrados.get(sala) ?? {};
+        delete donos[deQuem];
+        if (lista.length) donos[deQuem] = { deId: d.deId, lista };
+        for (const velho of Object.keys(donos).slice(0, -20)) delete donos[velho];
+        lembrados.set(sala, donos);
+        hotel.agentesFora?.gravar([...lembrados]);
+        arrumarAgentes(sala);
+    }
+    // Deixa na sala exatamente os lembrados: com "(off)" quando o dono saiu, menos os que rodam por API. Só há bonecos onde há alguém daqui.
+    function arrumarAgentes(sala) {
+        const tem = bonecos.get(sala) ?? new Map(), quer = new Map(), presenca = [...ouvinte(sala)?.presenca?.keys() ?? []];
+        if ([...elos.values()].some(e => e.c.sala === sala)) for (const [deQuem, { deId, lista }] of Object.entries(lembrados.get(sala) ?? {})) {
+            const online = presenca.some(id => deId.startsWith('exe-') ? id.slice(0, 13) === deId.slice(0, 13) : id === deId);
+            for (const a of lista) if (quer.size < MAX_AGENTES) quer.set(`${deQuem}:${a.id}`, { ...a, solto: !online, nome: online || a.api ? a.nome : a.nome.replace(/\(site\)$/, '(off)') });
+        }
+        let mudou = false;
+        for (const [k, a] of tem) if (!quer.has(k)) { tem.delete(k); hotel.conexoes.delete(a.chave); mudou = true; }
+        for (const [k, { nome, figura, casa: lugar, solto }] of quer) {
+            const a = tem.get(k), destino = lugar && { destino: lugar }, avatar = { figura, lema: 'Agente de IA', solto };
+            if (!a) {
+                const novo = { ...fantasma(sala, '', parado({ dir: 2, ...avatar, ...destino })), nome, visto: String(lugar) };
+                tem.set(k, novo); hotel.conexoes.set(novo.chave, novo); mudou = true;
+            } else if (a.nome !== nome || a.avatar.figura !== figura || a.avatar.solto !== solto || a.visto !== String(lugar)) {
+                const anda = a.visto !== String(lugar) && destino;
+                a.nome = nome; a.visto = String(lugar); Object.assign(a.avatar, parado({ ...avatar, ...anda }));
+                for (const p of hotel.presentes(sala)) hotel.enviar(p, { avatar: { id: a.id, nome, ...avatar, ...anda } });
+            }
+        }
+        bonecos.set(sala, tem);
+        if (mudou) hotel.atualizarLista(sala);
+    }
+
     // ---------- Quem é do site
 
     // Dois jogadores daqui na mesma sala recebem tudo em dobro: só um deles escuta.
     const ouvinte = sala => [...elos.values()].find(e => e.c.sala === sala && e.presenca);
+
+    const fantasma = (sala, nome, avatar) => ({ res: { write() {} }, id: crypto.randomUUID(), chave: crypto.randomUUID(), sala, nome: nomeDoSite(nome), contaId: null,
+        semCaixa: true, remoto: true, recentes: [], avatar });
 
     function sincronizar(sala) {
         const presenca = ouvinte(sala)?.presenca ?? new Map(), daSala = fantasmas.get(sala) ?? new Map();
@@ -172,15 +255,16 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             if (daSala.size >= MAX_REMOTOS) break;
             if (daSala.has(id) || id.startsWith(marca) || id.length > 64) continue;
             const meta = [...metas.values()].at(-1);
-            const f = { res: { write() {} }, id: crypto.randomUUID(), chave: crypto.randomUUID(), sala, nome: nomeDoSite(meta.nome), contaId: null,
-                semCaixa: true, remoto: true, recentes: [], passos: [], avatar: parado(lerAvatar(meta.avatar)) };
+            const f = { ...fantasma(sala, meta.nome, parado(lerAvatar(meta.avatar))), passos: [] };
             daSala.set(id, f); hotel.conexoes.set(f.chave, f); entraram++;
             if (meta.direto === true) ligarDireto(sala, id, f);
         }
         fantasmas.set(sala, daSala);
+        arrumarAgentes(sala);
         if (sairam || entraram) hotel.atualizarLista(sala);
         // Quem chegou leu a presença antiga: conta onde e como cada um daqui está agora.
         if (entraram) for (const e of elos.values()) if (e.c.sala === sala) mostrar(e, { ...e.c.avatar, gesto: null, destino: e.destino });
+        if (entraram) contarAgentes(ouvinte(sala));
     }
 
     function ouvir(sala, evento, d) {
@@ -193,11 +277,18 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             return;
         }
         const todos = dados => { for (const p of hotel.presentes(sala)) hotel.enviar(p, dados); };
-        if (evento === 'avatar') {
+        if (evento === 'avatar' || evento === 'agentes') {
             const agora = Date.now();
             f.passos = f.passos.filter(hora => agora - hora < 1000);
             if (f.passos.length >= MAX_PASSOS) return;
             f.passos.push(agora);
+        }
+        if (evento === 'agentes') {
+            lembrar(sala, d);
+        } else if (evento === 'agentes-quarto') {
+            const a = d.tipo === 'fala' && bonecos.get(sala)?.get(`${donoDe(d)}:${d.agente}`), texto = typeof d.texto === 'string' ? d.texto.replace(/\s+/g, ' ').slice(0, 120) : '';
+            if (a && hotel.falaValida(texto) && !hotel.flood(a, texto)) todos({ modo: 'falar', texto: texto.trim(), de: a.id, nome: a.nome });
+        } else if (evento === 'avatar') {
             const novo = lerAvatar(d.avatar), nome = d.avatar?.nome === undefined ? f.nome : nomeDoSite(d.avatar.nome);
             Object.assign(f.avatar, parado(novo));
             todos({ avatar: { id: f.id, nome, ...novo } });
@@ -218,6 +309,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             const elo = { c, id: marca + c.id, topico: `realtime:hotel-sala-${c.sala}`, quedas: 0 };
             elos.set(c, elo);
             conectar(elo);
+            arrumarAgentes(c.sala);
         },
         sair(c) {
             const elo = elos.get(c);
@@ -232,6 +324,16 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             if (!elo) return;
             elo.destino = avatar.destino;
             mostrar(elo, avatar);
+        },
+        // O .exe conta onde estão os agentes dele e o que eles dizem por conta própria.
+        agentes(c, lista) {
+            for (const a of lista) if (typeof a?.id === 'string' && casa(a.casa)) lugares.set(a.id, a.casa);
+            const elo = elos.has(c) && ouvinte(c.sala);
+            if (elo) contarAgentes(elo, true);
+        },
+        agenteFalou(c, id, texto) {
+            const elo = elos.get(c);
+            if (elo && hotel.agentesDaSala?.(c.sala).some(a => a.id === id)) difundir(elo, 'agentes-quarto', { deId: elo.id, dono, tipo: 'fala', agente: id, texto });
         },
         renomear(c) { if (elos.has(c)) mostrar(elos.get(c), {}); },
         falar(c, { modo, texto, x, y }) {

@@ -98,7 +98,7 @@ public partial class Janela
 
     void Carteira(JsonElement r)
     {
-        if (r.Campo("carteira") is JsonElement c) Saldo.Text = c.Int("ilimitada") == 1 ? "∞ Créditos, duckets e diamantes ilimitados" : $"{c.Int("creditos")} créditos, {c.Int("duckets")} duckets, {c.Int("diamantes")} diamantes";
+        if (r.Campo("carteira") is JsonElement c) Saldo.Text = c.Int("ilimitada") == 1 ? "Moedas ilimitadas" : $"{c.Int("creditos")} créditos, {c.Int("duckets")} duckets, {c.Int("diamantes")} diamantes";
     }
 
     void LerInventario(JsonElement r)
@@ -188,6 +188,7 @@ public partial class Janela
         Carteira(r);
         if (codigo != 200) { Avisar(r.Texto("erro") ?? "A compra não foi confirmada. Veja o inventário antes de tentar de novo."); return; }
         LerInventario(r);
+        Som.Tocar("moeda");
         Avisar($"{n}× {m.Nome} no inventário.");
     }
 

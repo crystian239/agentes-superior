@@ -73,7 +73,7 @@ public partial class Janela
         // ---------- Aparência
         var visual = Aba("Aparência");
         string corPiso = (tem ? q.Campo("piso")?.Texto("cor") : null) ?? "#989865", corParede = (tem ? q.Campo("parede")?.Texto("cor") : null) ?? "#bdbfce";
-        bool pronto = false; CheckBox xadrez = null!, trama = null!, oculta = null!;
+        bool pronto = false; Action? verPlanta = null; CheckBox xadrez = null!, trama = null!, oculta = null!;
         void EscolhaCor(string rotulo, string[] cores, string atual, Action<string> mudou)
         {
             var paleta = Rotulado(visual, rotulo, Paleta.Nova(rotulo));
@@ -94,6 +94,7 @@ public partial class Janela
         // Quem está no próprio quarto vê a cor nele antes de salvar.
         void Previa()
         {
+            verPlanta?.Invoke();
             if (!pronto || id is null || motor.Sala is not Sala s || s.Id != id) return;
             (s.CorPiso, s.Xadrez, s.CorParede, s.Trama, s.ParedeOculta) = (Convert.ToInt32(corPiso[1..], 16), xadrez.IsChecked == true, Convert.ToInt32(corParede[1..], 16), trama.IsChecked == true, oculta.IsChecked == true);
             motor.PintarSala();
@@ -131,30 +132,40 @@ public partial class Janela
         var (largura, fundo) = (Medida("Largura"), Medida("Fundo")); var mudarTamanho = new Button { Content = "Mudar", Padding = new(8, 4, 8, 4), Margin = new(6, 0, 0, 0) };
         foreach (UIElement e in new UIElement[] { largura, new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center }, fundo, mudarTamanho }) medidas.Children.Add(e);
         Rotulado(lado, $"Tamanho (até {Desenho.MaxLado} × {Desenho.MaxLado})", medidas);
-        var entrada = Rotulado(lado, "Quem entra olha para", Escolha("Quem entra olha para", [("0", "↗"), ("2", "↘"), ("4", "↙"), ("6", "↖")], $"{dirEntrada}"));
+        var entrada = Rotulado(lado, "Quem entra olha para", Escolha("Quem entra olha para", [("0", "Cima, à direita"), ("2", "Baixo, à direita"), ("4", "Baixo, à esquerda"), ("6", "Cima, à esquerda")], $"{dirEntrada}"));
+        foreach (ListBoxItem i in entrada.Items)
+        {
+            AutomationProperties.SetName(i, (string)i.Content); i.ToolTip = i.Content;
+            var seta = Icone.Novo("Direita", 13); seta.RenderTransformOrigin = new(.5, .5); seta.RenderTransform = new RotateTransform(int.Parse((string)i.Tag) * 45 - 45); i.Content = seta;
+        }
         var rotuloParede = new TextBlock { FontWeight = FontWeights.Bold, Margin = new(0, 8, 0, 3) }; lado.Children.Add(rotuloParede);
         var parede = new Slider { Maximum = 10, TickFrequency = .2, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, Value = inicial.AlturaParede ?? 3.6 }; AutomationProperties.SetName(parede, "Altura da parede"); lado.Children.Add(parede);
         void VerParede() => rotuloParede.Text = $"Altura da parede: {parede.Value:0.0}"; VerParede();
+        grade.Montar = d => new(new(d.Porta, d.Mapa, parede.Value), null!)
+        {
+            CorPiso = Convert.ToInt32(corPiso[1..], 16), Xadrez = xadrez.IsChecked == true, CorParede = Convert.ToInt32(corParede[1..], 16), Trama = trama.IsChecked == true, ParedeOculta = oculta.IsChecked == true,
+        };
+        verPlanta = grade.Repintar;
         var texto = new TextBox { AcceptsReturn = true, Height = 110, FontFamily = new("Consolas"), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; AutomationProperties.SetName(texto, "Planta em texto");
         var ler = new Button { Content = "Usar este texto", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
-        planta.Children.Add(new Expander { Header = "Planta em texto (copiar e colar)", Margin = new(0, 8, 0, 0), Content = new StackPanel { Margin = new(0, 6, 0, 0), Children = { texto, ler } } });
+        planta.Children.Add(new Expander { Header = "Planta em texto", Margin = new(0, 8, 0, 0), Content = new StackPanel { Margin = new(0, 6, 0, 0), Children = { texto, ler } } });
         void VerPlanta()
         {
             var d = grade.Desenho; largura.Text = $"{d.Largura}"; fundo.Text = $"{d.Fundo}"; texto.Text = string.Join("\n", d.Mapa);
-            info.Text = d.Erro ?? $"{d.Largura} × {d.Fundo}, {d.Casas} casas. " + (d.Grande ? "Esta planta passa do tamanho que dá para editar: use como está ou escolha outra." : "P é a porta.");
+            info.Text = d.Erro ?? (d.Grande ? "Grande demais para editar, mas dá para usar." : "P é a porta.");
             lado.IsEnabled = ler.IsEnabled = !d.Grande;
         }
         void Editou() { plantaMudou = true; modelo = null; modelos.SelectedItem = null; VerPlanta(); }
         grade.Mostrar(new(inicial.Mapa, inicial.Porta)); VerPlanta();
         grade.Mudou += Editou;
         entrada.SelectionChanged += (_, _) => { dirEntrada = int.Parse(Marcada(entrada)); Editou(); };
-        parede.ValueChanged += (_, _) => { VerParede(); if (lado.IsEnabled) Editou(); };
+        parede.ValueChanged += (_, _) => { VerParede(); grade.Repintar(); if (lado.IsEnabled) Editou(); };
         mudarTamanho.Click += (_, _) =>
         {
             if (!int.TryParse(largura.Text, out int w) || !int.TryParse(fundo.Text, out int h) || w < 2 || h < 2 || w > Desenho.MaxLado || h > Desenho.MaxLado) { info.Text = $"O tamanho vai de 2 a {Desenho.MaxLado}."; return; }
             grade.Desenho.Redimensionar(w, h); grade.Mostrar(grade.Desenho); Editou();
         };
-        ler.Click += (_, _) => { if (Desenho.Importar(texto.Text, grade.Desenho.Porta) is Desenho d) { grade.Mostrar(d); Editou(); } else info.Text = "Texto de planta inválido: use x para vazio e 0 a 9 ou a a w para a altura."; };
+        ler.Click += (_, _) => { if (Desenho.Importar(texto.Text, grade.Desenho.Porta) is Desenho d) { grade.Mostrar(d); Editou(); } else info.Text = "Texto inválido: x é vazio, 0 a 9 e a até w são alturas."; };
         modelos.SelectionChanged += (_, _) =>
         {
             if (modelos.SelectedItem is not ListBoxItem { Tag: string chave }) return;

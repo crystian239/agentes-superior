@@ -17,6 +17,7 @@
   <ItemGroup>
     <EmbeddedResource Include="dados.json" LogicalName="dados.json" />
     <Resource Include="icones\*.png" />
+    <EmbeddedResource Include="..\fonte-v4.00\assets\habbo\sons\sound_*.mp3" LogicalName="sons.%(Filename).mp3" />
   </ItemGroup>
   <!-- O programa fica na pasta do projeto, porque usa o servidor, os assets e as contas dela. -->
   <Target Name="LevarParaOProjeto" AfterTargets="Publish">

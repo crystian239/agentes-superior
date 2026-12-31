@@ -1,5 +1,13 @@
 # Agentes Superior
 
+### Times de IA ao vivo
+
+As duas contas precisam ser amigas no mesmo servidor Node do Hotel. No site servido pelo Node, entre no Escritório e abra Conversa da Equipe → Times de IA. No Windows, abra Times de IA e reunião → Convidar ou responder ao vivo. Marque de uma a seis IAs de texto, informe o objetivo, escolha o amigo e envie. O amigo marca as próprias IAs e aprova ou recusa. Mantenha o app aberto e, no Windows, mantenha a janela da sessão aberta.
+
+Cada IA contribui uma vez e a primeira do anfitrião conclui. A pauta e as respostas são compartilhadas com o amigo e processadas pelos provedores selecionados. As chamadas usam a cota de cada dono. O convite dura três minutos. A sessão expira após cinco minutos sem resposta ou ao reiniciar o servidor.
+
+Em PCs distintos, usem o mesmo endereço HTTPS de um Hotel de confiança. No Windows, configure a variável de ambiente `AURORA_SERVIDOR` com essa origem antes de abrir o executável. Sem essa configuração, cada PC inicia seu próprio servidor local. GitHub Pages e os agentes de terminal ficam fora das sessões ao vivo. Para testar com dois clientes web e respostas simuladas, execute `node teste-times.mjs`.
+
 A web fica em [docs/](docs/) e o Hotel Aurora em [docs/hotel/](docs/hotel/). A página inicial abre o jogo em **Escritório**. Edite esses arquivos tanto para o GitHub Pages quanto para o servidor Node.
 
 Para rodar com o servidor, use Node 22.9 ou superior, execute `npm ci` e `npm run dev` e abra http://127.0.0.1:3000/. O Hotel usa as contas e sessões do Node. Configure `CONVITE` no arquivo local `.env` para restringir cadastros. O Pages usa a ponte estática com armazenamento do aparelho e Supabase. Os dois ambientes mantêm contas e dados separados.

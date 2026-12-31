@@ -45,7 +45,9 @@ public partial class Janela
     {
         AbrirQuartos.Click += async (_, _) => { Alternar(Quartos); if (Quartos.IsVisible) { Busca.Focus(); await ListarQuartos(); } };
         CriarQuarto.Click += async (_, _) => await AbrirEditorQuarto(null);
-        ConfigurarSala.Content = Icone.Com("Engrenagem", "Configurar", 12, Brushes.White);
+        var engrenagem = Icone.Novo("Engrenagem", 19, new SolidColorBrush(Color.FromRgb(0xcf, 0xe0, 0xe3)));
+        engrenagem.StrokeThickness = 1.3;
+        ConfigurarSala.Content = engrenagem;
         AutomationProperties.SetName(ConfigurarSala, "Configurar este quarto");
         ConfigurarSala.Click += async (_, _) => { if (motor.Sala is Sala s) await AbrirEditorQuarto(s.Id); };
         AbasQuartos.SelectedIndex = 0;
@@ -167,6 +169,6 @@ public partial class Janela
         LinhaBalao("Expulsar", () => _ = Moderar("expulsar", sala, nome, 0, $"{nome} foi expulso."));
         foreach (int min in new[] { 5, 30 }) LinhaBalao($"Silenciar {min} min", () => _ = Moderar("silenciar", sala, nome, min, $"{nome} foi silenciado por {min} minutos."));
         LinhaBalao("Banir", () => { if (Confirmar("Banir", $"Banir {nome} deste quarto? Dá para desfazer em Configurar, na aba Moderação.")) _ = Moderar("banir", sala, nome, 0, $"{nome} foi banido."); });
-        LinhaBalao("◂ Voltar", () => AbrirPagina(""), fecha: false);
+        LinhaBalao("Voltar", () => AbrirPagina(""), fecha: false, icone: "Esquerda");
     }
 }

@@ -13,10 +13,11 @@ import { CLASSES, GESTOS, acionar, calcularNivel, ehWired, hojeStr, mobisDe, mon
 import { quadroGiro, profSentado, profundidadeMobi, noQuadro, atalhoMobi } from './app-nativo/regras/motor/motor.js';
 import { centroDaMao, normalizarDirPose } from './app-nativo/regras/motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa, direcaoPara } from './app-nativo/regras/motor/sala.js';
-import { validarPlanta, pintarCasa, ajustarAltura, redimensionarMapa, exportarPlanta, importarPlanta, MAX_LADO } from './app-nativo/regras/motor/planta.js';
+import { validarPlanta, pintarCasa, ajustarAltura, redimensionarMapa, exportarPlanta, importarPlanta, casaEm, MAX_LADO } from './app-nativo/regras/motor/planta.js';
 import { ehEsteira, passoEsteiras } from './docs/hotel/motor/esteira.js';
 import { ehDado, ehMaquinaOuComida, infoItemMao, itemDeMobi } from './app-nativo/regras/motor/itens-mao.js';
 import { SALAS_PUBLICAS } from './app-nativo/regras/publicas.js';
+import { arrumarCatalogo } from './app-nativo/regras/motor/loja.js';
 import { quadroDaCamada } from './app-nativo/regras/motor/mobi.js';
 import { guardar, tirar } from './app-nativo/regras/motor/inventario.js';
 import { acharSalas } from './app-nativo/regras/motor/navegador.js';
@@ -27,7 +28,7 @@ import { criarBot, proximaFalaBot, respostaGarcom, criarMascote, decaimentoPet, 
 import { nivelJogador, registrarProgresso, obterMissoes, resgatarMissao, entrarEquipePortao, iniciarPartida, pisarBanzai, explodirFreeze, encerrarPartida } from './docs/hotel/motor/jogos.js';
 import { respostaNova } from './muse.mjs';
 import { lerLinha, limparFala } from './agentes.mjs';
-import { atender, chat, wiredVar, salasEstado, salasAcesso, interacao, moderacao, mensagens, amizade, economia, eventosSala, conta, salasRede, presenca, trocaRede, definirBanco, agente, definirMotor, ligarPonte, construcao, definirObra, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
+import { atender, chat, wiredVar, salasEstado, salasAcesso, interacao, moderacao, mensagens, amizade, economia, eventosSala, conta, salasRede, presenca, trocaRede, definirBanco, agente, definirMotor, ligarPonte, construcao, obra, definirObra, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
 import { abrirBanco } from './banco.mjs';
 
 // Pedidos ao servidor: quem é a pessoa vem só da sessão.
@@ -50,6 +51,9 @@ for (const [url, dir] of [['/', 'docs'], ['/hotel/index.html', 'docs/hotel']]) {
         return { end(dados) { assert.equal(String(dados), html.replace('<script src="ponte-mobile.js"></script>', '')); } };
     } });
 }
+// A réplica do quarto sai de app-nativo/regras, e nada fora dela.
+for (const [url, esperado] of [['/espelho', 200], ['/espelho/motor/motor.js', 200], ['/espelho/%2e%2e/%2e%2e/servidor.mjs', 404], ['/espelho/..%5c..%5cbanco.mjs', 404]])
+    await atender(consulta(url), { writeHead(status) { assert.equal(status, esperado, url); return { end() {} }; } });
 async function cadastrar(usuario) {
     const { body } = await chamar(conta, pedido({ acao: 'registrar', usuario, senha: 'teste123', nome: usuario }));
     return { token: body.token, id: body.conta.id, nome: usuario };
@@ -124,6 +128,22 @@ const catalogo = new Map(Object.entries({
 }));
 const sala = (planta, ...moveis) => new Sala({ planta, moveis }, catalogo);
 const m = (classe, x, y, dir = 0, z = 0, estado = 0) => ({ classe, x, y, dir, z, estado });
+{
+    // Os agentes usam os mesmos móveis no app e no site.
+    const cs = fs.readFileSync('app-nativo/EstacaoTrabalho.cs', 'utf8'), js = fs.readFileSync('docs/hotel/ponte-mobile.js', 'utf8');
+    const noApp = [...cs.matchAll(/new\("(\w+)", new\("(.+?)", RegexOptions\.Compiled\), ".+?", ".+?", "(\w+)", \[(.+?)\]\)/g)].map(u => [u[1], u[2], u[3], u[4].replaceAll('"', "'")]);
+    const noSite = [...js.matchAll(/(\w+): \{ movel: \/(.+?)\/,\s+gesto: '(\w+)', falas: \[(.+?)\] \}/g)].map(u => u.slice(1));
+    assert.equal(noApp.length, 8); assert.deepEqual(noSite, noApp);
+    assert.equal(fs.readFileSync('docs/hotel/dados/convivencia.md', 'utf8'), fs.readFileSync('app-nativo/regras/convivencia.md', 'utf8'), 'copie regras/convivencia.md para docs/hotel/dados');
+}
+{
+    // Mesa executiva pequena: o computador salvo a 1 desce para o tampo, uma vez só, e o do lado não se mexe.
+    const cat = arrumarCatalogo([movel({ classe: 'hc_exe_s_table', nome: '', x: 2, y: 2, empilha: 1 }), movel({ classe: 'pc', nome: '' })]);
+    const pcs = [m('hc_exe_s_table', 2, 2), m('pc', 2, 2, 0, 1), m('pc', 3, 3, 0, 1), m('pc', 5, 2, 0, 1)];
+    for (let i = 0; i < 2; i++) new Sala({ planta: 'pequena', moveis: pcs }, cat);
+    assert.deepEqual(pcs.map(p => +p.z.toFixed(3)), [0, .4, .4, 1]);
+    assert.equal(cat.get('hc_exe_s_table').altura, .4);
+}
 
 for (const [k, p] of Object.entries(PLANTAS)) {
     assert(p.mapa.every(l => l.length === p.mapa[0].length), `${k}: linhas do mesmo tamanho`);
@@ -476,6 +496,10 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         const imp = importarPlanta(exp, [0, 1]);
         assert.equal(imp.mapa[1][2], '4');
         assert.equal(casasDa(imp), 21);
+        // Clique na planta em 3D: o topo e a lateral do bloco alto são dele, e a casa vazia responde no chão
+        const torre = new Sala({ planta: { porta: [0, 1], mapa: ['x00', '050', '000'] }, moveis: [] }, catalogo);
+        assert.deepEqual([[0, -128], [0, -20], [0, 64], [64, 32], [0, -160]].map(p => casaEm(torre, ...p)), [[1, 1], [1, 1], [2, 2], [2, 0], null]);
+        assert.deepEqual(casaEm(new Sala({ planta: { porta: [0, 1], mapa: ['x0', '00'] }, moveis: [] }, catalogo), 0, 0), [0, 0]);
     }
 
     // Esteiras (rollers)
@@ -669,6 +693,10 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
 
         // Amigos: o que chega para quem está fora fica guardado, e só amizade dos dois lados mostra onde a pessoa está.
         const ana = await cadastrar('ami_ana'), leo = await cadastrar('ami_leo');
+        const { times } = await import('./servidor.mjs');
+        const rodada = (quem,dados) => chamar(times,dados ? pedido(dados,quem.token) : consulta('/times',quem.token));
+        const convite = { acao:'convidar',para:leo.nome,nomes:['A'],pauta:'Ideias' };
+        assert.equal((await rodada(ana,convite)).status,409);
         const amigo = (quem, acao, para) => chamar(amizade, pedido({ acao, para }, quem.token));
         const social = async quem => (await chamar(amizade, consulta('/amizade', quem.token))).body;
         const recado = (quem, para, texto) => chamar(mensagens, pedido({ para, texto }, quem.token));
@@ -680,6 +708,25 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         const doLeo = await social(leo);
         assert.deepEqual([doLeo.pedidos, doLeo.conversas.ami_ana[0].texto, doLeo.novos.ami_ana], [[ana.nome], 'oi', 1]);
         assert.equal((await amigo(leo, 'aceitar', ana.nome)).status, 200);
+        {
+            const {id} = (await rodada(ana,convite)).body;
+            assert.ok(id);
+            assert.equal((await rodada(leo)).body.id,id);
+            const aceitar = {acao:'aceitar',id,nomes:['B']};
+            const falar = {acao:'falar',id,turno:0,texto:'proposta'};
+            assert.equal((await rodada(ana,aceitar)).status,409);
+            assert.equal((await rodada(ana,falar)).status,409);
+            assert.equal((await rodada(leo,aceitar)).body.total,3);
+            assert.equal((await rodada(leo,falar)).status,409);
+            assert.equal((await rodada(ana,falar)).status,200);
+            assert.equal((await rodada(ana,falar)).status,409);
+            assert.equal((await rodada(leo,{...falar,turno:1})).status,200);
+            assert.equal((await rodada(ana,{...falar,turno:2})).body.fim,'Concluída');
+            assert.deepEqual((await rodada(leo)).body.falas.map(f=>f.nome),['A','B','A']);
+            const novo = (await rodada(ana,convite)).body.id;
+            assert.equal((await rodada(leo,{acao:'sair',id:novo})).body.fim,'Convite recusado');
+            assert.equal((await rodada(leo,{...aceitar,id:novo})).status,409);
+        }
         await salaDe(ana, 's-ami');
         const aqui = await noChat(ana, 's-ami', '&app=1');
         assert.deepEqual((await social(leo)).amigos.map(a => [a.nome, a.online, a.sala]), [[ana.nome, true, 's-ami']]);
@@ -744,6 +791,9 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         const mesa2 = { x: 2, y: 2, altura: 1, pisa: 0, senta: 0, deita: 0, empilha: 1 };
         const tap = { x: 2, y: 2, altura: 0, pisa: 1, senta: 0, deita: 0, empilha: 0 };
         assert(profundidadeMobi({ x: 3, y: 3, z: 0, dir: 0 }, tap) < (3 + 3) * 612, 'tapete abaixo do avatar na mesma casa');
+        const piso = { x: 2, y: 2, altura: .1, pisa: 1, cat: 'other' }, rug = { x: 2, y: 3, altura: .01, pisa: 1, cat: 'rug' };
+        assert(profundidadeMobi({ x: 4, y: 5, z: 0, dir: 0 }, piso) < profundidadeMobi({ x: 3, y: 3, z: .1, dir: 0 }, rug) - 1414, 'piso da casa da frente não cobre o tapete em cima dele');
+        assert(profundidadeMobi({ x: 4, y: 5, z: 0, dir: 0 }, { ...piso, altura: 0 }) < profundidadeMobi({ x: 3, y: 3, z: 0, dir: 0 }, rug) - 1414, 'mesma altura: tapete por cima do piso');
         assert(profundidadeMobi({ x: 3, y: 3, z: 0, dir: 0 }, div) > (3 + 3) * 612, 'divisória 2x1 acima do avatar de trás');
         assert(profundidadeMobi({ x: 3, y: 3, z: 0, dir: 0 }, div) < (3 + 4) * 612, 'divisória 2x1 atrás do avatar da frente');
         const pMesa = profundidadeMobi({ x: 2, y: 2, z: 0, dir: 0 }, mesa2);
@@ -909,13 +959,16 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             const info = o => ({ nome: o.classe, desc: '', cat: 'other', linha: '', x: 1, y: 1, altura: 1, pisa: 0, senta: 0, deita: 0, empilha: 0, parede: 0, ...o });
             const moveis = [info({ classe: 'sofa', nome: 'Sofá Vermelho', x: 2, senta: 1, cat: 'chair' }), info({ classe: 'mesa', empilha: 1 }), info({ classe: 'quadro', parede: 1 }), info({ classe: 'fantasma' }),
                 info({ classe: 'tele', cat: 'teleport' }), info({ classe: 'bancada', x: 2, empilha: 1 }), info({ classe: 'computer_flat', nome: 'Computador' }), info({ classe: 'cadeira', senta: 1, cat: 'chair' }), ...['wf_trg_says_something', 'wf_act_toggle_state'].map(classe => info({ classe, altura: .65, pisa: 1, empilha: 1 }))];
-            definirObra({ catalogo: new Map(moveis.map(m => [m.classe, m])), desenho: async c => c === 'fantasma' ? null : { dirs: c === 'mesa' ? [0] : [0, 2, 4, 6], estados: [0, 1] } });
+            definirObra({ catalogo: new Map(moveis.map(m => [m.classe, m])), desenho: async c => c === 'fantasma' ? null : { dirs: c === 'mesa' ? [0] : [0, 2, 4, 6], estados: [0, 1] }, ritmo: 0 });
             await salaDe(rAlice.body, 'obra', { senha: 'segredo', piso: { cor: '#111111' }, parede: { cor: '#222222' } });
             const vendo = await noChat(rBob.body, 'obra'), token = rAlice.body.token;
             const daSala = async () => (await chamar(salasRede, consulta('/salas?id=obra', token))).body.sala, daConta = async () => (await chamar(conta, consulta('/conta', token))).body.estado;
-            const mandar = async (acoes, t = token) => (await chamar(construcao, pedido({ sala: 'obra', agente: 'carla', ...(acoes && { resposta: typeof acoes === 'string' ? acoes : `Vou lá.\n[QUARTO]${JSON.stringify(acoes)}[/QUARTO]` }) }, t))).body;
+            // Como o app: volta com a obra até ela acabar.
+            const obrar = async (corpo, t = token) => { let r = (await chamar(construcao, pedido(corpo, t))).body; while (r.obra) r = (await chamar(construcao, pedido({ sala: corpo.sala, agente: corpo.agente, obra: r.obra }, t))).body; return r; };
+            const mandar = (acoes, t = token) => obrar({ sala: 'obra', agente: 'carla', ...(acoes && { resposta: typeof acoes === 'string' ? acoes : `Vou lá.\n[QUARTO]${JSON.stringify(acoes)}[/QUARTO]` }) }, t);
             assert.equal((await chamar(construcao, pedido({ sala: 'obra' }))).status, 401);
             assert.match((await mandar()).contexto, /Quarto "obra"[\s\S]*y=3 {3}P( {2}0){7}/);
+            assert.match((await mandar()).contexto, /# Convivência dos agentes/);
             const deFora = await mandar([{ op: 'sala', nome: 'invadida' }], rBob.body.token);
             assert(!deFora.retorno && /não pode/.test(deFora.contexto)); assert.equal((await daSala()).nome, 'obra', 'só no quarto do próprio dono');
             assert.deepEqual(await mandar('Só conversa.'), { fala: 'Só conversa.' });
@@ -936,7 +989,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             const aviso = vendo.lista.at(-1).salaEvento;
             assert.deepEqual([aviso.op, aviso.lugar.x, aviso.lugar.y], ['mover', 4, 2], 'quem está na sala vê cada mudança');
             const mudar = [{ op: 'mover', id: (await daSala()).moveis[0].idMobi.slice(0, 8), x: 2, y: 1, dir: 4 }];
-            await chamar(construcao, pedido({ sala: 'obra', agente: 'luis', resposta: `[QUARTO]${JSON.stringify(mudar)}[/QUARTO]` }, token));
+            await obrar({ sala: 'obra', agente: 'luis', resposta: `[QUARTO]${JSON.stringify(mudar)}[/QUARTO]` });
             assert.match((await mandar()).contexto, /Sofá Vermelho[^\n]*colocou: agente carla; última movimentação: agente luis/);
             assert.match(r.retorno, /ocupa x 2 a 3, y 1, olha para \+y[\s\S]*Maiores áreas livres: x /);
 
@@ -968,14 +1021,35 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
                 assert.equal((await chamar(economia, pedido({ acao: 'premio', classe: 'nao_existe' }, token))).status, 400);
             }
 
-            // Aos poucos: para antes de cada lugar, diz aonde ir e só mexe quando o app volta
-            const passo = async corpo => (await chamar(construcao, pedido({ sala: 'obra', aosPoucos: true, ...corpo }, token))).body, quantos = async () => (await daSala()).moveis.length, eram = await quantos();
+            // Para antes de cada lugar, diz aonde ir e só mexe quando o app volta
+            const passo = async corpo => (await chamar(construcao, pedido({ sala: 'obra', ...corpo }, token))).body, quantos = async () => (await daSala()).moveis.length, eram = await quantos();
             let ida = await passo({ resposta: '[QUARTO][{"op":"buscar","texto":"mesa"},{"op":"colocar","classe":"sofa","x":3,"y":6,"dir":2,"apelido":"z"},{"op":"guardar","id":"z"}][/QUARTO]' });
             assert.deepEqual(ida.ir, { x: 3, y: 6, largura: 1, fundo: 2 }); assert.equal(await quantos(), eram);
             ida = await passo({ obra: ida.obra }); assert.equal(await quantos(), eram + 1); assert.deepEqual(ida.ir, { x: 3, y: 6, largura: 1, fundo: 2 });
             ida = await passo({ obra: ida.obra }); assert.equal(await quantos(), eram);
             assert(!ida.obra && /1\. buscar[\s\S]*2\. colocar[\s\S]*3\. guardar/.test(ida.retorno), ida.retorno);
-            assert.equal((await chamar(construcao, pedido({ sala: 'obra', aosPoucos: true, obra: { acoes: 1 } }, token))).status, 400);
+            assert.equal((await chamar(construcao, pedido({ sala: 'obra', obra: { acoes: 1 } }, token))).status, 400);
+
+            // O hotel segura quem tem pressa: nem pedido repetido, nem pedido em paralelo, nem "aosPoucos: false" pula o tempo de andar e arrastar
+            {
+                await salaDe(rAlice.body, 'pressa', { planta: { porta: [0, 0], mapa: ['0'.repeat(20), '0'.repeat(20)] } });
+                obra.ritmo = .04;   // 20 ms por casa, 40 ms por ação
+                const medir = async f => { const i = performance.now(); await f(); return performance.now() - i; }, acoes = a => ({ sala: 'pressa', agente: 'ana', aosPoucos: false, resposta: `[QUARTO]${JSON.stringify(a)}[/QUARTO]` });
+                const naSala = async () => (await chamar(salasRede, consulta('/salas?id=pressa', token))).body.sala.moveis;
+                const primeira = (await chamar(construcao, pedido(acoes([{ op: 'colocar', classe: 'mesa', x: 1, y: 1 }, { op: 'colocar', classe: 'mesa', x: 2, y: 1 }]), token))).body;
+                assert(primeira.obra && !(await naSala()).length, 'nada é feito no primeiro pedido');
+                // Três móveis lado a lado: 40 ms de cada ação e 20 ms de cada casa andada.
+                assert(await medir(() => obrar(acoes([1, 2, 3].map(x => ({ op: 'colocar', classe: 'mesa', x, y: 1 }))))) >= 115);
+                const [mesa] = await naSala(), ver = await noChat(rAlice.body, 'pressa');
+                let r; const levou = await medir(async () => { r = await obrar(acoes([{ op: 'mover', id: mesa.idMobi, x: 15, y: 0 }, { op: 'estado', id: mesa.idMobi, estado: 1 }])); });
+                assert(!r.retorno.includes('ERRO') && levou >= 14 * 20, `arrastar 14 casas levou ${levou} ms`);
+                assert.equal(ver.lista.find(e => e.salaEvento?.op === 'mover').salaEvento.ms, 7000, 'quem vê recebe o tempo do arrasto'); ver.sair();
+                const ida = (await chamar(construcao, pedido(acoes([{ op: 'estado', id: mesa.idMobi, estado: 0 }]), token))).body;
+                assert(await medir(() => Promise.all([1, 2, 3, 4].map(() => chamar(construcao, pedido({ sala: 'pressa', agente: 'ana', obra: ida.obra }, token))))) >= 115, 'em paralelo também entra na fila');
+                const ir = (await chamar(construcao, pedido(acoes([{ op: 'mover', id: mesa.idMobi, x: 5, y: 0 }]), token))).body;
+                assert.deepEqual((await chamar(construcao, pedido({ sala: 'pressa', agente: 'ana', obra: ir.obra }, token))).body.levou, { x: 5, y: 0, largura: 1, fundo: 1 }, 'o boneco sabe até onde levar');
+                obra.ritmo = 0;
+            }
 
             // Noção de espaço: assento preso ou virado para a parede vira aviso
             const preso = await mandar([{ op: 'colocar', classe: 'sofa', x: 6, y: 9, dir: 0 }, { op: 'colocar', classe: 'sofa', x: 1, y: 0, dir: 0 }]);
@@ -984,7 +1058,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             // Mesa leva o computador junto, até virando; pedir um lado que a mesa não tem não atrapalha. Fora do lugar, vira aviso.
             {
                 await salaDe(rAlice.body, 'mesas', {});
-                const montar = async acoes => (await chamar(construcao, pedido({ sala: 'mesas', resposta: `[QUARTO]${JSON.stringify(acoes)}[/QUARTO]` }, token))).body.retorno;
+                const montar = async acoes => (await obrar({ sala: 'mesas', resposta: `[QUARTO]${JSON.stringify(acoes)}[/QUARTO]` })).retorno;
                 const onde = async c => { const m = (await chamar(salasRede, consulta('/salas?id=mesas', token))).body.sala.moveis.find(m => m.classe === c); return [m.x, m.y, m.z, m.dir]; }, id = async c => (await chamar(salasRede, consulta('/salas?id=mesas', token))).body.sala.moveis.find(m => m.classe === c).idMobi;
                 assert.match(await montar([{ op: 'colocar', classe: 'mesa', x: 2, y: 2 }, { op: 'colocar', classe: 'computer_flat', x: 2, y: 2, dir: 2 }, { op: 'colocar', classe: 'cadeira', x: 3, y: 2, dir: 6 }]), /Avisos: nenhum/);
                 const r = await montar([{ op: 'mover', id: await id('mesa'), x: 5, y: 4, dir: 4 }]);
@@ -1135,9 +1209,10 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     const naSala = (sala = 'pub-recepcao') => [...clientes].flatMap(c => c.canais.get(`realtime:hotel-sala-${sala}`)?.meta?.nome ?? []).sort();
     const ver = c => c.lista.findLast(m => m.pessoas)?.pessoas ?? [], doSite = c => ver(c).filter(p => p.nome.endsWith(' (site)')), falas = c => c.lista.filter(m => m.texto).map(m => `${m.nome}: ${m.texto}`);
     const dizer = (c, corpo) => chamar(chat, pedido({ chave: c.chave, modo: 'falar', x: 1, y: 1, ...corpo }));
-    const mexer = (c, corpo) => chamar(presenca, pedido({ chave: c.chave, ...corpo }));
+    const mexer = (c, corpo, remoteAddress = '127.0.0.1') => chamar(presenca, Object.assign(pedido({ chave: c.chave, ...corpo }), { socket: { remoteAddress } }));
     definirBanco(abrirBanco(':memory:'));
-    const [ana, bia] = await Promise.all(['ana', 'bia'].map(cadastrar)), rapida = { espera: 10, batida: 5000 };
+    const [ana, bia] = await Promise.all(['ana', 'bia'].map(cadastrar)), pastaAgentes = fs.mkdtempSync(path.join(os.tmpdir(), 'agentes-')), rapida = { espera: 10, batida: 5000, pastaAgentes };
+    process.on('exit', () => fs.rmSync(pastaAgentes, { recursive: true, force: true }));
 
     // Desligada, sem configuração ou com chave secreta, não abre conexão nenhuma
     {
@@ -1202,10 +1277,39 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     assert(!/Claude|resposta do agente/.test(JSON.stringify(cris.ouviu)) && naSala().join() === 'Cris,ana,bia');
     await chamar(agente, pedido({ chave: a.chave, tipo: 'claude', texto: 'sair' }, ana.token)); delete process.env.AGENTES_DONO;
 
+    // Agentes cadastrados: os daqui vão só com nome, roupa e se são por API; os do site viram boneco aqui e saem com o dono
+    {
+        const guardar = (id, SalaId, Provedor) => { fs.mkdirSync(path.join(pastaAgentes, id)); fs.writeFileSync(path.join(pastaAgentes, id, 'agente.json'), JSON.stringify({ Id: id, Nome: `Ag ${id}`, SalaId, Provedor, Figura: 'hd-180-1', SessaoId: 'segredo' })); };
+        guardar('a1', 'pub-recepcao', 'codex'); guardar('a2', 'pub-recepcao', 'groq'); guardar('a3', 'quarto-da-ana', 'codex');
+        const dora = await noSite('h-dora', 'Dora'); await ate(() => dora.ouviu.some(m => m.evento === 'agentes'), 'quem chega recebe os agentes daqui');
+        const { dono, deId, lista } = dora.ouviu.findLast(m => m.evento === 'agentes');
+        assert.match(dono, /^pc-[0-9a-f]{16}$/); assert.match(deId, /^exe-/);
+        assert.deepEqual(lista, [{ id: 'a1', nome: 'Ag a1', figura: 'hd-180-1', api: false }, { id: 'a2', nome: 'Ag a2', figura: 'hd-180-1', api: true }]);
+        const robo = (id, casa) => ({ id, nome: `R${id}`, figura: 'hd-180-3', casa }), contar = lista => dora.difundir('agentes', { deId: 'h-dora', dono: 'h-dora', lista });
+        contar([robo('x', [2, 2]), null, { id: 7 }]); await ate(() => doSite(a).some(p => p.nome === 'Rx (site)'), 'o agente do site aparece aqui');
+        const x = doSite(a).find(p => p.nome === 'Rx (site)'); assert.deepEqual([x.contaId, x.avatar.x, x.avatar.y, x.avatar.lema], [null, 2, 2, 'Agente de IA']);
+        contar([robo('x', [4, 2])]); await ate(() => a.lista.some(m => m.avatar?.id === x.id && m.avatar.destino?.join() === '4,2'), 'o agente do site anda');
+        dora.difundir('agentes-quarto', { deId: 'h-dora', tipo: 'fala', agente: 'x', texto: 'sou o x' }); await ate(() => falas(a).includes('Rx (site): sou o x'), 'o agente do site fala');
+        contar(Array.from({ length: 30 }, (_, i) => robo(`m${i}`, [1, 1]))); await ate(() => doSite(a).filter(p => /^Rm/.test(p.nome)).length === 10, 'limite de agentes por sala');
+        contar([robo('x', [4, 2]), { ...robo('y', [5, 2]), api: true }]); await ate(() => doSite(a).filter(p => /^R/.test(p.nome)).length === 2, 'lista trocada');
+        // O .exe conta onde os agentes daqui estão, e só a fala solta deles vai
+        await mexer(a, { tipo: 'agentes', lista: [{ id: 'a1', casa: [6, 6] }, { id: 'a2', casa: [999, 1] }, null] });
+        await ate(() => dora.ouviu.findLast(m => m.evento === 'agentes')?.lista[0].casa?.join() === '6,6', 'o site sabe onde o agente está'); assert(!('casa' in dora.ouviu.findLast(m => m.evento === 'agentes').lista[1]));
+        assert.equal((await mexer(a, { tipo: 'agente-fala', agente: 'a1', texto: 'da rede' }, '192.168.0.9')).status, 403); await mexer(a, { tipo: 'agente-fala', agente: 'a3', texto: 'de outra sala' }); await mexer(a, { tipo: 'agente-fala', agente: 'a1', texto: 'bom dia' });
+        await ate(() => dora.ouviu.some(m => m.evento === 'agentes-quarto'), 'o agente daqui fala no site'); assert.deepEqual(dora.ouviu.filter(m => m.evento === 'agentes-quarto').map(m => [m.agente, m.texto, m.dono]), [['a1', 'bom dia', dono]]);
+        // O dono sai: ficam na sala, com off, menos o de API; e a lembrança passa para o próximo servidor
+        const agentesNaSala = () => ver(a).filter(p => p.avatar?.lema === 'Agente de IA').map(p => `${p.nome} ${p.avatar.solto}`).sort().join();
+        a.lista.length = 0; dora.sair(); await ate(() => agentesNaSala() === 'Rx (off) true,Ry (site) true', 'dono fora');
+        assert.equal(JSON.parse(fs.readFileSync(path.join(pastaAgentes, 'fora.json')))[0][1]['h-dora'].lista.length, 2);
+        const volta = await noSite('h-dora', 'Dora'); await ate(() => a.lista.some(m => m.avatar?.nome === 'Rx (site)' && m.avatar.solto === false), 'dono voltou');
+        volta.difundir('agentes', { deId: 'h-dora', dono: 'h-dora', lista: [] }); volta.sair(); await ate(() => doSite(a).length === 1 && !agentesNaSala(), 'o dono tirou os agentes');
+        for (const id of ['a1', 'a2', 'a3']) fs.rmSync(path.join(pastaAgentes, id), { recursive: true });
+    }
+
     // Mensagem inválida: nada chega torto, nem se passa por outra pessoa
     a.lista.length = 0;
     for (const [texto, extra] of [['x'.repeat(121)], ['quebra\nde linha'], [''], [7], [null], ['oi', { modo: 'sussurrar' }], ['oi', { modo: 'wired' }], ['oi', { para: 'x' }], ['oi', { deId: 'h-ninguem' }], ['oi', { deId: a.id }]]) cris.falar(texto, extra);
-    for (const lixo of [null, 7, 'x', [], {}, { deId: null }, { deId: { a: 1 } }]) for (const evento of ['fala', 'avatar', 'salaEvento', 'moderacao']) cris.difundir(evento, lixo);
+    for (const lixo of [null, 7, 'x', [], {}, { deId: null }, { deId: { a: 1 } }]) for (const evento of ['fala', 'avatar', 'agentes', 'agentes-quarto', 'salaEvento', 'moderacao']) cris.difundir(evento, lixo);
     cris.andar(null);
     cris.andar({ id: a.id, x: 1e9, y: 'a', z: null, dir: 11, danca: 9, base: 'voar', gesto: 'a\nb', figura: 'x'.repeat(201), lema: 'l'.repeat(50), handitem: -1, efeitoId: 1.5, noChao: 1, destino: [1, 99], contaId: ana.id });
     await ate(() => a.lista.some(m => m.avatar?.lema), 'o que é válido passa'); await calma();
@@ -1294,5 +1398,14 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         const passa = danca => new Function('corpo', `const av = {}; ${trecho} return av.danca;`)({ danca });
         assert.deepEqual([0, 4, 5, -1, 1.5, true, '2'].map(passa), [0, 4, undefined, undefined, undefined, undefined, undefined]);
     }
+}
+{   // Site: :sussurrar acha o nome mais comprido de quem está na sala; o resto é fala comum.
+    const { lerFala } = await import('./docs/hotel/chat.js'), sala = [{ id: 1, nome: 'Ana' }, { id: 2, nome: 'Ana Maria' }];
+    const ler = t => { const r = lerFala(t, sala); return [r.modo, r.para?.id, r.texto]; };
+    assert.deepEqual(ler(':sussurrar ana maria oi'), ['sussurrar', 2, 'oi']);
+    assert.deepEqual(ler(':sussurrar Ana oi'), ['sussurrar', 1, 'oi']);
+    assert.equal(ler(':sussurrar Anabela oi')[1], undefined);
+    assert.deepEqual(ler(':gritar ei'), ['gritar', undefined, 'ei']);
+    assert.deepEqual(ler(':sentar'), ['falar', undefined, ':sentar']);
 }
 console.log('ok');

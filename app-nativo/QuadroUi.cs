@@ -9,7 +9,7 @@ namespace HotelAurora;
 /// <summary>
 /// Janela não-modal do Quadro de Recados: Kanban (4 colunas), Anotações/Recados (post-its) e Atividade.
 /// </summary>
-sealed class QuadroJanela : Window
+sealed partial class QuadroJanela : Window
 {
     static readonly ColunaKanban[] Colunas =
     [
@@ -27,15 +27,6 @@ sealed class QuadroJanela : Window
         ("rosa", "Rosa", "#ffe1ea", "#d98ca2"),
     ];
 
-    static readonly (int Segundos, string Rotulo)[] AtrasosVigia =
-    [
-        (15, "15s"),
-        (30, "30s"),
-        (60, "1 min"),
-        (180, "3 min"),
-        (300, "5 min"),
-    ];
-
     readonly RepositorioQuadro repo;
     readonly Func<string> obterAutor;
     readonly Func<string, List<AgenteSala>> listarAgentes;
@@ -43,22 +34,13 @@ sealed class QuadroJanela : Window
     readonly Action<string, int> executarTarefa;
     readonly Action<string> executarPendentes;
     readonly Action pararExecucao;
-    readonly Action olharAgora;
-    readonly Action adiarVigia;
+    readonly Action<Window, string, TarefaQuadro> lerComentarios;
 
     string salaId;
     string salaNome;
 
     readonly TextBlock tituloTxt;
-    readonly TextBlock resumoTxt;
     readonly Button btnExecutarPendentes;
-    readonly CheckBox vigiaChk;
-    readonly ListBox vigiaAtrasoCombo;
-    readonly CheckBox vigiaNotasChk;
-    readonly System.Windows.Shapes.Ellipse vigiaPontoTxt;
-    readonly TextBlock statusVigiaTxt;
-    readonly Button btnOlharAgora;
-    readonly Button btnAdiarVigia;
     readonly TextBox buscaKanban;
     readonly ListBox filtroResp;
     readonly Button btnLimparConcluidas;
@@ -93,9 +75,9 @@ sealed class QuadroJanela : Window
         Action<string, int> executarTarefa,
         Action<string> executarPendentes,
         Action pararExecucao,
-        Action olharAgora,
-        Action adiarVigia)
+        Action<Window, string, TarefaQuadro> lerComentarios)
     {
+        this.lerComentarios = lerComentarios;
         Owner = owner;
         this.repo = repo;
         this.salaId = salaId;
@@ -106,8 +88,6 @@ sealed class QuadroJanela : Window
         this.executarTarefa = executarTarefa;
         this.executarPendentes = executarPendentes;
         this.pararExecucao = pararExecucao;
-        this.olharAgora = olharAgora;
-        this.adiarVigia = adiarVigia;
 
         Title = "Quadro de Recados";
         SetResourceReference(StyleProperty, "JanelaTema");   // o estilo implícito não alcança janelas de tipo próprio
@@ -130,7 +110,7 @@ sealed class QuadroJanela : Window
         btnNovaTarefa.Margin = new(0, 0, 6, 0);
         var btnNovaNota = Botao("+ Nova anotação", "#fff3b0", () => AbrirDialogoNota(null), padding: new(12, 5, 12, 5));
         btnNovaNota.Margin = new(0, 0, 6, 0);
-        btnExecutarPendentes = Botao("▶ Executar pendentes", "#9ad4ff", () =>
+        btnExecutarPendentes = Botao("Executar pendentes", "#9ad4ff", () =>
         {
             if (this.estaOcupado()) this.pararExecucao();
             else this.executarPendentes(this.salaId);
@@ -144,79 +124,10 @@ sealed class QuadroJanela : Window
 
         var textosTopo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         tituloTxt = new TextBlock { FontSize = 15, FontWeight = FontWeights.Bold };
-        resumoTxt = new TextBlock { FontSize = 11, Foreground = Cor("#56666c"), Margin = new(0, 2, 0, 0) };
         textosTopo.Children.Add(tituloTxt);
-        textosTopo.Children.Add(resumoTxt);
         cabecalho.Children.Add(textosTopo);
         DockPanel.SetDock(cabecalho, Dock.Top);
         root.Children.Add(cabecalho);
-
-        // ---------- Faixa do Vigia automático (zero tokens em espera)
-        var barraVigia = new Border
-        {
-            Background = Brushes.White,
-            BorderBrush = Cor("#14232a"),
-            BorderThickness = new(2),
-            CornerRadius = new(6),
-            Padding = new(10, 6, 10, 6),
-            Margin = new(0, 0, 0, 10),
-        };
-        var linhaVigia = new DockPanel();
-        var acoesVigia = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        btnAdiarVigia = Botao("+30s", "#e9e6dc", () => this.adiarVigia(), padding: new(8, 3, 8, 3));
-        btnAdiarVigia.FontSize = 10.5;
-        btnAdiarVigia.Margin = new(0, 0, 6, 0);
-        btnAdiarVigia.ToolTip = "Adiar a próxima conferência do quadro em 30 segundos";
-        btnOlharAgora = Botao("Olhar agora", "#fff3b0", () => this.olharAgora(), padding: new(9, 3, 9, 3));
-        btnOlharAgora.FontSize = 10.5;
-        btnOlharAgora.ToolTip = "Fazer o agente olhar as novidades do quadro agora";
-        acoesVigia.Children.Add(btnAdiarVigia);
-        acoesVigia.Children.Add(btnOlharAgora);
-        DockPanel.SetDock(acoesVigia, Dock.Right);
-        linhaVigia.Children.Add(acoesVigia);
-
-        var controlesVigia = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        vigiaChk = new CheckBox
-        {
-            Content = "Vigia automático",
-            FontWeight = FontWeights.Bold,
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new(0, 0, 10, 0),
-            ToolTip = "Os agentes esperam um pouco depois que você adiciona tarefas/recados e vão olhar o quadro sozinhos (sem gastar tokens enquanto espera).",
-        };
-        vigiaChk.Checked += (_, _) => SalvarConfigVigia();
-        vigiaChk.Unchecked += (_, _) => SalvarConfigVigia();
-        controlesVigia.Children.Add(vigiaChk);
-
-        controlesVigia.Children.Add(new TextBlock { Text = "Espera:", FontSize = 11, Foreground = Cor("#56666c"), VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 4, 0) });
-        vigiaAtrasoCombo = Paleta.Fichas("Espera do vigia");
-        vigiaAtrasoCombo.FontSize = 11; vigiaAtrasoCombo.Margin = new(0, 0, 8, -4); vigiaAtrasoCombo.VerticalAlignment = VerticalAlignment.Center;
-        foreach (var (seg, rotulo) in AtrasosVigia) vigiaAtrasoCombo.Items.Add(new ListBoxItem { Tag = seg, Content = rotulo });
-        vigiaAtrasoCombo.SelectionChanged += (_, _) => SalvarConfigVigia();
-        controlesVigia.Children.Add(vigiaAtrasoCombo);
-
-        vigiaNotasChk = new CheckBox
-        {
-            Content = "Ler recados",
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new(0, 0, 12, 0),
-            ToolTip = "Também acordar o agente quando você deixar uma anotação/recado novo",
-        };
-        vigiaNotasChk.Checked += (_, _) => SalvarConfigVigia();
-        vigiaNotasChk.Unchecked += (_, _) => SalvarConfigVigia();
-        controlesVigia.Children.Add(vigiaNotasChk);
-
-        vigiaPontoTxt = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = Cor("#3a8c4a"), VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 5, 0) };
-        statusVigiaTxt = new TextBlock { Text = "Vigia ligado, tudo lido", FontSize = 11, Foreground = Cor("#2c3e44"), VerticalAlignment = VerticalAlignment.Center };
-        controlesVigia.Children.Add(vigiaPontoTxt);
-        controlesVigia.Children.Add(statusVigiaTxt);
-
-        linhaVigia.Children.Add(controlesVigia);
-        barraVigia.Child = linhaVigia;
-        DockPanel.SetDock(barraVigia, Dock.Top);
-        root.Children.Add(barraVigia);
 
         // ---------- Abas
         var tabs = new TabControl { BorderBrush = Cor("#14232a"), BorderThickness = new(2), Background = Cor("#f4f2eb") };
@@ -242,20 +153,17 @@ sealed class QuadroJanela : Window
         DockPanel.SetDock(filtroResp, Dock.Right);
         barraFiltro.Children.Add(filtroResp);
 
-        var rotuloResp = new TextBlock { Text = "Responsável:", VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Cor("#56666c"), Margin = new(10, 0, 0, 0) };
-        DockPanel.SetDock(rotuloResp, Dock.Right);
-        barraFiltro.Children.Add(rotuloResp);
-
         buscaKanban = new TextBox
         {
             VerticalAlignment = VerticalAlignment.Center,
             Padding = new(6, 4, 6, 4),
             BorderBrush = Cor("#14232a"),
             BorderThickness = new(2),
-            ToolTip = "Buscar tarefas por título, descrição, #id ou etiqueta",
+            ToolTip = "Buscar tarefas",
         };
         buscaKanban.TextChanged += (_, _) => Redesenhar();
-        var rotuloBusca = new TextBlock { Text = "Buscar:", VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Cor("#56666c"), Margin = new(0, 0, 6, 0) };
+        var rotuloBusca = Icone.Novo("Lupa", 14); rotuloBusca.Margin = new(2, 0, 6, 0);
+        System.Windows.Automation.AutomationProperties.SetName(buscaKanban, "Buscar tarefas");
         DockPanel.SetDock(rotuloBusca, Dock.Left);
         barraFiltro.Children.Add(rotuloBusca);
         barraFiltro.Children.Add(buscaKanban);
@@ -303,6 +211,7 @@ sealed class QuadroJanela : Window
         }
         abaKanban.Children.Add(gradeKanban);
         tabs.Items.Add(new TabItem { Header = "Kanban", Content = abaKanban });
+        tabs.Items.Add(CriarAbaPaginas());
 
         // Aba 2: Anotações & Recados
         var abaNotas = new DockPanel { Margin = new(8) };
@@ -344,7 +253,7 @@ sealed class QuadroJanela : Window
             Padding = new(6, 4, 6, 4),
             BorderBrush = Cor("#14232a"),
             BorderThickness = new(2),
-            ToolTip = "Escreva uma anotação ou recado rápido (Enter adiciona)",
+            ToolTip = "Escreva uma anotação",
         };
         notaRapidaTxt.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; AdicionarNotaRapida(); } };
         linhaComp.Children.Add(notaRapidaTxt);
@@ -353,10 +262,12 @@ sealed class QuadroJanela : Window
         abaNotas.Children.Add(compositor);
 
         var barraBuscaNotas = new DockPanel { Margin = new(0, 0, 0, 8) };
-        var rotuloBN = new TextBlock { Text = "Filtrar recados:", VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Cor("#56666c"), Margin = new(0, 0, 6, 0) };
+        var rotuloBN = Icone.Novo("Lupa", 14); rotuloBN.Margin = new(2, 0, 6, 0);
         DockPanel.SetDock(rotuloBN, Dock.Left);
         barraBuscaNotas.Children.Add(rotuloBN);
         buscaNotas = new TextBox { Padding = new(6, 3, 6, 3), BorderBrush = Cor("#14232a"), BorderThickness = new(2) };
+        buscaNotas.ToolTip = "Buscar anotações";
+        System.Windows.Automation.AutomationProperties.SetName(buscaNotas, "Buscar anotações");
         buscaNotas.TextChanged += (_, _) => Redesenhar();
         barraBuscaNotas.Children.Add(buscaNotas);
         DockPanel.SetDock(barraBuscaNotas, Dock.Top);
@@ -365,7 +276,7 @@ sealed class QuadroJanela : Window
         painelNotas = new WrapPanel { Margin = new(8) };
         vazioNotasTxt = new TextBlock
         {
-            Text = "Nenhuma anotação no mural ainda. Use a barra acima para deixar um recado para você ou para os agentes.",
+            Text = "Nenhuma anotação ainda.",
             Foreground = Cor("#5b4931"),
             FontStyle = FontStyles.Italic,
             TextWrapping = TextWrapping.Wrap,
@@ -389,7 +300,7 @@ sealed class QuadroJanela : Window
             },
         };
         abaNotas.Children.Add(cortica);
-        tabs.Items.Add(new TabItem { Header = "Anotações & Recados", Content = abaNotas });
+        tabs.Items.Add(new TabItem { Header = "Anotações", Content = abaNotas });
 
         // Aba 3: Atividade
         listaAtividade = new StackPanel { Margin = new(8) };
@@ -446,7 +357,7 @@ sealed class QuadroJanela : Window
             filtroResp.Items.Add(new ListBoxItem { Tag = "*", Content = "Todos" });
             filtroResp.Items.Add(new ListBoxItem { Tag = "", Content = "Sem responsável" });
             foreach (var a in agentes)
-                filtroResp.Items.Add(new ListBoxItem { Tag = MemoriaAgente.NormalizarApelido(a.Apelido), Content = $"{a.Nome} (@{a.Apelido})" });
+                filtroResp.Items.Add(new ListBoxItem { Tag = MemoriaAgente.NormalizarApelido(a.Apelido), Content = a.Nome });
             filtroResp.SelectedItem = filtroResp.Items.Cast<ListBoxItem>().FirstOrDefault(i => (string)i.Tag == respAtual) ?? filtroResp.Items[0];
 
             string paraAtual = resetar ? "" : (notaRapidaPara.SelectedItem as ListBoxItem)?.Tag as string ?? "";
@@ -469,24 +380,8 @@ sealed class QuadroJanela : Window
         bool ocupado = estaOcupado();
 
         int nAFazer = dados.Tarefas.Count(t => t.Coluna == ColunaKanban.AFazer);
-        int nFazendo = dados.Tarefas.Count(t => t.Coluna == ColunaKanban.Fazendo);
         int nRevisao = dados.Tarefas.Count(t => t.Coluna == ColunaKanban.Revisao);
         int nConcluidas = dados.Tarefas.Count(t => t.Coluna == ColunaKanban.Concluido);
-        resumoTxt.Text = Contagem(nAFazer, nFazendo, nRevisao, nConcluidas, dados.Notas.Count);
-
-        atualizandoFiltros = true;
-        try
-        {
-            vigiaChk.IsChecked = dados.VigiaAtivo;
-            vigiaNotasChk.IsChecked = dados.VigiaLerNotas;
-            vigiaAtrasoCombo.SelectedItem = vigiaAtrasoCombo.Items.Cast<ListBoxItem>().FirstOrDefault(i => (int)i.Tag == dados.AtrasoVigiaSegundos)
-                ?? vigiaAtrasoCombo.Items.Cast<ListBoxItem>().FirstOrDefault(i => (int)i.Tag == 30);
-        }
-        finally
-        {
-            atualizandoFiltros = false;
-        }
-
         btnLimparConcluidas.IsEnabled = nConcluidas > 0;
         btnLimparConcluidas.Visibility = nConcluidas > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -496,7 +391,7 @@ sealed class QuadroJanela : Window
             Icone.Por(btnExecutarPendentes, "Parar", "Parar");
             btnExecutarPendentes.Background = Cor("#ffefac");
             btnExecutarPendentes.IsEnabled = true;
-            btnExecutarPendentes.ToolTip = "Interromper a execução atual dos agentes";
+            btnExecutarPendentes.ToolTip = "Parar os agentes";
         }
         else
         {
@@ -504,8 +399,8 @@ sealed class QuadroJanela : Window
             btnExecutarPendentes.Background = Cor("#9ad4ff");
             btnExecutarPendentes.IsEnabled = pendentes > 0 && agentes.Count > 0;
             btnExecutarPendentes.ToolTip = agentes.Count == 0
-                ? "Adicione pelo menos um agente na sala para executar tarefas"
-                : "Enviar tarefas em 'A fazer' para os agentes executarem e marcarem como concluídas";
+                ? "Adicione um agente na sala primeiro"
+                : "Os agentes fazem as tarefas pendentes";
         }
 
         // ---------- Kanban
@@ -544,7 +439,7 @@ sealed class QuadroJanela : Window
                 continue;
             }
             foreach (var t in daCol)
-                listasColuna[i].Children.Add(CriarCartaoTarefa(t, agentes.Count > 0, ocupado));
+                listasColuna[i].Children.Add(CriarCartaoTarefa(t, agentes.Count > 0));
         }
 
         // ---------- Anotações
@@ -558,6 +453,8 @@ sealed class QuadroJanela : Window
         vazioNotasTxt.Visibility = notas.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var n in notas)
             painelNotas.Children.Add(CriarPostItNota(n));
+
+        DesenharPaginas(dados);
 
         // ---------- Atividade
         listaAtividade.Children.Clear();
@@ -596,28 +493,24 @@ sealed class QuadroJanela : Window
         }
     }
 
-    UIElement CriarCartaoTarefa(TarefaQuadro t, bool temAgentes, bool ocupado)
+    UIElement CriarCartaoTarefa(TarefaQuadro t, bool temAgentes)
     {
         var corpo = new StackPanel();
 
         // Linha 1: #id, prioridade e responsável
         var topo = new WrapPanel { Margin = new(0, 0, 0, 4) };
         topo.Children.Add(Pill($"#{t.Id}", "#14232a", "#ffffff"));
-        var (corPrio, txtPrio) = t.Prioridade switch
-        {
-            "alta" => ("#ffd2d2", "Alta"),
-            "baixa" => ("#dfe7e8", "Baixa"),
-            _ => ("#fff0bf", "Média"),
-        };
-        topo.Children.Add(Pill(txtPrio, corPrio, "#14232a"));
-        topo.Children.Add(Pill(t.Responsavel.Length > 0 ? $"@{t.Responsavel}" : "Livre", t.Responsavel.Length > 0 ? "#e2dcff" : "#eceae2", "#14232a"));
+        // O normal (prioridade média, sem responsável) não precisa de selo.
+        if (t.Prioridade == "alta") topo.Children.Add(Pill("Alta", "#ffd2d2", "#14232a"));
+        if (t.Prioridade == "baixa") topo.Children.Add(Pill("Baixa", "#dfe7e8", "#14232a"));
+        if (t.Responsavel.Length > 0) topo.Children.Add(Pill($"@{t.Responsavel}", "#e2dcff", "#14232a"));
         corpo.Children.Add(topo);
 
         // Título e descrição
         corpo.Children.Add(new TextBlock { Text = t.Titulo, FontWeight = FontWeights.Bold, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         if (t.Descricao.Length > 0)
         {
-            string d = t.Descricao.Length > 180 ? t.Descricao[..180].TrimEnd() + "…" : t.Descricao;
+            string d = t.Descricao.Length > 100 ? t.Descricao[..100].TrimEnd() + "…" : t.Descricao;
             corpo.Children.Add(new TextBlock { Text = d, FontSize = 11, Foreground = Cor("#4a5a60"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 3, 0, 0) });
         }
 
@@ -629,39 +522,34 @@ sealed class QuadroJanela : Window
             corpo.Children.Add(tags);
         }
 
-        // Último comentário
+        // Comentários: o texto abre com um clique
         if (t.Comentarios.Count > 0)
         {
-            var ult = t.Comentarios[^1];
-            string snippet = ult.Texto.Length > 90 ? ult.Texto[..90].TrimEnd() + "…" : ult.Texto;
-            corpo.Children.Add(new Border
+            var previa = new Border
             {
                 Background = Cor("#f4f2eb"),
                 BorderBrush = Cor("#cfc9ba"),
                 BorderThickness = new(2, 0, 0, 0),
                 Padding = new(6, 3, 4, 3),
                 Margin = new(0, 5, 0, 0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Focusable = true,
                 Child = new TextBlock
                 {
-                    Inlines = { new System.Windows.Documents.InlineUIContainer(Icone.Novo("Balao", 10, Cor("#435258"))), new System.Windows.Documents.Run($" ({t.Comentarios.Count}) {ult.Autor}: {snippet}") },
+                    Inlines = { new System.Windows.Documents.InlineUIContainer(Icone.Novo("Balao", 10, Cor("#435258"))), new System.Windows.Documents.Run(" "), new System.Windows.Documents.Run(t.Comentarios.Count == 1 ? "1 comentário" : $"{t.Comentarios.Count} comentários") { FontWeight = FontWeights.Bold, TextDecorations = TextDecorations.Underline } },
                     FontSize = 10,
                     Foreground = Cor("#435258"),
                     TextWrapping = TextWrapping.Wrap,
                 },
-            });
+            };
+            System.Windows.Automation.AutomationProperties.SetName(previa, $"Ler comentários da tarefa #{t.Id}");
+            previa.MouseLeftButtonUp += (_, e) => { e.Handled = true; lerComentarios(this, salaId, t); };
+            previa.KeyDown += (_, e) => { if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Space) { e.Handled = true; lerComentarios(this, salaId, t); } };
+            corpo.Children.Add(previa);
         }
 
-        // Rodapé meta
-        corpo.Children.Add(new TextBlock
-        {
-            Text = $"{t.Autor}, {t.AtualizadoEm.ToLocalTime():dd/MM HH:mm}",
-            FontSize = 9.5,
-            Foreground = Cor("#6b797e"),
-            Margin = new(0, 5, 0, 4),
-        });
-
         // Ações
-        var acoes = new WrapPanel();
+        var acoes = new WrapPanel { Margin = new(0, 6, 0, 0) };
         int idx = Array.IndexOf(Colunas, t.Coluna);
         if (idx > 0)
             acoes.Children.Add(BotaoMini(Icone.Novo("Esquerda", 9), "#e9e6dc", $"Mover para {RepositorioQuadro.NomeColuna(Colunas[idx - 1])}", () => repo.AtualizarTarefa(salaId, obterAutor(), t.Id, coluna: Colunas[idx - 1])));
@@ -671,10 +559,10 @@ sealed class QuadroJanela : Window
         {
             acoes.Children.Add(BotaoMini(Icone.Novo("Ok", 9), "#b4e48b", "Marcar como concluída", () => repo.ConcluirTarefa(salaId, obterAutor(), t.Id)));
             var btnRun = BotaoMini(Icone.Novo("Tocar", 9), "#9ad4ff", temAgentes ? "Executar esta tarefa com o agente" : "Adicione um agente na sala primeiro", () => executarTarefa(salaId, t.Id));
-            btnRun.IsEnabled = temAgentes && !ocupado;
+            btnRun.IsEnabled = temAgentes;
             acoes.Children.Add(btnRun);
         }
-        acoes.Children.Add(BotaoMini("Editar", "#e9e6dc", "Editar tarefa e ver comentários", () => AbrirDialogoTarefa(t)));
+        acoes.Children.Add(BotaoMini(Icone.Novo("Lapis", 9), "#e9e6dc", "Editar tarefa", () => AbrirDialogoTarefa(t)));
         acoes.Children.Add(BotaoMini(Icone.Novo("Fechar", 9), "#ffd2d2", "Excluir tarefa", () =>
         {
             if (Dialogo.Show(this, $"Excluir a tarefa #{t.Id} \"{t.Titulo}\"?", "Excluir tarefa", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
@@ -690,6 +578,7 @@ sealed class QuadroJanela : Window
             CornerRadius = new(6),
             Padding = new(8),
             Margin = new(0, 0, 0, 8),
+            ToolTip = $"{t.Autor}, {t.AtualizadoEm.ToLocalTime():dd/MM HH:mm}",
             Child = corpo,
         };
     }
@@ -729,13 +618,13 @@ sealed class QuadroJanela : Window
         });
 
         var acoes = new WrapPanel();
-        acoes.Children.Add(BotaoMini(n.Fixada ? "Soltar" : "Fixar", "#ffffff", "Fixar no topo do mural", () => repo.AtualizarNota(salaId, obterAutor(), n.Id, fixada: !n.Fixada)));
-        acoes.Children.Add(BotaoMini(Icone.Com("Direita", "Tarefa", 9), "#b4e48b", "Criar uma tarefa Kanban a partir desta anotação", () =>
+        acoes.Children.Add(BotaoMini(Icone.Novo("Alfinete", 9), n.Fixada ? "#ffefac" : "#ffffff", n.Fixada ? "Soltar" : "Fixar no topo", () => repo.AtualizarNota(salaId, obterAutor(), n.Id, fixada: !n.Fixada)));
+        acoes.Children.Add(BotaoMini(Icone.Com("Direita", "Tarefa", 9), "#b4e48b", "Virar tarefa", () =>
         {
             var criada = repo.ConverterNotaEmTarefa(salaId, obterAutor(), n.Id);
             if (criada is not null) Dialogo.Show(this, $"Tarefa #{criada.Id} criada em 'A fazer'.", "Quadro de Recados");
         }));
-        acoes.Children.Add(BotaoMini("Editar", "#ffffff", "Editar anotação", () => AbrirDialogoNota(n)));
+        acoes.Children.Add(BotaoMini(Icone.Novo("Lapis", 9), "#ffffff", "Editar anotação", () => AbrirDialogoNota(n)));
         acoes.Children.Add(BotaoMini(Icone.Novo("Fechar", 9), "#ffd2d2", "Excluir anotação", () =>
         {
             if (Dialogo.Show(this, $"Excluir a anotação N{n.Id}?", "Excluir anotação", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
@@ -804,7 +693,7 @@ sealed class QuadroJanela : Window
         }
 
         var tituloBox = Campo("Título", editar?.Titulo ?? "");
-        var descBox = Campo("Descrição / detalhes para os agentes", editar?.Descricao ?? "", multi: true, altura: 92);
+        var descBox = Campo("Descrição", editar?.Descricao ?? "", multi: true, altura: 92);
 
         var linhaCombos = new StackPanel { Margin = new(0, 8, 0, 0) };
 
@@ -828,7 +717,7 @@ sealed class QuadroJanela : Window
         var respStack = new StackPanel();
         respStack.Children.Add(new TextBlock { Text = "Responsável", FontWeight = FontWeights.Bold, Margin = new(0, 0, 0, 2) });
         var respBox = Paleta.Fichas("Responsável");
-        respBox.Items.Add(new ListBoxItem { Tag = "", Content = "(Qualquer agente)" });
+        respBox.Items.Add(new ListBoxItem { Tag = "", Content = "Qualquer um" });
         foreach (var a in agentes)
             respBox.Items.Add(new ListBoxItem { Tag = MemoriaAgente.NormalizarApelido(a.Apelido), Content = $"@{a.Apelido}" });
         respBox.SelectedItem = respBox.Items.Cast<ListBoxItem>().FirstOrDefault(i => string.Equals((string)i.Tag, editar?.Responsavel ?? "", StringComparison.OrdinalIgnoreCase)) ?? respBox.Items[0];
@@ -836,7 +725,7 @@ sealed class QuadroJanela : Window
         linhaCombos.Children.Add(respStack);
         pilha.Children.Add(linhaCombos);
 
-        var etqBox = Campo("Etiquetas (separadas por vírgula)", editar is null ? "" : string.Join(", ", editar.Etiquetas));
+        var etqBox = Campo("Etiquetas, com vírgula", editar is null ? "" : string.Join(", ", editar.Etiquetas));
 
         if (editar is not null)
         {
@@ -934,7 +823,7 @@ sealed class QuadroJanela : Window
         var tituloBox = new TextBox { Text = editar?.Titulo ?? "", Padding = new(6, 5, 6, 5), BorderBrush = Cor("#14232a"), BorderThickness = new(2) };
         pilha.Children.Add(tituloBox);
 
-        pilha.Children.Add(new TextBlock { Text = "Anotação / recado", FontWeight = FontWeights.Bold, Margin = new(0, 8, 0, 2) });
+        pilha.Children.Add(new TextBlock { Text = "Texto", FontWeight = FontWeights.Bold, Margin = new(0, 8, 0, 2) });
         var textoBox = new TextBox
         {
             Text = editar?.Texto ?? "",
@@ -1000,21 +889,6 @@ sealed class QuadroJanela : Window
         finally { dialogosAbertos--; }
     }
 
-    void SalvarConfigVigia()
-    {
-        if (atualizandoFiltros) return;
-        int atraso = (vigiaAtrasoCombo.SelectedItem as ListBoxItem)?.Tag is int s ? s : 30;
-        repo.ConfigurarVigia(salaId, obterAutor(), ativo: vigiaChk.IsChecked == true, atrasoSegundos: atraso, lerNotas: vigiaNotasChk.IsChecked == true);
-    }
-
-    public void AtualizarStatusVigia(string texto, string corPonto, bool podeOlharAgora, bool podeAdiar)
-    {
-        statusVigiaTxt.Text = texto;
-        vigiaPontoTxt.Fill = Cor(corPonto);
-        btnOlharAgora.IsEnabled = podeOlharAgora;
-        btnAdiarVigia.IsEnabled = podeAdiar;
-    }
-
     static Brush Cor(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
 
     // Só o que existe entra na frase; "0 a fazer, 0 fazendo..." é ruído.
@@ -1059,7 +933,7 @@ public partial class Janela
     QuadroJanela? janelaQuadro;
     readonly AgendaVigia agendaVigia = new();
     DispatcherTimer? relogioVigia;
-    TextBlock? resumoVigiaPainel;
+    readonly HashSet<string> reservados = [];   // agentes com trabalho prometido, mesmo sem a IA rodando ainda: ninguém mais os pega
 
     void InicializarQuadro(string pastaProjeto)
     {
@@ -1070,8 +944,7 @@ public partial class Janela
             {
                 if (motor?.Sala is not Sala sala || sala.Id != salaId) return;
                 bool porAgente = agentesRodando.Count > 0;
-                int atraso = quadroKanban.Carregar(salaId).AtrasoVigiaSegundos;
-                agendaVigia.RegistrarMudanca(salaId, DateTimeOffset.Now, atraso, origemHumana: !porAgente);
+                agendaVigia.RegistrarMudanca(salaId, DateTimeOffset.Now, origemHumana: !porAgente);
                 if (janelaQuadro is not null && janelaQuadro.SalaId == salaId)
                     janelaQuadro.Atualizar(sala.Id, sala.Nome);
                 DesenharPainelAgentes();
@@ -1081,7 +954,7 @@ public partial class Janela
             });
         };
         relogioVigia = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        relogioVigia.Tick += (_, _) => { PulsoVigia(); PulsoFila(); PulsoLiberdade(); PulsoRotinaLivre(); };
+        relogioVigia.Tick += (_, _) => { PulsoVigia(); PulsoFila(); PulsoLiberdade(); PulsoRotinaLivre(); PulsoRetomada(); LembrarLugares(); };
         relogioVigia.Start();
     }
 
@@ -1122,12 +995,11 @@ public partial class Janela
             sala.Nome,
             () => eu.Nome,
             id => memoriaAgentes.ListarDaSala(id),
-            () => conversaAtivaCts is not null || decisaoAtiva is not null || agentesRodando.Count > 0 || projetoAtivo is not null,
+            () => EmConversa || decisaoAtiva is not null || agentesRodando.Count > 0 || projetoAtivo is not null,
             (sId, tId) => _ = ExecutarTarefaDoQuadroAsync(sId, tId),
             sId => _ = ExecutarTarefasPendentesAsync(sId),
             () => { agendaVigia.PausarPorParada(); CancelarTodosAgentes(); DesenharPainelAgentes(); Avisar("Execução dos agentes interrompida."); },
-            () => { agendaVigia.OlharAgora(sala.Id, DateTimeOffset.Now); PulsoVigia(); },
-            () => { agendaVigia.Adiar(DateTimeOffset.Now, 30); PulsoVigia(); });
+            LerComentarios);
         janelaQuadro.Closed += (_, _) => janelaQuadro = null;
         janelaQuadro.Show();
         MostrarFilaNoQuadro();
@@ -1152,13 +1024,12 @@ public partial class Janela
 
     void MostrarResumoQuadro(Sala sala)
     {
-        resumoVigiaPainel = null;
         if (quadroKanban is null) return;
         if (!SalaTemQuadro(sala) && !quadroKanban.TemConteudo(sala.Id))
         {
             ListaIAs.Children.Add(new TextBlock
             {
-                Text = "Dica: coloque um Quadro de Recados do catálogo neste quarto para liberar o Kanban e anotações entre os agentes.",
+                Text = "Coloque um Quadro de Recados no quarto para usar o Kanban.",
                 Foreground = CorHex("#56666c"),
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap,
@@ -1166,44 +1037,24 @@ public partial class Janela
             });
             return;
         }
-        var dados = quadroKanban.Carregar(sala.Id);
         var r = quadroKanban.Resumo(sala.Id);
         int pendentes = r.AFazer + r.Revisao;
         bool temAgentes = memoriaAgentes?.ListarDaSala(sala.Id).Count > 0;
-        bool ocupado = conversaAtivaCts is not null || decisaoAtiva is not null || agentesRodando.Count > 0 || projetoAtivo is not null;
+        bool ocupado = EmConversa || decisaoAtiva is not null || agentesRodando.Count > 0 || projetoAtivo is not null;
 
         var corpo = new StackPanel();
-        corpo.Children.Add(new TextBlock { Text = "Quadro de Recados (Kanban)", FontWeight = FontWeights.Bold, FontSize = 12.5 });
+        corpo.Children.Add(new TextBlock { Text = "Quadro", FontWeight = FontWeights.Bold, FontSize = 12.5 });
         corpo.Children.Add(new TextBlock
         {
             Text = QuadroJanela.Contagem(r.AFazer, r.Fazendo, r.Revisao, r.Concluidas, r.Notas),
             FontSize = 11,
             Foreground = CorHex("#56666c"),
-            Margin = new(0, 2, 0, 2),
+            Margin = new(0, 2, 0, 6),
         });
-        resumoVigiaPainel = new TextBlock
-        {
-            Text = dados.VigiaAtivo ? "Vigia ligado" : "Vigia desligado",
-            FontSize = 10.5,
-            Foreground = CorHex(dados.VigiaAtivo ? "#2b6e3a" : "#6b797e"),
-            Margin = new(0, 0, 0, 6),
-        };
-        corpo.Children.Add(resumoVigiaPainel);
         var botoes = new WrapPanel();
         var abrir = new Button { Content = "Abrir quadro", Background = CorHex("#b4e48b"), Padding = new(9, 4, 9, 4), FontSize = 11, Margin = new(0, 0, 6, 4) };
         abrir.Click += (_, _) => AbrirQuadro();
         botoes.Children.Add(abrir);
-        var toggleVigia = new Button
-        {
-            Content = dados.VigiaAtivo ? "Vigia: ON" : "Vigia: OFF",
-            Background = CorHex(dados.VigiaAtivo ? "#e1f7cd" : "#e9e6dc"),
-            Padding = new(8, 4, 8, 4),
-            FontSize = 11,
-            Margin = new(0, 0, 6, 4),
-            ToolTip = "Liga/desliga a conferência automática atrasada do quadro",
-        };
-        toggleVigia.Click += (_, _) => quadroKanban.ConfigurarVigia(sala.Id, eu.Nome, ativo: !dados.VigiaAtivo);
-        botoes.Children.Add(toggleVigia);
         var executar = new Button
         {
                         Background = CorHex("#9ad4ff"),
@@ -1236,30 +1087,12 @@ public partial class Janela
 
         var dados = quadroKanban.Carregar(sala.Id);
         var agentes = memoriaAgentes.ListarDaSala(sala.Id);
-        bool ocupado = conversaAtivaCts is not null || decisaoAtiva is not null || agentesRodando.Count > 0 || projetoAtivo is not null;
-        bool usuarioEditando = janelaQuadro?.Editando == true || !string.IsNullOrWhiteSpace(Fala.Text);
-
-        var av = agendaVigia.Avaliar(sala.Id, dados, agentes, memoriaAgentes.EhGerente, ocupado, usuarioEditando, DateTimeOffset.Now);
-        var (texto, corPonto, podeOlhar, podeAdiar) = av.Estado switch
-        {
-            EstadoVigia.Desligado => ("Vigia desligado", "#8b969a", false, false),
-            EstadoVigia.Pausado => ("Pausado (use Olhar agora ou edite algo)", "#c28e2b", agentes.Count > 0 && !ocupado, false),
-            EstadoVigia.SemNovidades => (agentes.Count == 0 ? "Vigia ligado, adicione um agente na sala" : "Vigia ligado, tudo lido", agentes.Count == 0 ? "#8b969a" : "#3a8c4a", false, false),
-            EstadoVigia.Ocupado => ($"Aguardando @{av.ProximoAgente?.Apelido ?? "agente"} ficar livre…", "#3a7ab8", false, false),
-            EstadoVigia.AguardandoUsuario => ($"Aguardando você terminar… (@{av.ProximoAgente?.Apelido ?? "agente"} em {av.SegundosRestantes}s)", "#c28e2b", !ocupado, !ocupado),
-            EstadoVigia.Contando => ($"@{av.ProximoAgente?.Apelido ?? "agente"} vai olhar o quadro em {av.SegundosRestantes}s…", "#3a8c4a", !ocupado, !ocupado),
-            EstadoVigia.Pronto => ($"@{av.ProximoAgente?.Apelido ?? "agente"} indo olhar o quadro…", "#3a7ab8", false, false),
-            _ => ("Vigia ligado", "#3a8c4a", false, false),
-        };
-
-        if (janelaQuadro is not null && janelaQuadro.SalaId == sala.Id)
-            janelaQuadro.AtualizarStatusVigia(texto, corPonto, podeOlhar, podeAdiar);
-        if (resumoVigiaPainel is not null)
-        {
-            resumoVigiaPainel.Text = texto;
-            resumoVigiaPainel.Foreground = CorHex(corPonto);
-        }
-
+        bool parado = decisaoAtiva is not null || projetoAtivo is not null;
+        // Pedido da pessoa sai para quem estiver livre; o que um agente deixou para outro espera a conversa deles terminar.
+        var av = agendaVigia.Avaliar(sala.Id, dados, agentes, memoriaAgentes.EhGerente,
+            ocupado: (id, humana) => parado || Preso(id) || !humana && andamento.Count > 0,
+            usuarioEditando: janelaQuadro?.Editando == true || !string.IsNullOrWhiteSpace(Fala.Text), DateTimeOffset.Now,
+            quadroAberto: janelaQuadro is { WindowState: not WindowState.Minimized });
         if (av.Estado == EstadoVigia.Pronto && av.Pronto is DespertarQuadro despertar)
             _ = ExecutarDespertarAsync(sala.Id, despertar);
     }
@@ -1276,24 +1109,22 @@ public partial class Janela
             return;
         }
 
-        if (conversaAtivaCts is not null || decisaoAtiva is not null || agentesRodando.Count > 0 || projetoAtivo is not null)
-            return;
-
+        var ag = despertar.Agente;
         InterromperIniciativa();
         using var cts = new CancellationTokenSource();
-        conversaAtivaCts = cts;
+        andamento.Add(cts);
+        reservados.Add(ag.Id);
         DesenharPainelAgentes();
         try
         {
-            var ag = despertar.Agente;
-            await IrAteQuadroAsync(ag, "Olhando o quadro", cts.Token);
+            string? auxiliar = await IrAteQuadroAsync(ag, "Olhando o quadro", cts.Token, "Achei recado novo no quadro: " + string.Join("; ", despertar.Notas.Select(n => RecadoCurto(n.Titulo.Length > 0 ? n.Titulo : n.Texto))));
             string listaNotas = string.Join("\n", despertar.Notas.Select(n =>
             {
                 string tit = n.Titulo.Length > 0 ? $"{n.Titulo}: " : "";
                 return $"- N{n.Id} (por {n.Autor}): {tit}{n.Texto}";
             }));
             string pedido = $"""
-                Você deu uma passada no Quadro de Recados por conta própria e viu anotação(ões) nova(s):
+                {(auxiliar is null ? "Você deu uma passada no Quadro de Recados por conta própria e viu" : $"{auxiliar} olhou o Quadro de Recados por você e avisou de")} anotação(ões) nova(s):
                 {listaNotas}
                 Reaja de forma natural: responda em 1 ou 2 frases curtas no chat se houver algo para comentar ou confirmar.
                 Se a anotação trouxer uma preferência ou decisão duradoura, salve com [MEMORIA: ...].
@@ -1307,7 +1138,8 @@ public partial class Janela
         catch (OperationCanceledException) { }
         finally
         {
-            if (ReferenceEquals(conversaAtivaCts, cts)) conversaAtivaCts = null;
+            andamento.Remove(cts);
+            reservados.Remove(ag.Id);
             DesenharPainelAgentes();
             if (janelaQuadro is not null && janelaQuadro.SalaId == salaId && motor?.Sala is Sala sAtual)
                 janelaQuadro.Atualizar(sAtual.Id, sAtual.Nome);
@@ -1315,7 +1147,46 @@ public partial class Janela
         }
     }
 
-    async Task IrAteQuadroAsync(AgenteSala ag, string estado, CancellationToken ct)
+    static string RecadoCurto(string t) => t.ReplaceLineEndings(" ") is { Length: > 90 } longo ? longo[..90].TrimEnd() + "…" : t.ReplaceLineEndings(" ");
+
+    AgenteSala? AuxiliarDe(AgenteSala chefe) => memoriaAgentes is null ? null : VigiaQuadro.Auxiliar(chefe, memoriaAgentes.ListarDaSala(chefe.SalaId), memoriaAgentes.EhGerente,
+        a => !Preso(a.Id) && motor?.Bonecos.Any(b => b.Sessao == PrefixoAgenteLocal + a.Id) == true);
+
+    /// <summary>Alguém vai até o quadro. A chefia não precisa sair do lugar: um auxiliar vai por ela e, se houver recado, leva até ela. Devolve o nome dele. Não gasta IA.</summary>
+    async Task<string?> IrAteQuadroAsync(AgenteSala ag, string estado, CancellationToken ct, string? recado = null)
+    {
+        if (motor?.Sala?.Id != ag.SalaId || AuxiliarDe(ag) is not AgenteSala aux || motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + aux.Id) is not Boneco ele)
+        {
+            await AndarAteQuadroAsync(ag, estado, ct);
+            return null;
+        }
+        reservados.Add(aux.Id);
+        try
+        {
+            DesligarPcDoAgente(aux);
+            await AndarAteQuadroAsync(aux, $"No quadro por {ag.Nome}", ct);
+            if (recado is null) return aux.Nome;
+            var chefe = motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id);
+            if (WindowState != WindowState.Minimized && chefe is not null)
+            {
+                ele.Estado = $"Avisando {ag.Nome}";
+                IrAoLado(ele, chefe);
+                for (int i = 0; i < 160 && (ele.Caminho.Count > 0 || ele.De is not null); i++) await Task.Delay(50, ct);
+                Encararem(ele, chefe);
+            }
+            // Conversa pronta, sem IA; a do chefe só entra depois, para ler de verdade.
+            await FalarEntreAgentesAsync(ag.SalaId, aux.Nome, $"Oi, {ag.Nome}! Tudo bem? {recado}", ele, ct);
+            await FalarEntreAgentesAsync(ag.SalaId, ag.Nome, $"Tudo bem, {aux.Nome}! Obrigado, vou ler agora.", chefe, ct);
+            return aux.Nome;
+        }
+        finally
+        {
+            reservados.Remove(aux.Id);
+            if (!agentesRodando.ContainsKey(aux.Id)) ele.Estado = null;
+        }
+    }
+
+    async Task AndarAteQuadroAsync(AgenteSala ag, string estado, CancellationToken ct)
     {
         if (motor?.Sala is not Sala sala || sala.Id != ag.SalaId || WindowState == WindowState.Minimized) return;
         if (motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id) is not Boneco b) return;
@@ -1372,26 +1243,55 @@ public partial class Janela
         await ExecutarFilaTarefasAsync(salaId, pendentes);
     }
 
+    readonly HashSet<CancellationToken> paradasPorSaida = [];   // canceladas porque você saiu, não porque mandou parar
+    string salaRetomada = "";
+
+    internal static List<TarefaQuadro> Retomaveis(IEnumerable<TarefaQuadro> tarefas, IEnumerable<AgenteSala> agentes)
+    {
+        var nomes = agentes.SelectMany(a => new[] { MemoriaAgente.NormalizarApelido(a.Apelido), MemoriaAgente.NormalizarApelido(a.Nome) }).ToHashSet(StringComparer.Ordinal);
+        return [.. tarefas.Where(t => t.Coluna == ColunaKanban.Fazendo && t.Responsavel.Length > 0 && nomes.Contains(MemoriaAgente.NormalizarApelido(t.Responsavel)))];
+    }
+
+    // Tarefa que ficou em "Fazendo" (você saiu do quarto ou fechou o programa) continua quando você volta. Uma vez por entrada.
+    void PulsoRetomada()
+    {
+        if (motor?.Sala is not Sala sala || sala.Id == salaRetomada || quadroKanban is null || memoriaAgentes is null || executorAgente is null) return;
+        if (OcupadoComAgentes || decisaoAtiva is not null) return;
+        var agentes = memoriaAgentes.ListarDaSala(sala.Id);
+        if (agentes.Count == 0 || agentes.Any(a => Preso(a.Id) || !motor.Bonecos.Any(b => b.Sessao == PrefixoAgenteLocal + a.Id))) return;
+        salaRetomada = sala.Id;
+        if (!quadroKanban.TemConteudo(sala.Id)) return;
+        var paradas = Retomaveis(quadroKanban.Carregar(sala.Id).Tarefas, agentes);
+        if (paradas.Count == 0) return;
+        Avisar("Continuando o que ficou em \"Fazendo\": " + string.Join(", ", paradas.Select(t => $"#{t.Id}")) + ".");
+        _ = ExecutarFilaTarefasAsync(sala.Id, paradas, automatico: true);
+    }
+
     async Task ExecutarFilaTarefasAsync(string salaId, List<TarefaQuadro> fila, List<NotaQuadro>? notasAcompanhantes = null, bool automatico = false)
     {
         if (motor?.Sala is not Sala sala || sala.Id != salaId || memoriaAgentes is null || quadroKanban is null) return;
-        if (conversaAtivaCts is not null || decisaoAtiva is not null || agentesRodando.Count > 0 || projetoAtivo is not null)
+        if (memoriaAgentes.ListarDaSala(salaId).Count == 0)
+        {
+            Avisar("Adicione um agente na sala primeiro.");
+            return;
+        }
+
+        // Cada agente faz as suas em ordem, e os agentes trabalham ao mesmo tempo. Quem já está ocupado fica para depois.
+        var filas = fila.GroupBy(t => EscolherAgenteParaTarefa(salaId, t)!.Id).Where(g => !Preso(g.Key)).ToList();
+        if (decisaoAtiva is not null || projetoAtivo is not null || filas.Count == 0)
         {
             Avisar("Aguarde a tarefa atual dos agentes ou use :parar.");
             return;
         }
-        if (memoriaAgentes.ListarDaSala(salaId).Count == 0)
-        {
-            Avisar("Adicione pelo menos um agente na sala antes de executar tarefas do quadro.");
-            return;
-        }
 
-        quadroKanban.MarcarTarefasVistas(salaId, fila);
+        if (filas.Sum(g => g.Count()) < fila.Count) Avisar("As tarefas de quem já está trabalhando ficaram para depois.");
+        quadroKanban.MarcarTarefasVistas(salaId, filas.SelectMany(g => g));
         if (notasAcompanhantes is { Count: > 0 }) quadroKanban.MarcarNotasVistas(salaId, notasAcompanhantes);
 
         InterromperIniciativa();
         using var cts = new CancellationTokenSource();
-        conversaAtivaCts = cts;
+        andamento.Add(cts);
+        reservados.UnionWith(filas.Select(g => g.Key));
         DesenharPainelAgentes();
         if (janelaQuadro is not null && janelaQuadro.SalaId == salaId)
             janelaQuadro.Atualizar(sala.Id, sala.Nome);
@@ -1399,14 +1299,33 @@ public partial class Janela
         int concluidasAgora = 0;
         try
         {
+            concluidasAgora = (await Task.WhenAll(filas.Select(g => FilaDoAgenteAsync(salaId, g.Key, [.. g], g.Contains(fila[0]) ? notasAcompanhantes : null, automatico, cts.Token)))).Sum();
+        }
+        finally
+        {
+            andamento.Remove(cts);
+            DesenharPainelAgentes();
+            if (janelaQuadro is not null && janelaQuadro.SalaId == salaId && motor?.Sala is Sala sAtual)
+                janelaQuadro.Atualizar(sAtual.Id, sAtual.Nome);
+            if (!cts.IsCancellationRequested && concluidasAgora > 0)
+                Avisar(concluidasAgora == 1 ? "Tarefa concluída e atualizada no Quadro de Recados." : $"{concluidasAgora} tarefas executadas no Quadro de Recados.");
+            PulsoVigia();
+        }
+    }
+
+    async Task<int> FilaDoAgenteAsync(string salaId, string agenteId, List<TarefaQuadro> fila, List<NotaQuadro>? notasAcompanhantes, bool automatico, CancellationToken ct)
+    {
+        int concluidasAgora = 0;
+        try
+        {
             foreach (var item in fila)
             {
-                cts.Token.ThrowIfCancellationRequested();
-                var tarefa = quadroKanban.Carregar(salaId).Tarefas.FirstOrDefault(t => t.Id == item.Id);
+                ct.ThrowIfCancellationRequested();
+                var tarefa = quadroKanban!.Carregar(salaId).Tarefas.FirstOrDefault(t => t.Id == item.Id);
                 if (tarefa is null || tarefa.Coluna == ColunaKanban.Concluido) continue;
 
-                var ag = EscolherAgenteParaTarefa(salaId, tarefa);
-                if (ag is null) break;
+                if (memoriaAgentes!.ListarDaSala(salaId).FirstOrDefault(a => a.Id == agenteId) is not AgenteSala ag) break;
+                bool retomada = tarefa.Coluna == ColunaKanban.Fazendo;
 
                 quadroKanban.AtualizarTarefa(
                     salaId,
@@ -1417,27 +1336,33 @@ public partial class Janela
                 if (quadroKanban.Carregar(salaId).Tarefas.FirstOrDefault(t => t.Id == tarefa.Id) is TarefaQuadro emAndamento)
                     quadroKanban.MarcarTarefasVistas(salaId, [emAndamento]);
 
-                await IrAteQuadroAsync(ag, automatico ? "Olhando o quadro" : "Lendo o quadro", cts.Token);
-                await IrParaComputadorAsync(ag, "Trabalhando no PC", cts.Token);   // sem computador livre, trabalha assim mesmo
+                string? auxiliar = await IrAteQuadroAsync(ag, automatico ? "Olhando o quadro" : "Lendo o quadro", ct, retomada ? $"A tarefa #{tarefa.Id} ficou pela metade: «{RecadoCurto(tarefa.Titulo)}»." : $"Achei uma tarefa no quadro: #{tarefa.Id} «{RecadoCurto(tarefa.Titulo)}».");
+                await IrParaComputadorAsync(ag, "Trabalhando no PC", ct);   // sem computador livre, trabalha assim mesmo
 
                 string extraNotas = notasAcompanhantes is { Count: > 0 }
                     ? "\nAnotações novas no quadro para levar em conta:\n" + string.Join("\n", notasAcompanhantes.Select(n => $"- N{n.Id}: {(n.Titulo.Length > 0 ? $"{n.Titulo}: " : "")}{n.Texto}"))
                     : "";
-                string abertura = automatico
+                string abertura = auxiliar is not null
+                    ? $"{auxiliar} olhou o Quadro de Recados por você e avisou da tarefa #{tarefa.Id}: \"{tarefa.Titulo}\"."
+                    : automatico
                     ? $"Você passou no Quadro de Recados por conta própria e viu a tarefa #{tarefa.Id}: \"{tarefa.Titulo}\"."
                     : $"Leia e execute a tarefa #{tarefa.Id} do Quadro de Recados: \"{tarefa.Titulo}\".";
+                if (retomada) abertura += " Você já tinha começado esta tarefa e foi interrompido: confira o que já está feito na pasta e continue de onde parou, sem refazer.";
                 string pedido = $"""
                     {abertura}
                     {(tarefa.Descricao.Length > 0 ? $"Detalhes: {tarefa.Descricao}\n" : "")}Prioridade: {RepositorioQuadro.NomePrioridade(tarefa.Prioridade)}.{extraNotas}
-                    Ao terminar, atualize o quadro com um bloco [QUADRO] marcando #{tarefa.Id} como "concluido" (ou "revisao", se precisar de validação humana), com um comentário curto do que foi feito.
+                    Ao terminar, atualize o quadro com um bloco [QUADRO] marcando #{tarefa.Id} como "concluido".
+                    Sua resposta final é o resultado completo do trabalho, com o que achou e os links: ela vai para o cartão no Kanban, não para o chat.
                     Se precisar da ajuda de outro colega, chame com @apelido.
                     """;
                 var orcamento = new[] { MaxTurnosEntreAgentes };
                 var jaFalaram = new HashSet<string>();
-                string? resposta = await ExecutarTurnoAgenteAsync(ag, eu.Nome, pedido, eu, orcamento, jaFalaram, [], cts.Token, visitado: true);
+                string? resposta = await ExecutarTurnoAgenteAsync(ag, eu.Nome, pedido, eu, orcamento, jaFalaram, [], ct, visitado: true, semFalaNoChat: true);
+
+                if (paradasPorSaida.Contains(ct)) break;   // fica em "Fazendo" para continuar na volta
 
                 // Uma mensagem forçada também para a tarefa: ela volta para "a fazer" e o agente fica com a mensagem.
-                if (cts.Token.IsCancellationRequested || resposta is null && Preso(ag.Id))
+                if (ct.IsCancellationRequested || resposta is null && (agentesRodando.ContainsKey(ag.Id) || furando.Contains(ag.Id)))
                 {
                     var voltada = quadroKanban.AtualizarTarefa(salaId, ag.Nome, tarefa.Id, coluna: ColunaKanban.AFazer);
                     if (voltada is not null) quadroKanban.MarcarTarefasVistas(salaId, [voltada]);
@@ -1446,42 +1371,57 @@ public partial class Janela
                 }
 
                 var depois = quadroKanban.Carregar(salaId).Tarefas.FirstOrDefault(t => t.Id == tarefa.Id);
-                if (string.IsNullOrWhiteSpace(resposta))
+                if (string.IsNullOrWhiteSpace(resposta) && (depois is null || depois.Coluna == ColunaKanban.Fazendo))
                 {
-                    if (depois is not null && depois.Coluna == ColunaKanban.Fazendo)
+                    if (depois is not null)
                     {
                         var voltada = quadroKanban.AtualizarTarefa(salaId, ag.Nome, tarefa.Id, coluna: ColunaKanban.AFazer);
                         var comentada = quadroKanban.ComentarTarefa(salaId, ag.Nome, tarefa.Id, "Não foi possível concluir automaticamente.");
                         var marcada = comentada ?? voltada;
                         if (marcada is not null) quadroKanban.MarcarTarefasVistas(salaId, [marcada]);
+                        RegistrarFalhaEReagir(salaId, ag, depois);
                     }
                     continue;
                 }
 
-                if (depois is not null && depois.Coluna == ColunaKanban.Fazendo)
+                if (depois is not null)
                 {
-                    string resumo = resposta.Length > 240 ? resposta[..240].TrimEnd() + "…" : resposta;
-                    var concluida = quadroKanban.ConcluirTarefa(salaId, ag.Nome, tarefa.Id, resumo);
-                    if (concluida is not null) quadroKanban.MarcarTarefasVistas(salaId, [concluida]);
-                }
-                else if (depois is not null)
-                {
+                    // O resultado inteiro fica no cartão; o chat só avisa.
+                    string resultado = SemMencao(resposta ?? "", eu.Nome).Trim();
+                    if (depois.Coluna == ColunaKanban.Fazendo)
+                        depois = quadroKanban.ConcluirTarefa(salaId, ag.Nome, tarefa.Id, resultado) ?? depois;
+                    else if (resultado.Length > 0 && depois.Comentarios.LastOrDefault()?.Texto != resultado)
+                        depois = quadroKanban.ComentarTarefa(salaId, ag.Nome, tarefa.Id, resultado) ?? depois;
                     quadroKanban.MarcarTarefasVistas(salaId, [depois]);
+                    if (depois.Coluna == ColunaKanban.Concluido)
+                    {
+                        bool haviaFalhado = quadroKanban.Carregar(salaId).FalhasTarefa.GetValueOrDefault(depois.Id) > 0;
+                        quadroKanban.LimparFalhasTarefa(salaId, depois.Id);
+                        if (haviaFalhado && memoriaAgentes is not null)
+                            memoriaAgentes.AdicionarMemoriaSala(salaId, $"Aprendizado de recuperacao: tarefa #{depois.Id} (\"{depois.Titulo}\") concluida apos falha anterior.");
+                        ReagirConclusaoTarefa(salaId, ag, depois.Titulo);
+                    }
+                    if (resultado.Length > RespostaLonga) quadroKanban.CriarPagina(salaId, ag.Nome, TituloDaPagina(resultado, tarefa.Titulo), resultado);
+                    string aviso = AvisoDaTarefa(tarefa.Id, depois.Coluna);
+                    var quemAvisa = motor?.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id);
+                    // Com chefe, é conversa entre eles: não vai ao chat nem acorda a IA dele.
+                    if (ChefeDe(ag) is AgenteSala chefia) await FalarEntreAgentesAsync(salaId, ag.Nome, $"@{chefia.Apelido}, {char.ToLower(aviso[0])}{aviso[1..]}", quemAvisa, ct);
+                    else FalarNaConversa(salaId, ag.Nome, aviso, quemAvisa);
                 }
                 concluidasAgora++;
                 DesligarPcDoAgente(ag);
-                await IrAteQuadroAsync(ag, "Atualizando o quadro", cts.Token);
-                await PausaCafeAsync(ag, cts.Token);
-                if (motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id) is Boneco bon)
+                await IrAteQuadroAsync(ag, "Atualizando o quadro", ct);
+                await PausaCafeAsync(ag, ct);
+                if (motor?.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id) is Boneco bon)
                     bon.Estado = null;
             }
         }
         catch (OperationCanceledException)
         {
             // Já revertido por tarefa acima ou aqui caso interrompida durante caminhada.
-            foreach (var item in fila)
+            foreach (var item in paradasPorSaida.Contains(ct) ? [] : fila)
             {
-                var atual = quadroKanban.Carregar(salaId).Tarefas.FirstOrDefault(t => t.Id == item.Id);
+                var atual = quadroKanban!.Carregar(salaId).Tarefas.FirstOrDefault(t => t.Id == item.Id);
                 if (atual is not null && atual.Coluna == ColunaKanban.Fazendo)
                 {
                     quadroKanban.AtualizarTarefa(salaId, eu.Nome, atual.Id, coluna: ColunaKanban.AFazer);
@@ -1492,13 +1432,9 @@ public partial class Janela
         }
         finally
         {
-            if (ReferenceEquals(conversaAtivaCts, cts)) conversaAtivaCts = null;
+            reservados.Remove(agenteId);
             DesenharPainelAgentes();
-            if (janelaQuadro is not null && janelaQuadro.SalaId == salaId && motor?.Sala is Sala sAtual)
-                janelaQuadro.Atualizar(sAtual.Id, sAtual.Nome);
-            if (!cts.IsCancellationRequested && concluidasAgora > 0)
-                Avisar(concluidasAgora == 1 ? "Tarefa concluída e atualizada no Quadro de Recados." : $"{concluidasAgora} tarefas executadas no Quadro de Recados.");
-            PulsoVigia();
         }
+        return concluidasAgora;
     }
 }

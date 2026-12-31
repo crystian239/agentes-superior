@@ -1,6 +1,7 @@
 // Agentes de IA que constroem e configuram o quarto do dono deles.
 // O agente só escreve texto: um bloco [QUARTO] com JSON na resposta. Aqui o bloco é conferido com as regras da sala e executado,
 // e o resultado volta como o próximo pedido. Assim serve para qualquer provedor, mesmo os que não têm ferramentas.
+import fs from 'node:fs';
 import { Sala, PLANTAS } from './app-nativo/regras/motor/sala.js';
 import { validarPlanta } from './app-nativo/regras/motor/planta.js';
 import { simples } from './app-nativo/regras/motor/navegador.js';
@@ -51,6 +52,19 @@ Regras:
 - Depois de cada bloco, confira o mapa e os avisos, e conserte o que ficou torto antes de encerrar.
 - O móvel sai do inventário do dono; o que faltar é comprado automaticamente com saldo ilimitado. Não guarde nem mude o que não foi pedido.`;
 
+// Lido a cada pedido: dá para editar o arquivo com o hotel aberto. O site usa a cópia em docs/hotel/dados.
+const CONVIVENCIA = new URL('./app-nativo/regras/convivencia.md', import.meta.url);
+function convivencia() {
+    try { return fs.readFileSync(CONVIVENCIA, 'utf8').trim(); } catch (e) { console.warn(`convivencia.md: ${e.message}`); return ''; }
+}
+
+// Piso e tapete: dá para pôr móvel em cima.
+const forra = i => !!i.pisa && i.altura <= .1;
+
+// Quanto se leva de um lugar a outro no passo do boneco (meio segundo por casa). O teto cabe com folga nos 30 s que o app espera por um pedido.
+export const PASSO = 500;
+export const demora = (de, para) => Math.min(16, Math.max(Math.abs(de.x - para.x), Math.abs(de.y - para.y)) || 0) * PASSO;
+
 const curto = id => String(id ?? '').slice(0, 8);
 const tamanho = i => `${i.x}x${i.y}`;
 
@@ -66,7 +80,7 @@ function casasDe(sala, m) {
 
 // Os maiores retângulos de piso sem nada, um sem encostar no outro.
 function areasLivres(sala) {
-    const livre = sala.piso.map((l, y) => l.map((h, x) => h !== null && !sala.em(x, y).length && (x !== sala.porta[0] || y !== sala.porta[1]))), achadas = [];
+    const livre = sala.piso.map((l, y) => l.map((h, x) => h !== null && sala.em(x, y).every(m => forra(sala.info(m))) && (x !== sala.porta[0] || y !== sala.porta[1]))), achadas = [];
     while (achadas.length < 4) {
         let maior = null;
         const alto = Array(sala.largura).fill(0);
@@ -115,7 +129,7 @@ function avisosDe(sala, moveis) {
 }
 
 function descreverSala(dados, catalogo) {
-    const sala = new Sala(dados, catalogo), l = dados.moveis.filter(m => catalogo.has(m.classe)), letras = new Map(l.map((m, i) => [m, LETRAS[i % LETRAS.length]]));
+    const sala = new Sala(dados, catalogo), l = dados.moveis.filter(m => catalogo.has(m.classe)).sort((a, b) => forra(catalogo.get(a.classe)) - forra(catalogo.get(b.classe))), letras = new Map(l.map((m, i) => [m, LETRAS[i % LETRAS.length]]));
     const letra = (x, y) => sala.base(x, y) === null ? 'x' : x === sala.porta[0] && y === sala.porta[1] ? 'P' : letras.get(sala.em(x, y).at(-1)) ?? String(sala.base(x, y));
     sala.congelarIndice();
     const mapa = sala.piso.map((linha, y) => `y=${String(y).padEnd(2)}${linha.map((_, x) => letra(x, y).padStart(3)).join('')}`), areas = areasLivres(sala), avisos = avisosDe(sala, l);
@@ -266,9 +280,10 @@ export function trocarPlanta(dados, planta, catalogo, ocupada = () => false) {
 // ---------- As ações
 
 // Sem resposta, devolve { contexto } para abrir a conversa. Com ela, devolve { fala } e, se o agente ainda espera algo, { retorno }.
-// Com aosPoucos, para antes de cada ação que mexe em um lugar e devolve { obra, ir }: o app leva o boneco até lá e chama de novo com a obra.
+// Para antes de cada ação que mexe em um lugar e devolve { obra, ir }: o app leva o boneco até lá e chama de novo com a obra. "levou" é o lugar novo de um móvel arrastado.
+// vez(ir, destino) segura a ação até dar o tempo de andar e carregar: o ritmo é do hotel, e não de quem chama.
 // desenho(classe) dá { dirs, estados } ou null, e ocupada(x, y) diz se há alguém na casa.
-export async function construir({ db, catalogo, desenho, ocupada = () => false }, conta, salaId, resposta, { aosPoucos = false, obra, agente } = {}) {
+export async function construir({ db, catalogo, desenho, ocupada = () => false }, conta, salaId, resposta, { obra, agente, vez } = {}) {
     const autor = agente ? 'agente ' + agente : 'agente não identificado';
     const donoDaqui = () => db.obterSala(salaId)?.donoId === conta.id;
     if (!donoDaqui()) return { contexto: 'Você não pode mudar os móveis nem as configurações deste quarto: ele não é um quarto da pessoa que fala com você. Se ela pedir para construir, diga que precisa cadastrar você em um quarto dela.', fala: semBloco(resposta ?? '') };
@@ -278,7 +293,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
     // Quarto antigo pode ter móvel sem número, e é por ele que o agente os chama.
     const antes = ler();
     if (antes.moveis.some(m => !m.idMobi)) { for (const m of antes.moveis) m.idMobi ??= crypto.randomUUID(); gravar(antes); }
-    if (resposta == null && !obra) return { contexto: `Você pode construir e configurar este quarto.\n${COMO}\n\n${verSala()}` };
+    if (resposta == null && !obra) return { contexto: `Você pode construir e configurar este quarto.\n${COMO}\n\n${convivencia()}\n\n${verSala()}` };
 
     const fala = obra ? String(obra.fala ?? '') : semBloco(resposta);
     let acoes = obra?.acoes;
@@ -287,7 +302,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
     if (!obra && acoes.length > MAX_ACOES) return { fala, retorno: `São no máximo ${MAX_ACOES} ações por bloco. Nada foi feito. Divida em blocos menores.` };
 
     const apelidos = new Map(obra?.apelidos), linhas = [...obra?.linhas ?? []], desenhos = new Map(), eventos = [];
-    let mexeu = !!obra?.mexeu, reforma = false, inventario;
+    let mexeu = !!obra?.mexeu, reforma = false, inventario, levou;
     const verDesenhos = classes => Promise.all(classes.map(async c => desenhos.has(c) || desenhos.set(c, await desenho(c))));
     const achar = (dados, id) => {
         const chave = apelidos.get(id) ?? String(id ?? ''), l = dados.moveis.filter(m => !m.temporario && catalogo.has(m.classe));
@@ -335,7 +350,9 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
             // O que vai junto não conta como obstáculo.
             const cima = lugar => m.lado ? [] : levarJunto(sala, m, lugar) ?? recusar('tire primeiro o que está em cima');
             const lugar = m.lado ? lugarNaParede(sala, a, m) : lugarNoChao(sala, info, a, desenhos.get(m.classe) ?? { dirs: [m.dir] }, ocupada, m, [m, ...cima(m).map(j => j.o)]), junto = cima(lugar);
-            for (const [movelId, l] of [[m.idMobi, lugar], ...junto.map(j => [j.o.idMobi, j.lugar])]) mexer(db.aplicarOperacaoSala(salaId, 'mover', { movelId, lugar: { ...l, movidoPor: autor } }), { op: 'mover', movelId, lugar: l });
+            const ms = m.lado ? 0 : demora(m, lugar);
+            for (const [movelId, l] of [[m.idMobi, lugar], ...junto.map(j => [j.o.idMobi, j.lugar])]) mexer(db.aplicarOperacaoSala(salaId, 'mover', { movelId, lugar: { ...l, movidoPor: autor } }), { op: 'mover', movelId, lugar: l, ms });
+            if (ms) { const deitado = lugar.dir % 4 === 2; levou = { x: lugar.x, y: lugar.y, largura: deitado ? info.y : info.x, fundo: deitado ? info.x : info.y }; }
             return `"${info.nome}" mudou de lugar${m.lado ? '' : `, ${casasDe(sala, { ...m, ...lugar })}`}${junto.length ? `, com o que estava em cima: ${junto.map(j => `"${sala.info(j.o).nome}"`).join(', ')}` : ''}`;
         },
         async estado(a) {
@@ -409,10 +426,11 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
             if (i >= acoes.length) break;
         }
         const a = acoes[i];
-        if (aosPoucos && COM_LUGAR.includes(a?.op) && !(obra && i === inicio)) {
+        if (COM_LUGAR.includes(a?.op)) {
             let ir = null;
             try { ir = alvoDe(a); } catch { /* a própria ação conta o que está errado */ }
-            if (ir) return { fala, eventos, reforma, inventario, ir, obra: { fala, acoes, i, linhas, mexeu, apelidos: [...apelidos] } };
+            if (ir && obra && i === inicio) await vez?.(ir, a.op === 'mover' ? { x: a.x ?? ir.x, y: a.y ?? ir.y } : ir);
+            else if (ir) return { fala, eventos, reforma, inventario, ir, levou, obra: { fala, acoes, i, linhas, mexeu, apelidos: [...apelidos] } };
         }
         try {
             if (!Object.hasOwn(FAZER, a?.op)) recusar(`não conheço a ação "${a?.op}"; use ${Object.keys(FAZER).join(', ')}`);
@@ -423,7 +441,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
         }
     }
     return {
-        fala, eventos, reforma, inventario,
+        fala, eventos, reforma, inventario, levou,
         retorno: `[Resultado do hotel]\n${linhas.join('\n')}${mexeu ? `\n\n[Como o quarto ficou]\n${verSala()}` : ''}\n\nContinue com outro bloco [QUARTO] ou, se terminou, responda sem bloco contando o que fez.`,
     };
 }

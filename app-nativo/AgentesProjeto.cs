@@ -58,7 +58,7 @@ partial class Janela
         Process.Start(new ProcessStartInfo(caminho) { UseShellExecute = true });
     }
 
-    bool OcupadoComAgentes => conversaAtivaCts is not null || agentesRodando.Count > 0 || projetoAtivo is not null;
+    bool OcupadoComAgentes => EmConversa || agentesRodando.Count > 0 || projetoAtivo is not null;
 
     void AbrirOpcoesPasta(string salaId, string? pasta)
     {
@@ -115,7 +115,7 @@ partial class Janela
                 Children =
                 {
                     pergunta, campo,
-                    new TextBlock { Text = "Usa a cota dos agentes e testa no Docker. Você aprova no fim.", FontSize = 11, Foreground = CorHex("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) },
+                    new TextBlock { Text = "Usa a cota dos agentes e o Docker.", FontSize = 11, Foreground = CorHex("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) },
                     new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancelar, ok } },
                 },
             },
@@ -133,7 +133,7 @@ partial class Janela
     async Task IniciarProjetoAsync(string salaId, string texto, List<AgenteSala> equipe)
     {
         if (memoriaAgentes is null || motor.Sala?.Id != salaId) return;
-        if (conversaAtivaCts is not null || decisaoAtiva is not null || agentesRodando.Count > 0) { Avisar("Aguarde a tarefa atual ou use :parar."); return; }
+        if (EmConversa || decisaoAtiva is not null || agentesRodando.Count > 0) { Avisar("Aguarde a tarefa atual ou use :parar."); return; }
         string pedido = Regex.Replace(texto, @"^@todos[\s,]+(?:(?:ajustar )?projeto\b[\s:]*)?", "", RegexOptions.IgnoreCase).Trim();
         if (pedido.Length == 0) { Avisar("Descreva o projeto ou o ajuste desejado."); return; }
         if (equipe.Count < 2) { Avisar("Adicione ao menos dois agentes na sala."); return; }
@@ -151,7 +151,7 @@ partial class Janela
         {
             string? raiz = memoriaAgentes.PastaVinculada(eu.Nome, salaId) ?? EscolherPasta(salaId);
             if (raiz is null) return;
-            if (!Directory.Exists(raiz)) { Avisar("A pasta vinculada está indisponível. Verifique a pasta no painel de agentes."); return; }
+            if (!Directory.Exists(raiz)) { Avisar("A pasta vinculada está indisponível."); return; }
             pasta = Path.Combine(raiz, $"Projeto-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}");
             Directory.CreateDirectory(pasta);
         }
@@ -163,7 +163,7 @@ partial class Janela
         projetos[salaId] = projetoAtivo = projeto;
         using var cts = new CancellationTokenSource();
         var ct = cts.Token;
-        conversaAtivaCts = cts;
+        andamento.Add(cts);
         Fala.Clear();
         FalarNaConversa(salaId, eu.Nome, texto, eu, true);
         Boneco? Avatar(AgenteSala a) => motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + a.Id);
@@ -174,10 +174,9 @@ partial class Janela
             if (b is not null) b.Estado = etapa;
             try
             {
-                var perfil = new { personalidade = memoriaAgentes.LerArquivo(a.Id, "SOUL.md"), instrucoes = memoriaAgentes.LerArquivo(a.Id, "INSTRUCTIONS.md") };
                 // Quem propõe e divide as tarefas escolhe pelo que cada um já fez, com ou sem cargo.
                 string historico = etapa is "Proposta" or "Divisão" ? $"Função e o que cada um já fez, para escolher quem faz o quê: {JsonSerializer.Serialize(equipe.ToDictionary(c => c.Apelido, c => new { funcao = memoriaAgentes.LerArquivo(c.Id, "INSTRUCTIONS.md") is { Length: > 200 } longa ? longa[..200] : memoriaAgentes.LerArquivo(c.Id, "INSTRUCTIONS.md"), jaFez = memoriaAgentes.Feitos(c.Id, pedido) }))}\n" : "";
-                return await ExecutorAgente.DecidirAsync(a, $"Perfil: {JsonSerializer.Serialize(perfil)}\n{historico}{prompt}", ct, projeto: true);
+                return await ExecutorAgente.DecidirAsync(a, memoriaAgentes.Perfil(a) + historico + prompt, ct, projeto: true);
             }
             finally { if (b is not null) b.Estado = null; }
         }
@@ -189,7 +188,24 @@ partial class Janela
         {
             // Quem tiver computador livre trabalha nele; os outros seguem sem.
             foreach (var a in equipe) await IrParaComputadorAsync(a, "No computador", ct);
-            await projeto.ExecutarAsync(Consultar, (a, fala) => { ultimas[a] = fala; FalarNaConversa(salaId, a.Nome, fala, Avatar(a)); }, ct);
+            (AgenteSala A, string Fala)? final = null;
+            await projeto.ExecutarAsync(
+                Consultar,
+                (a, fala) => { ultimas[a] = fala = MemoriaAgente.SemEmoji(fala); final = (a, fala); _ = FalarEntreAgentesAsync(salaId, a.Nome, fala, Avatar(a), ct); },
+                ct,
+                executarNaPasta: executorAgente is null ? null : async (a, etapa, instr, _, staging) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var b = Avatar(a);
+                    if (b is not null) b.Estado = etapa;
+                    try
+                    {
+                        return await executorAgente.ExecutarProjetoNaPastaAsync(a, memoriaAgentes.Perfil(a) + instr, staging, passo => Dispatcher.Invoke(() => LinhaDeRaciocinio(b, passo)), ct);
+                    }
+                    finally { if (b is not null) b.Estado = null; }
+                });
+            // A equipe conversa nos balões; no chat entra só a última fala, que é a entrega.
+            if (final is var (quemEntrega, entregaFinal)) FalarNaConversa(salaId, quemEntrega.Nome, entregaFinal, Avatar(quemEntrega));
             foreach (var (a, fala) in ultimas)
             {
                 memoriaAgentes.RegistrarInteracaoDiaria(a.Id, eu.Nome, $"Projeto em equipe: {pedido}", fala);
@@ -212,11 +228,11 @@ partial class Janela
                 DesligarPcDoAgente(a);
                 if (Avatar(a) is Boneco b) b.Estado = null;
             }
-            if (conversaAtivaCts == cts) conversaAtivaCts = null;
+            andamento.Remove(cts);
             projetoAtivo = null;
             DesenharPainelAgentes();
             if (!ct.IsCancellationRequested && motor.Sala?.Id == salaId)
-                Avisar($"{projeto.Estado}{motivo}. Abra Agentes para ver a entrega e o relatório.", 10);
+                Som.Tocar("mensagem"); Avisar($"{projeto.Estado}{motivo}. Veja em Agentes.", 10);
         }
     }
 }

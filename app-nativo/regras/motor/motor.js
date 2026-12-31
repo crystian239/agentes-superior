@@ -22,10 +22,14 @@ const profundidade = (x, y, z) => (x + y) * PROF_CASA + z * PROF_Z;
 export const profSentado = (m, x, y) => profundidade(m.x, m.y, m.z) + (x + y - m.x - m.y) * PROF_ASSENTO + PROF_PE;
 
 // Profundidade ajustada para evitar z-fighting em tapetes e melhorar sobreposição de mobis maiores.
-export function profundidadeMobi(m, info, x = m.x, y = m.y, z = m.z) {
+export function profundidadeMobi(m, info, x = m.x, y = m.y, z = m.z, chao = 0) {
     const prof = profundidade(x, y, z);
     if (!info) return prof;
-    if (info.pisa && info.altura <= .1) return prof - 30;
+    if (info.pisa && info.altura <= .1) {
+        // Rente ao chão, vale a pilha e não a casa: senão o piso da casa da frente cobre o tapete que está em cima dele.
+        const pilha = Math.max(0, z - chao);
+        return pilha <= .1001 ? -4e5 + pilha * 2e6 + (info.cat === 'rug' ? 3000 : 0) + x + y : prof - 30;
+    }
     if (!info.senta && !info.deita) {
         const [w, h] = m.dir % 4 === 2 ? [info.y, info.x] : [info.x, info.y];
         if (w > 1 || h > 1) {
@@ -566,8 +570,8 @@ export class Motor {
             const f = this.posicoes.get(m), [a, b, z, pulo] = f ? [f[0], f[1], f[2], 0] : this.#onde(m);
             if (f) voo = Math.round(f[3] * 32);
             [x, y] = noMundo(a, b, z).map(Math.round); y -= Math.round(pulo);
-            prof = profundidadeMobi(m, this.sala.info(m), a, b, z);
-            profSombra = profundidade(a, b, z) - 500;
+            prof = profundidadeMobi(m, this.sala.info(m), a, b, z, this.sala.base(Math.round(a), Math.round(b)) ?? z);
+            profSombra = prof < -1e5 ? prof : profundidade(a, b, z) - 500;
         }
         const marcado = this.marcados?.has(m);
         return camadas.map(c => ({ ...c, ...(!c.soma && !c.sombra && (marcado ? { imagem: realce(c.imagem) } : cor && { imagem: tingido(c.imagem, cor, forca) })), ...extra, alfa: c.alfa * (extra?.alfa ?? (marcado ? 1 : alfa)), x: x + c.x + dx, y: y + c.y + dy - (c.sombra ? 0 : voo), prof: (c.sombra ? profSombra : prof) + c.z * PROF_CAMADA, furado: furado && c.furado || ignoraClique && !this.marcados, movel: m }));

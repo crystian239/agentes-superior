@@ -22,7 +22,7 @@ partial class Janela
     readonly List<Pendente> fila = [];
     bool despachando;
     readonly HashSet<string> furando = [];   // agentes sendo parados para receber uma mensagem na hora: ninguém mais os chama
-    bool Preso(string id) => agentesRodando.ContainsKey(id) || emPv.Contains(id) || furando.Contains(id);
+    bool Preso(string id) => agentesRodando.ContainsKey(id) || emPv.Contains(id) || furando.Contains(id) || reservados.Contains(id);
 
     /// <summary>O que vem depois de ":forcar"; vazio para o comando sozinho e nulo se não for ele.</summary>
     internal static string? Forcada(string texto) =>
@@ -64,7 +64,7 @@ partial class Janela
     async void PulsoFila()
     {
         MostrarFilaNoQuadro();
-        if (fila.Count == 0 || motor?.Sala is not Sala sala || conversaAtivaCts is not null || projetoAtivo is not null) return;
+        if (fila.Count == 0 || motor?.Sala is not Sala sala || projetoAtivo is not null) return;
         if (ProximaDaFila(fila, sala.Id, Preso) is Pendente p) await DespacharAsync(p);
     }
 
@@ -107,7 +107,7 @@ partial class Janela
             furando.UnionWith(p.Quem.Select(a => a.Id));
             try
             {
-                if (projetoAtivo is not null) conversaAtivaCts?.Cancel();
+                if (projetoAtivo is not null) foreach (var c in andamento.ToList()) c.Cancel();
                 foreach (var a in presos) if (agentesRodando.TryGetValue(a.Id, out var cts)) cts.Cancel();
                 Avisar(presos.Count > 0 ? $"Parando {string.Join(", ", presos.Select(a => a.Nome))} para mandar sua mensagem." : "Parando o projeto para mandar sua mensagem.");
                 bool Parando() => projetoAtivo is not null || p.Quem.Any(a => agentesRodando.ContainsKey(a.Id) || emPv.Contains(a.Id));
@@ -154,7 +154,7 @@ sealed class PainelFila : DockPanel
     public readonly TabItem Aba;
     public Action<AgenteSala, string>? Mandar;
     readonly ListBox para = Paleta.Fichas("Para qual agente");
-    readonly TextBox texto = new() { Padding = new(6, 4, 6, 4), BorderThickness = new(2), MaxLength = 980, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Enter envia. Se o agente estiver ocupado, entra na fila." };
+    readonly TextBox texto = new() { Padding = new(6, 4, 6, 4), BorderThickness = new(2), MaxLength = 980, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Mensagem para o agente" };
     readonly StackPanel itens = new();
     string desenhado = "";
 
@@ -201,7 +201,7 @@ sealed class PainelFila : DockPanel
         itens.Children.Clear();
         void Frase(string t) => itens.Children.Add(new TextBlock { Text = t, Foreground = Cor("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(4, 0, 4, 8) });
         if (trabalhando.Length > 0) Frase($"Trabalhando agora: {trabalhando}");
-        if (fila.Count == 0) Frase("Nada esperando. O que você mandar para um agente ocupado aparece aqui, na ordem.");
+        if (fila.Count == 0) Frase("Nada na fila.");
         for (int i = 0; i < fila.Count; i++)
         {
             var p = fila[i];
@@ -209,7 +209,7 @@ sealed class PainelFila : DockPanel
             var sair = new Button { Content = "Tirar", Padding = new(8, 2, 8, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0) };
             sair.Click += (_, _) => tirar(p);
             SetDock(sair, Dock.Right); linha.Children.Add(sair);
-            var ja = new Button { Content = "Mandar agora", Background = Cor("#ffefac"), Padding = new(8, 2, 8, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0), ToolTip = "Para o que o agente está fazendo e manda esta mensagem" };
+            var ja = new Button { Content = "Mandar agora", Background = Cor("#ffefac"), Padding = new(8, 2, 8, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0), ToolTip = "Interrompe o agente" };
             ja.Click += (_, _) => forcar(p);
             SetDock(ja, Dock.Right); linha.Children.Add(ja);
             var corpo = new StackPanel();

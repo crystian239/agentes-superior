@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace HotelAurora;
@@ -14,31 +15,47 @@ static class Navegador
 
     public static async Task<(bool Passou, string Log)> TestarAsync(string pasta, string pagina, CancellationToken ct)
     {
-        var inicio = new ProcessStartInfo("node")
+        var (ok, log) = await RodarAsync(["navegador.mjs", pasta, pagina], "", 50, ct);
+        return (ok, $"Playwright em {pagina}:\n{log}");
+    }
+
+    /// <summary>Fotografa a réplica da sala servida pelo hotel, mesmo com outra sala aberta no app.</summary>
+    public static Task<(bool Passou, string Log)> EspelhoAsync(string endereco, string? token, string sala, string destino, CancellationToken ct) =>
+        RodarAsync(["app-nativo/regras/espelho.mjs"], JsonSerializer.Serialize(new { url = $"{endereco}/espelho?sala={Uri.EscapeDataString(sala)}", token = token ?? "", destino }), 45, ct);
+
+    static readonly SemaphoreSlim Vez = new(1);   // um Edge por vez, mesmo com vários agentes trabalhando
+
+    static async Task<(bool Passou, string Log)> RodarAsync(string[] args, string entrada, int segundos, CancellationToken ct)
+    {
+        var inicio = new ProcessStartInfo("node", args)
         {
             WorkingDirectory = Servidor.Pasta() ?? throw new DirectoryNotFoundException("Pasta do hotel indisponível."),
-            ArgumentList = { "navegador.mjs", pasta, pagina },
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = new System.Text.UTF8Encoding(false),
             StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8
         };
+        await Vez.WaitAsync(ct);
         using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limite.CancelAfter(TimeSpan.FromSeconds(50));
+        limite.CancelAfter(TimeSpan.FromSeconds(segundos));
         try
         {
             using var p = Process.Start(inicio)!;
             var saida = p.StandardOutput.ReadToEndAsync();
             var erros = p.StandardError.ReadToEndAsync();
+            try { await p.StandardInput.WriteAsync(entrada); p.StandardInput.Close(); }
+            catch (IOException) { }   // o processo já saiu; o motivo vem na saída dele
             try { await p.WaitForExitAsync(limite.Token); }
             catch (OperationCanceledException)
             {
                 if (!p.HasExited) p.Kill(entireProcessTree: true);
                 ct.ThrowIfCancellationRequested();
-                return (false, "Playwright excedeu 50 segundos.");
+                return (false, $"Playwright excedeu {segundos} segundos.");
             }
             string log = (await saida + await erros).Trim();
-            return (p.ExitCode == 0, $"Playwright em {pagina}:\n{(log.Length > 6000 ? log[^6000..] : log)}");
+            return (p.ExitCode == 0, log.Length > 6000 ? log[^6000..] : log);
         }
         catch (System.ComponentModel.Win32Exception e) { return (false, "Não consegui iniciar o teste: " + e.Message); }
+        finally { Vez.Release(); }
     }
 
     public static readonly Regex Pedido = new(@"(?im)^\s*\[NAVEGADOR:\s*([^\]\r\n]+)\]\s*$");

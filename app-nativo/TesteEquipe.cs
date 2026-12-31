@@ -16,6 +16,26 @@ static class TesteEquipe
                 Console.WriteLine("ok: " + nome);
             }
             var mem = new MemoriaAgente(temp.FullName);
+            using (var falso = new System.Net.HttpListener())
+            {
+                int porta; using (var livre = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)) { livre.Start(); porta = ((System.Net.IPEndPoint)livre.LocalEndpoint).Port; }
+                falso.Prefixes.Add($"http://127.0.0.1:{porta}/"); falso.Start();
+                _ = Task.Run(async () =>
+                {
+                    while (falso.IsListening)
+                    {
+                        System.Net.HttpListenerContext c;
+                        try { c = await falso.GetContextAsync(); } catch (Exception) { return; }
+                        c.Response.ContentType = "text/html; charset=utf-8";
+                        c.Response.Close("<main><p>vazio</p></main><script>document.body.dataset.pronto=localStorage.aurora_token==='sessão'&&location.search==='?sala=a%26b'?'sim':'erro'</script>"u8.ToArray(), true);
+                    }
+                });
+                string foto = Path.Combine(temp.FullName, "quarto é.png");
+                var (tirou, log) = await Navegador.EspelhoAsync($"http://127.0.0.1:{porta}", "sessão", "a&b", foto, default);
+                Exigir(tirou && File.Exists(foto), "a foto da réplica chega ao agente " + log);
+                File.Delete(foto);
+                Exigir(!(await Navegador.EspelhoAsync($"http://127.0.0.1:{porta}", null, "a&b", foto, default)).Passou && !File.Exists(foto), "réplica com erro não vira foto");
+            }
             var site = temp.CreateSubdirectory("kanban");
             string html = Path.Combine(site.FullName, "index.html");
             File.WriteAllText(Path.Combine(site.FullName, "navegador.json"), """[["clicar","button"],["texto","button","Feito"],["recarregar"],["texto","button","Feito"]]""");

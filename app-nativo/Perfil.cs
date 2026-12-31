@@ -89,7 +89,7 @@ public partial class Janela
         else if (agente) AcoesDoAgente(b.Sessao!);
         else if (b.Sessao is not null && !b.Sessao.StartsWith(PrefixoWired, StringComparison.Ordinal)) AcoesDaPessoa(b.Nome);
         AcoesBalao.Visibility = balaoRecolhido ? Visibility.Collapsed : Visibility.Visible;
-        RecolherBalao.Content = balaoRecolhido ? "▲" : "▼";
+        RecolherBalao.Content = Icone.Novo(balaoRecolhido ? "Cima" : "Baixo", 9, Brushes.White);
         AutomationProperties.SetName(RecolherBalao, balaoRecolhido ? "Mostrar ações" : "Recolher ações");
         BalaoBoneco.Visibility = balaoAberto ? Visibility.Visible : Visibility.Collapsed;
         PosicionarBalao();
@@ -114,8 +114,8 @@ public partial class Janela
             foreach (var g in new[] { eu.Dormindo ? "Acordar" : "Dormir", "Beijo", "Rir", "Curtir", "Pular" }) LinhaBalao(g, () => Agir(g));
         else
         {
-            LinhaBalao("Dançar ▸", () => AbrirPagina("Dançar"), fecha: false);
-            LinhaBalao("Expressões ▸", () => AbrirPagina("Expressões"), fecha: false);
+            LinhaBalao("Dançar", () => AbrirPagina("Dançar"), fecha: false, icone: "Direita");
+            LinhaBalao("Expressões", () => AbrirPagina("Expressões"), fecha: false, icone: "Direita");
             LinhaBalao("Visual", AbrirVisual);
             if (eu.Item > 0) LinhaBalao("Largar item", () => { eu.Item = 0; rede.EnviarBoneco(eu); });
             foreach (var g in new[] { "Acenar", eu.NoChao || eu.Base != "std" ? "Levantar" : "Sentar" }) LinhaBalao(g, () => Agir(g));
@@ -123,7 +123,7 @@ public partial class Janela
             LinhaBalao("Centralizar", () => { if (!cameraTravada) motor.Centralizar(eu); });
             return;
         }
-        LinhaBalao("◂ Voltar", () => AbrirPagina(""), fecha: false);
+        LinhaBalao("Voltar", () => AbrirPagina(""), fecha: false, icone: "Esquerda");
     }
 
     void AbrirPagina(string pagina) { paginaBalao = pagina; DesenharPerfil(); }
@@ -146,13 +146,14 @@ public partial class Janela
         else if (enviados.Any(p => MesmoNome(p, nome))) LinhaBalao("Pedido enviado", null);
         else LinhaBalao("Adicionar amigo", () => _ = Amizade("pedir", nome, $"Pedido enviado para {nome}."));
         LinhaBalao("Sussurrar", () => NoChat($":sussurrar {nome} "));
-        if (dono) LinhaBalao("Moderar ▸", () => AbrirPagina("Moderar"), fecha: false);
+        if (dono) LinhaBalao("Moderar", () => AbrirPagina("Moderar"), fecha: false, icone: "Direita");
     }
 
     // Uma linha do balão; escolhida a ação, o balão some e o cartão fica.
-    void LinhaBalao(string texto, Action? faz, bool fecha = true)
+    void LinhaBalao(string texto, Action? faz, bool fecha = true, string? icone = null)
     {
-        var botao = new Button { Content = texto, Style = (Style)FindResource("LinhaBalao"), IsEnabled = faz is not null };
+        var botao = new Button { Content = icone is null ? texto : Icone.Com(icone, texto, 9, Brushes.White), Style = (Style)FindResource("LinhaBalao"), IsEnabled = faz is not null };
+        AutomationProperties.SetName(botao, texto);
         botao.Click += (_, _) =>
         {
             if (fecha) { balaoAberto = false; BalaoBoneco.Visibility = Visibility.Collapsed; }

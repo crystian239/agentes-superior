@@ -11,11 +11,11 @@ import { BONUS_HC_DIARIO, comprarItem, precoDe, resgatarCredito, tetoPrecoMercad
 import { abrirBanco } from './banco.mjs';
 import { criarMuse } from './muse.mjs';
 import { criarAgente, nomeDoAgente } from './agentes.mjs';
-import { Recusa, construir, ehCor, lerPlanta, recusar, trocarPlanta, vazio } from './construir.mjs';
+import { PASSO, Recusa, construir, demora, ehCor, lerPlanta, recusar, trocarPlanta, vazio } from './construir.mjs';
 import { acharPar } from './app-nativo/regras/motor/teleporte.js';
 import { arrumarCatalogo } from './app-nativo/regras/motor/loja.js';
 import { lerNitro } from './app-nativo/regras/motor/nitro.js';
-import { criarPonte } from './ponte.mjs';
+import { criarPonte, lerAgentes } from './ponte.mjs';
 
 let db = abrirBanco(':memory:');
 export function definirBanco(novo) {
@@ -31,6 +31,7 @@ export function definirBanco(novo) {
 
 const RAIZ = import.meta.dirname;
 const PUBLICO = path.join(RAIZ, 'docs');
+const REGRAS = path.join(RAIZ, 'app-nativo', 'regras');   // vai no instalador; docs não
 const CACHE = path.join(RAIZ, 'cache');
 const DADOS = path.join(CACHE, 'dados');
 const API = 'https://www.habboassets.com/api/v2';
@@ -284,7 +285,7 @@ async function baixarTudo() {
 
 // ---------- HTTP
 
-const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.nitro': 'application/octet-stream' };
+const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.mp3': 'audio/mpeg', '.nitro': 'application/octet-stream' };
 
 // Cada aba recebe uma chave privada para enviar e um identificador público para receber sussurros.
 const conexoes = new Map();
@@ -345,7 +346,14 @@ function flood(c, texto) {
 
 // Quem está no site entra na sala como conexão sem conta (ponte.mjs): dá para ver e conversar, e nada mais.
 let ponte = null;
-export const ligarPonte = (env, opcoes) => { ponte = criarPonte(env, { conexoes, presentes, enviar, atualizarLista, falaValida, flood }, opcoes); };
+export const ligarPonte = (env, opcoes) => {
+    const pasta = opcoes?.pastaAgentes ?? path.join(CACHE, 'agentes'), fora = path.join(pasta, 'fora.json');
+    const agentesFora = {
+        ler() { try { return JSON.parse(fs.readFileSync(fora, 'utf8')); } catch { return []; } },
+        gravar(x) { try { fs.mkdirSync(pasta, { recursive: true }); fs.writeFileSync(fora, JSON.stringify(x)); } catch (e) { console.warn(`Agentes dos outros: ${e.message}`); } },
+    };
+    ponte = criarPonte(env, { conexoes, presentes, enviar, atualizarLista, falaValida, flood, agentesFora, agentesDaSala: sala => lerAgentes(pasta, sala) }, opcoes);
+};
 const SO_CONVERSA = { erro: 'Essa pessoa está no site: por enquanto só dá para falar ou gritar na sala.' };
 const doSite = (...quem) => [...conexoes.values()].some(c => c.remoto && quem.some(q => q === c.id || normalizarNome(q) === normalizarNome(c.nome)));
 
@@ -451,7 +459,7 @@ export async function agente(req, res) {
     }
     a.ocupado = true;
     const todos = dados => { if (agentes.get(lugarDele) === a) for (const p of presentes(sala)) enviar(p, dados); };
-    const falar = t => todos({ modo: 'falar', texto: t, de: a.id, nome: a.nome });
+    const falar = (t, fim) => todos({ modo: 'falar', texto: t, de: a.id, nome: a.nome, fim });
     const mexer = extra => { const { destino, gesto, ...fica } = extra; Object.assign(a.avatar, fica); todos({ avatar: { id: a.id, ...extra } }); };
     todos({ modo: 'falar', texto: `${nome}, ${texto}`, de: c.id, nome: c.nome });
     const lugar = corpo.lugar;
@@ -467,7 +475,7 @@ export async function agente(req, res) {
             ultimo = Date.now();
             falar(recortar(passo.texto.split('\n').at(-1), 120));
         });
-        falar(recortar(resposta, 4000));
+        falar(recortar(resposta, 4000), true);
         mexer({ gesto: 'Acenar' });
     } catch (e) {
         falar(`Não consegui: ${e.message}`);
@@ -677,6 +685,62 @@ export async function mensagens(req, res) {
         p.recadosNovos = { ...p.recadosNovos, [k]: (p.recadosNovos?.[k] ?? 0) + 1 };
     });
     return jsonResp(res, 200, { entregue: enviarPara(alvo, { dm }), dm });
+}
+
+const encontros = new Map();
+export async function times(req, res) {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
+    if (!['GET','POST'].includes(req.method)) return jsonResp(res, 405);
+    const eu = contaOu401(req, res);
+    if (!eu) return;
+    const corpo = req.method === 'POST' ? await lerJson(req, res, 12000) : {};
+    if (!corpo) return;
+    const erro = erro => jsonResp(res, 409, { erro });
+    const agora = Date.now();
+    for (const [id,t] of encontros) if (t.ate <= agora) encontros.delete(id);
+    let t = encontros.get(eu.id);
+    const disponivel = id => !encontros.has(id) || encontros.get(id).fim;
+    const amigos = (a,b) => {
+        const p = db.perfilDe(a), q = db.perfilDe(b);
+        return p && q && temNome(p.amigos,q.nome) && temNome(q.amigos,p.nome) &&
+            !estaBloqueado(p.bloqueados,q.nome) && !estaBloqueado(q.bloqueados,p.nome);
+    };
+    const { acao, nomes, pauta } = corpo;
+    const valido = (s,n) => typeof s === 'string' && s.trim() && s.length <= n;
+    if (['convidar','aceitar'].includes(acao) && !(Array.isArray(nomes) && nomes.length && nomes.length <= 6 && nomes.every(n=>valido(n,60))))
+        return erro('Escolha de uma a seis IAs.');
+    if (acao === 'convidar') {
+        const alvo = typeof corpo.para === 'string' && idPeloNome(corpo.para);
+        if (!alvo || alvo === eu.id || !amigos(eu.id,alvo)) return erro('Escolha um amigo confirmado.');
+        if (!valido(pauta,1000)) return erro('Escreva um objetivo de até 1000 caracteres.');
+        if (!disponivel(eu.id) || !disponivel(alvo)) return erro('Já existe um convite ou uma sessão em andamento.');
+        t = { id:crypto.randomUUID(), contas:[eu.id,alvo], pauta, equipes:[nomes], falas:[], ordem:[], ate:agora+180000 };
+        for (const id of t.contas) encontros.set(id,t);
+        enviarPara(alvo,{ conviteIA:true });
+    } else if (req.method === 'POST' && (!t || corpo.id !== t.id || t.fim)) return erro('Sessão encerrada.');
+    if (!t) return jsonResp(res,200,{});
+    const lado = t.contas.indexOf(eu.id), outro = t.contas[1-lado];
+    function fechar(motivo) { t.fim = motivo; t.ate = agora+300000; }
+    if (!t.fim && !amigos(...t.contas)) fechar('Amizade indisponível');
+    if (!t.fim && acao === 'sair') fechar(t.ordem.length ? 'Interrompida' : lado ? 'Convite recusado' : 'Convite cancelado');
+    if (!t.fim && acao === 'aceitar') {
+        if (!lado || t.ordem.length) return erro('Convite indisponível.');
+        t.equipes.push(nomes);
+        for (let i=0; i<Math.max(...t.equipes.map(e=>e.length)); i++)
+            for (const [l,e] of t.equipes.entries()) if (i<e.length) t.ordem.push([l,i]);
+        t.ordem.push([0,0]);
+        t.ate = agora+300000;
+    }
+    if (!t.fim && acao === 'falar') {
+        const vez = t.ordem[t.falas.length];
+        if (!vez || vez[0] !== lado || corpo.turno !== t.falas.length || !valido(corpo.texto,2000)) return erro('Resposta fora de turno ou inválida.');
+        t.falas.push({ nome:t.equipes[lado][vez[1]], texto:corpo.texto, lado });
+        t.ate = agora+300000;
+        if (t.falas.length === t.ordem.length) fechar('Concluída');
+    }
+    const vez = t.ordem[t.falas.length];
+    return jsonResp(res,200,{ id:t.id, amigo:db.perfilDe(outro)?.nome, lado, pauta:t.pauta, equipes:t.equipes,
+        falas:t.falas, fim:t.fim, indice:!t.fim && vez?.[0] === lado ? vez[1] : -1, total:t.ordem.length });
 }
 
 export async function amizade(req, res) {
@@ -1087,6 +1151,15 @@ export async function salasRede(req, res) {
 // Os agentes de IA do app nativo constroem por aqui, com a conta de quem os cadastrou e só nos quartos dela.
 export let obra = { get catalogo() { return catalogo; }, desenho: desenhoDe };
 export const definirObra = nova => { obra = nova; };
+// Uma ação por vez, no tempo de andar até o lugar, mexer e, se for o caso, arrastar o móvel. Quem pede antes espera aqui.
+const vezes = new Map();   // conta, sala e agente -> { livre: quando termina a última ação, em: onde ela terminou }
+function esperarVez(quem, ir, destino) {
+    const agora = Date.now(), ritmo = obra.ritmo ?? 1, antes = vezes.get(quem);
+    const comeca = Math.max(agora, antes ? antes.livre + demora(antes.em, ir) * ritmo : 0);
+    for (const [q, v] of vezes) if (v.livre < agora - 60_000) vezes.delete(q);
+    vezes.set(quem, { em: destino, livre: comeca + Math.max(2 * PASSO, demora(ir, destino)) * ritmo });
+    return new Promise(ok => setTimeout(ok, comeca - agora));
+}
 export async function construcao(req, res) {
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return jsonResp(res, 403);
     if (req.method !== 'POST') return jsonResp(res, 405);
@@ -1094,11 +1167,11 @@ export async function construcao(req, res) {
     if (!dela) return;
     const corpo = await lerJson(req, res, 500_000);
     if (!corpo) return;
-    const { sala, resposta, aosPoucos, obra: andamento, agente } = corpo;
+    const { sala, resposta, obra: andamento, agente } = corpo;
     if (agente != null && (typeof agente !== 'string' || !/^[a-zA-Z0-9_-]{1,23}$/.test(agente))) return jsonResp(res, 400);
     if (typeof sala !== 'string' || resposta != null && typeof resposta !== 'string' || andamento && ![andamento.acoes, andamento.linhas, andamento.apelidos].every(Array.isArray)) return jsonResp(res, 400);
     const ocupada = (x, y) => presentes(sala).some(c => c.avatar?.x === x && c.avatar?.y === y);
-    const { eventos = [], reforma, inventario, ...r } = await construir({ db, catalogo: obra.catalogo, desenho: obra.desenho, ocupada }, dela, sala, resposta, { aosPoucos, obra: andamento, agente });
+    const { eventos = [], reforma, inventario, ...r } = await construir({ db, catalogo: obra.catalogo, desenho: obra.desenho, ocupada }, dela, sala, resposta, { obra: andamento, agente, vez: (ir, destino) => esperarVez(`${dela.id}:${sala}:${agente ?? ''}`, ir, destino) });
     if (reforma || eventos.length) {
         const { senha, ...semSenha } = db.obterSala(sala).dados, { id, nome, desc, planta, piso, parede, moveis } = semSenha;
         for (const salaEvento of reforma ? [{ op: 'atualizada', reforma: true, sala: semSenha }] : eventos) for (const c of presentes(sala)) enviar(c, { salaEvento });
@@ -1117,6 +1190,15 @@ export async function presenca(req, res) {
     if (corpo.tipo === 'wired') {
         const destinoSala = corpo.salaDestino || c.sala;
         for (const outro of presentes(destinoSala)) if (outro !== c) enviar(outro, { wiredSync: { deId: c.id, sala: c.sala, evento: corpo.evento } });
+        return jsonResp(res, 204);
+    }
+    // Só o .exe aberto neste PC fala pelos agentes daqui: com HOST aberto, a rede também chega a esta rota.
+    // shortcut: atrás de um túnel todos parecem locais; se o servidor for exposto assim, exigir a conta do dono.
+    if (['agentes', 'agente-fala'].includes(corpo.tipo) && !/^(::1$|(::ffff:)?127\.)/.test(req.socket?.remoteAddress ?? '')) return jsonResp(res, 403);
+    if (corpo.tipo === 'agentes') { if (Array.isArray(corpo.lista)) ponte?.agentes(c, corpo.lista.slice(0, 30)); return jsonResp(res, 204); }
+    if (corpo.tipo === 'agente-fala') {
+        const texto = String(corpo.texto ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (falaValida(texto)) ponte?.agenteFalou(c, corpo.agente, texto);
         return jsonResp(res, 204);
     }
     const av = c.avatar ??= {};
@@ -1256,6 +1338,7 @@ export async function atender(req, res) {
         if (caminho === '/moderacao') return await moderacao(req, res);
         if (caminho === '/mensagens') return await mensagens(req, res);
         if (caminho === '/amizade') return await amizade(req, res);
+        if (caminho === '/times') return await times(req, res);
         if (caminho === '/economia') return await economia(req, res);
         if (caminho === '/eventos') return await eventosSala(req, res);
         if (caminho === '/conta') return await conta(req, res);
@@ -1267,8 +1350,9 @@ export async function atender(req, res) {
         if (caminho.startsWith('/assets/')) arquivo = await obter(caminho.slice(8));
         else if (/^\/dados\/(moveis|figura|dancas|efeitos)\.json$/.test(caminho)) arquivo = path.join(DADOS, path.basename(caminho));
         else {
-            arquivo = path.join(PUBLICO, caminho === '/' ? 'index.html' : caminho);
-            if (!arquivo.startsWith(PUBLICO + path.sep)) throw Object.assign(new Error('Fora da pasta'), { status: 404 });
+            const espelho = /^\/espelho(?:\/|$)/.test(caminho), pasta = espelho ? REGRAS : PUBLICO;
+            arquivo = path.join(pasta, espelho ? caminho.slice(9) || 'espelho.html' : caminho === '/' ? 'index.html' : caminho);
+            if (!arquivo.startsWith(pasta + path.sep)) throw Object.assign(new Error('Fora da pasta'), { status: 404 });
         }
         let dados = await fs.promises.readFile(arquivo);
         // A ponte estática substitui fetch e EventSource. No Node valem as rotas autenticadas do hotel.

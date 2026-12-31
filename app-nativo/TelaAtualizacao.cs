@@ -48,7 +48,7 @@ sealed class TelaAtualizacao : Window
         });
         cabecalho.Children.Add(new TextBlock
         {
-            Text = $"Atual: {versaoAtual}  →  Disponível: {release.Tag}",
+            Text = $"Da {versaoAtual} para a {release.Tag}",
             Margin = new(0, 4, 0, 0),
             Opacity = 0.85,
         });

@@ -10,7 +10,7 @@ sealed class Boneco(string nome, string figura, (int X, int Y) casa, int dir = 2
     public double X = casa.X, Y = casa.Y, Z, T, Andou, Aceno, Fala, Bebendo, Restante, RostoAte;
     public int Dir = dir, Danca, Item;
     public string? AcaoPendente, Recado;   // Recado: o que o agente está fazendo, mostrado no lugar do Estado
-    public bool NoChao, Dormindo;
+    public bool NoChao, Dormindo, Solto;   // Solto: agente de outra pessoa que está fora; passeia sozinho
     public List<(int X, int Y)> Caminho = [];
     public (double X, double Y, double Z)? De;
     public (double X, double Y, double Z) Para;
@@ -175,6 +175,9 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         int mx = wx - fundoX, my = wy - fundoY;
         return mx >= 0 && my >= 0 && mx < fundo.W && my < fundo.H ? mascaraParede[my * fundo.W + mx] : (byte)0;
     }
+
+    /// <summary>O que PintarSala deixou pronto, e onde fica no mundo.</summary>
+    public (Imagem Imagem, int X, int Y) Pronta => (fundo, fundoX, fundoY);
 
     // Piso e paredes só mudam com a sala, então ficam prontos em uma imagem.
     public void PintarSala()
@@ -401,10 +404,15 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     // Tapetes ficam um pouco para trás e móveis grandes um pouco para a frente, para não brigarem com os vizinhos.
     double ProfMovel(Movel m, double x, double y, double z) => ProfMovel(Sala!.Info(m), x, y, z);
 
-    static double ProfMovel(Mobilia i, double x, double y, double z)
+    static double ProfMovel(Mobilia i, double x, double y, double z, double chao = 0)
     {
         double prof = Profundidade(x, y, z);
-        if (i.Pisa && i.Altura <= .1) return prof - 30;
+        if (Rente(i))
+        {
+            // Rente ao chão, vale a pilha e não a casa: senão o piso da casa da frente cobre o tapete que está em cima dele.
+            double pilha = Math.Max(0, z - chao);
+            return pilha <= .1001 ? -4e5 + pilha * 2e6 + (i.Cat == "rug" ? 3000 : 0) + x + y : prof - 30;
+        }
         if (i.Senta || i.Deita || i.X <= 1 && i.Y <= 1) return prof;
         double extra = (i.X + i.Y - 2) * .5 * ProfCasa;
         return prof + (i.Empilha ? Math.Min(extra, Math.Max(0, i.Altura * ProfZ - 40)) : extra);
@@ -414,13 +422,15 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
     /// Móveis largos fatiados em camadas Nitro (ex.: noticeboard 3x1 com z = -1, 200, 1900) já vêm
     /// ordenados casa a casa: somar o viés extra de ProfMovel empurrava a frente sobre quem fica na frente.
     /// </summary>
-    internal static double ProfundidadeCamadaMovel(Mobilia i, double x, double y, double z, double camadaZ, bool fatiado)
+    internal static double ProfundidadeCamadaMovel(Mobilia i, double x, double y, double z, double camadaZ, bool fatiado, double chao = 0)
     {
-        double baseProf = !i.Senta && !i.Deita && (i.X > 1 || i.Y > 1) && fatiado
+        double baseProf = !Rente(i) && !i.Senta && !i.Deita && (i.X > 1 || i.Y > 1) && fatiado
             ? Profundidade(x, y, z)
-            : ProfMovel(i, x, y, z);
+            : ProfMovel(i, x, y, z, chao);
         return baseProf + camadaZ * ProfCamada;
     }
+
+    static bool Rente(Mobilia i) => i.Pisa && i.Altura <= .1;
 
     /// <summary>O pulinho do giro: mostra o lado antigo até a metade e depois o novo.</summary>
     public static (int Dir, int X, int Y) QuadroGiro(int dir, int anterior, double segundos)
@@ -444,7 +454,7 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         // Se todas as camadas ignoram o mouse, o móvel ainda precisa poder ser clicado.
         bool furado = !camadas.All(c => c.Furado);
         bool fatiado = camadas.Any(c => !c.Sombra && c.Z >= 500);
-        int x, y; double prof, profSombra, baseX = 0, baseY = 0, baseZ = 0; Mobilia? infoMovel = null;
+        int x, y; double prof, profSombra, baseX = 0, baseY = 0, baseZ = 0, chao = 0; Mobilia? infoMovel = null;
         if (m.Lado is not null)
         {
             // Itens de parede são guardados pelo centro do desenho.
@@ -456,7 +466,8 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
         {
             (baseX, baseY, baseZ) = Onde(m, m.X, m.Y, m.Z); var (mx, my) = NoMundo(baseX, baseY, baseZ);
             infoMovel = Sala!.Info(m);
-            x = R(mx); y = R(my); prof = ProfMovel(infoMovel, baseX, baseY, baseZ); profSombra = Profundidade(baseX, baseY, baseZ) - 500;
+            chao = Sala.Base(R(baseX), R(baseY)) ?? baseZ;
+            x = R(mx); y = R(my); prof = ProfMovel(infoMovel, baseX, baseY, baseZ, chao); profSombra = prof < -1e5 ? prof : Profundidade(baseX, baseY, baseZ) - 500;
         }
         int voo = rolando.TryGetValue(m, out var bola) ? R(bola.Altura * 32) : 0;
         bool marcado = Marcados?.Contains(m) == true, pintado = marcado || m.Tinta is not null; uint alfa = fantasma ?? (marcado ? 255 : m.Alfa);
@@ -465,7 +476,7 @@ sealed partial class Motor(Figurino figurino, Func<string, Task<byte[]>> baixar)
             double pCamada = c.Sombra
                 ? profSombra + c.Z * ProfCamada
                 : infoMovel is not null
-                    ? ProfundidadeCamadaMovel(infoMovel, baseX, baseY, baseZ, c.Z, fatiado)
+                    ? ProfundidadeCamadaMovel(infoMovel, baseX, baseY, baseZ, c.Z, fatiado, chao)
                     : prof + c.Z * ProfCamada;
             lista.Add(new(pintado && !c.Soma && !c.Sombra ? Pintada(c.Imagem, marcado ? null : m.Tinta, m.Forca) : c.Imagem, x + c.X + dx, y + c.Y + dy - (c.Sombra ? 0 : voo), pCamada, c.Alfa * alfa / 255, c.Soma,
                 fantasma is not null || c.Sombra || furado && c.Furado || m.Atravessa && Marcados is null, m, null, c.Tag));

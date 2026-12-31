@@ -1,3 +1,5 @@
+using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -62,14 +64,24 @@ partial class Janela
         var locais = LocaisDeReuniao(sala);
         locais.Add(Lugar(sala, "Onde eu estou", [eu.Casa], []));
 
-        var assunto = new TextBox { TextWrapping = TextWrapping.Wrap, MinHeight = 80, MaxLength = 980, Padding = new(6), BorderBrush = CorHex("#14232a"), BorderThickness = new(2), Margin = new(0, 6, 0, 10) };
+        var arquivo = Path.Combine(memoriaAgentes.Raiz, $"times-{Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(sala.Id))}.json");
+        Dictionary<string, string[]> times;
+        try { times = File.Exists(arquivo) ? JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(arquivo)) ?? [] : []; }
+        catch (Exception e) { Avisar(e.Message); return; }
+        var nome = new ComboBox { IsEditable = true, Width = 180, ItemsSource = times.Keys.ToArray() };
+        var salvar = new Button { Content = "Salvar time" };
+        var excluir = new Button { Content = "Excluir" };
+        var assunto = new TextBox { TextWrapping = TextWrapping.Wrap, Height = 90, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxLength = 6000, Padding = new(6), BorderBrush = CorHex("#14232a"), BorderThickness = new(2), Margin = new(0, 6, 0, 10) };
         var onde = Paleta.Fichas("Local da reunião");
         foreach (var l in locais) onde.Items.Add(new ListBoxItem { Tag = l, Content = l.Nome });
         onde.SelectedIndex = 0; onde.MaxHeight = 110; onde.Margin = new(0, 6, 0, 10);
         var quem = agentes.Select(a => new CheckBox { Content = a.Nome, IsChecked = true, Tag = a, Margin = new(0, 4, 12, 0) }).ToList();
         var presentes = new WrapPanel { Margin = new(0, 0, 0, 10) };
         foreach (var c in quem) presentes.Children.Add(c);
-        var ok = new Button { Content = "Convocar", IsDefault = true, Background = CorHex("#b4e48b") };
+        var ok = new Button { Content = "Gerar proposta", Background = CorHex("#b4e48b") };
+        var online = new Button { Content = "Convidar ou responder ao vivo", Background = CorHex("#b4e48b") };
+        assunto.TextChanged += (_, _) => ok.Content = Recebido() ? "Aprovar e responder" : "Gerar proposta";
+        bool Recebido() => assunto.Text.Trim().StartsWith("Convite IA · ") || assunto.Text.Trim().StartsWith("Resposta IA · ");
         var cancelar = new Button { Content = "Cancelar", IsCancel = true, Margin = new(0, 0, 8, 0) };
         var janela = new Window
         {
@@ -80,29 +92,70 @@ partial class Janela
                 Margin = new(16),
                 Children =
                 {
-                    new Label { Content = "Sobre o que vão debater?", Target = assunto, Padding = new(0) }, assunto,
+                    new Label { Content = "Nome do time ou time salvo", Target = nome },
+                    new WrapPanel { Children = { nome, salvar, excluir } },
+                    new Label { Content = "Objetivo ou convite recebido", Target = assunto }, assunto,
                     new TextBlock { Text = "Onde" }, onde,
                     new TextBlock { Text = "Quem participa" }, presentes,
-                    new TextBlock { Text = "Usa a cota dos agentes. Cada um fala duas vezes e um fecha a reunião.", FontSize = 11, Foreground = CorHex("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) },
+                    online,
+                    new TextBlock { Text = "Usa a cota dos agentes.", FontSize = 11, Foreground = CorHex("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) },
                     new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancelar, ok } },
                 },
             },
         };
         List<AgenteSala> Marcados() => [.. quem.Where(c => c.IsChecked == true).Select(c => (AgenteSala)c.Tag)];
+        online.Click += (_, _) => TimeOnline(janela, Marcados(), assunto.Text.Trim());
+        nome.SelectionChanged += (_, _) =>
+        {
+            if (nome.SelectedItem is string t && times.TryGetValue(t, out var ids))
+                foreach (var c in quem) c.IsChecked = ids.Contains(((AgenteSala)c.Tag).Id);
+        };
+        void Gravar(bool remover)
+        {
+            string t = nome.Text.Trim();
+            if (t.Length is 0 or > 45 || (!remover && Marcados().Count == 0)) { Dialogo.Show(janela, "Informe um nome de até 45 caracteres e escolha as IAs.", "Times"); return; }
+            var novos = new Dictionary<string, string[]>(times);
+            if (remover) novos.Remove(t);
+            else novos[t] = Marcados().Select(a => a.Id).ToArray();
+            try
+            {
+                File.WriteAllText(arquivo + ".tmp", JsonSerializer.Serialize(novos));
+                File.Move(arquivo + ".tmp", arquivo, true);
+                times = novos;
+                nome.ItemsSource = times.Keys.ToArray();
+                nome.Text = remover ? "" : t;
+            }
+            catch (Exception e) { Dialogo.Show(janela, e.Message, "Times"); }
+        }
+        salvar.Click += (_, _) => Gravar(false);
+        excluir.Click += (_, _) => Gravar(true);
         ok.Click += (_, _) =>
         {
             if (assunto.Text.Trim().Length == 0) { assunto.Focus(); return; }
-            if (Marcados().Count < 2) { Dialogo.Show(janela, "Escolha pelo menos dois agentes.", "Reunião"); return; }
+            if (Marcados().Count == 0) { Dialogo.Show(janela, "Escolha pelo menos uma IA.", "Reunião"); return; }
+            if (Recebido() && Dialogo.Show(janela, "Aprovar esta rodada com as IAs marcadas? A pauta e as falas aparecem na conversa da sala.", "Times", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
             janela.DialogResult = true;
         };
         janela.Loaded += (_, _) => assunto.Focus();
         if (janela.ShowDialog() != true || motor.Sala?.Id != sala.Id || (onde.SelectedItem as ListBoxItem)?.Tag is not LocalReuniao local) return;
-        _ = ReuniaoAsync(sala, System.Text.RegularExpressions.Regex.Replace(assunto.Text, @"\s+", " ").Trim(), local, Marcados());
+        var pauta = assunto.Text.Trim().ReplaceLineEndings("\n");
+        var membros = Marcados();
+        var titulo = (Recebido() ? "Resposta IA" : "Convite IA") + $" · {nome.Text.Trim()} ({string.Join(", ", membros.Select(a => a.Nome))})";
+        _ = ReuniaoAsync(sala, System.Text.RegularExpressions.Regex.Replace(pauta, @"\s+", " "), local, membros, concluir: fala =>
+        {
+            var objetivo = pauta.Split("\nProposta:")[0];
+            var texto = $"{titulo}\n{objetivo[..Math.Min(2500, objetivo.Length)]}\nProposta: {fala[..Math.Min(2500, fala.Length)]}";
+            var caixa = new TextBox { Text = texto, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            caixa.SelectAll();
+            var resposta = new Window { Owner = this, Title = "Revise e copie com Ctrl+C para enviar ao amigo", Width = 510, Height = 310, Content = caixa, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            resposta.Loaded += (_, _) => caixa.Focus();
+            resposta.Show();
+        });
     }
 
     // Com tarefas > 0 foi a própria equipe que convocou (Liberdade): a conclusão vira até tantas tarefas no quadro.
     // Devolve quantas criou.
-    async Task<int> ReuniaoAsync(Sala sala, string assunto, LocalReuniao? local, List<AgenteSala> equipe, int tarefas = 0)
+    async Task<int> ReuniaoAsync(Sala sala, string assunto, LocalReuniao? local, List<AgenteSala> equipe, int tarefas = 0, Action<string>? concluir = null)
     {
         if (memoriaAgentes is null || executorAgente is null) return 0;
         if (OcupadoComAgentes || decisaoAtiva is not null) { Avisar("Aguarde a tarefa atual ou use :parar."); return 0; }
@@ -112,7 +165,7 @@ partial class Janela
         equipe = [.. equipe.OrderByDescending(memoriaAgentes.EhGerente)];   // quem coordena abre e fecha
 
         using var cts = new CancellationTokenSource();
-        conversaAtivaCts = cts;
+        andamento.Add(cts);
         foreach (var a in equipe) agentesRodando[a.Id] = cts;
         Boneco? Avatar(AgenteSala a) => motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + a.Id);
         var ata = new List<string>();
@@ -122,7 +175,7 @@ partial class Janela
             if (tarefas == 0) Alternar(null);
             DesenharPainelAgentes();
             if (tarefas == 0) FalarNaConversa(sala.Id, eu.Nome, $"Reunião: {assunto}", eu, meu: true);
-            else FalarNaConversa(sala.Id, equipe[0].Nome, "Pessoal, reunião: vamos ver o que fazer aqui.", Avatar(equipe[0]));
+            else await FalarEntreAgentesAsync(sala.Id, equipe[0].Nome, "Pessoal, reunião: vamos ver o que fazer aqui.", Avatar(equipe[0]), cts.Token);
             await ReunirAgentesAsync(sala, equipe, cts.Token, local);
             var roteiro = RoteiroDaReuniao(assunto, equipe);
             for (int i = 0; i < roteiro.Count; i++)
@@ -143,7 +196,13 @@ partial class Janela
                     cts.Token.ThrowIfCancellationRequested();
                     if (fala.Length == 0) continue;
                     ata.Add($"{a.Nome}: {System.Text.RegularExpressions.Regex.Replace(fala, @"\s+", " ")}");
-                    FalarNaConversa(sala.Id, a.Nome, fala, b);
+                    // A discussão fica nos balões; no chat entra só a conclusão.
+                    if (i < roteiro.Count - 1) await FalarEntreAgentesAsync(sala.Id, a.Nome, fala, b, cts.Token);
+                    else
+                    {
+                        FalarNaConversa(sala.Id, a.Nome, fala, b);
+                        concluir?.Invoke(fala);
+                    }
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -155,7 +214,7 @@ partial class Janela
                 {
                     if (b is not null) { b.Recado = null; b.Estado = "Em reunião"; }
                 }
-                await Task.Delay(1500, cts.Token);   // tempo de ler o balão
+                await Task.Delay(500, cts.Token);
             }
         }
         catch (OperationCanceledException) { }
@@ -166,7 +225,7 @@ partial class Janela
                 if (agentesRodando.GetValueOrDefault(a.Id) == cts) agentesRodando.Remove(a.Id);
                 if (!agentesRodando.ContainsKey(a.Id) && Avatar(a) is Boneco b) b.Estado = b.Recado = null;
             }
-            if (conversaAtivaCts == cts) conversaAtivaCts = null;
+            andamento.Remove(cts);
             // Ninguém conseguiu falar: insistir sozinho só gastaria cota.
             if (tarefas > 0 && ata.Count == 0 && !cts.IsCancellationRequested) salasLivres.Remove(sala.Id);
             DesenharPainelAgentes();

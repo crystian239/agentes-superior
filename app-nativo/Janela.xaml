@@ -10,9 +10,12 @@
       <Canvas x:Name="Nomes" IsHitTestVisible="False" />
       <Canvas x:Name="Baloes" IsHitTestVisible="False" />
       <StackPanel x:Name="Titulo" Margin="18,14" HorizontalAlignment="Left" VerticalAlignment="Top">
-        <TextBlock x:Name="NomeSala" Foreground="White" FontSize="17" FontWeight="Bold" IsHitTestVisible="False" />
+        <StackPanel Orientation="Horizontal">
+          <TextBlock x:Name="NomeSala" Foreground="White" FontSize="24" FontWeight="Bold" VerticalAlignment="Center" IsHitTestVisible="False" />
+          <TextBlock x:Name="DonoSala" Foreground="#a9c0c4" FontSize="12" Margin="8,6,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+          <Button x:Name="ConfigurarSala" Style="{StaticResource BotaoTitulo}" Margin="6,2,0,0" VerticalAlignment="Center" ToolTip="Configurar este quarto" Visibility="Collapsed" />
+        </StackPanel>
         <TextBlock x:Name="Presenca" Foreground="#a9c0c4" FontSize="12" IsHitTestVisible="False" />
-        <Button x:Name="ConfigurarSala" Style="{StaticResource BotaoEscuro}" Margin="0,6,0,0" HorizontalAlignment="Left" Visibility="Collapsed" />
       </StackPanel>
 
       <Border x:Name="Quartos" Style="{StaticResource Painel}" Width="400" Margin="12" HorizontalAlignment="Right" Visibility="Collapsed" Cursor="Arrow">
@@ -163,6 +166,17 @@
         </DockPanel>
       </Border>
 
+      <Border x:Name="PainelRadio" Style="{StaticResource Painel}" Width="280" Margin="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed" Cursor="Arrow">
+        <StackPanel>
+          <TextBlock Text="Rádio" FontWeight="Bold" FontSize="14" Margin="0,0,0,8" />
+          <ListBox x:Name="ListaRadios" DisplayMemberPath="Nome" BorderBrush="{StaticResource Linha}" BorderThickness="2" MaxHeight="240" AutomationProperties.Name="Estações" />
+          <Button x:Name="PararRadio" Content="Parar" Margin="0,8" />
+          <TextBlock Text="Volume" />
+          <Slider x:Name="VolumeRadio" Minimum="0" Maximum="100" AutomationProperties.Name="Volume da rádio" />
+          <CheckBox x:Name="SonsLigados" Content="Sons de notificação" Margin="0,8,0,0" />
+        </StackPanel>
+      </Border>
+
       <Border x:Name="PainelIAs" Style="{StaticResource Painel}" Width="430" Margin="12" HorizontalAlignment="Right" Visibility="Collapsed" Cursor="Arrow">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
@@ -277,7 +291,8 @@
           <Button x:Name="AbrirInventario" Margin="0,0,2,0" />
           <Button x:Name="AbrirHistorico" Margin="0,0,2,0" />
           <Button x:Name="Acoes" Margin="0,0,2,0" />
-          <Button x:Name="AbrirIAs" Margin="0,0,12,0" />
+          <Button x:Name="AbrirIAs" Margin="0,0,2,0" />
+          <Button x:Name="AbrirRadio" Margin="0,0,12,0" />
         </StackPanel>
         <StackPanel x:Name="BarraDireita" Orientation="Horizontal" DockPanel.Dock="Right" Margin="0,-5">
           <Button x:Name="AbrirAmigos" Margin="6,0,0,0" />

@@ -28,7 +28,8 @@ partial class Janela
             (":sussurrar", "Nome e mensagem"), (":whisper", "Nome e mensagem"),
             (":gritar", "Gritar mensagem"), (":shout", "Gritar mensagem"),
             (":parar", "Parar agentes"), (":forcar", "Mandar já a um agente ocupado"), (":claude", "Pedir ao Claude"), (":codex", "Pedir ao Codex"),
-            (":antigravity", "Pedir ao Antigravity"), (":muse", "Pedir ao Muse") })
+            (":antigravity", "Pedir ao Antigravity"), (":muse", "Pedir ao Muse"),
+            (":plano", "Revisar plano pendente"), (":aprovar", "Aprovar plano do gerente"), (":rejeitar", "Rejeitar plano do gerente") })
             if (Combina(nome)) yield return (nome, dica);
     }
 

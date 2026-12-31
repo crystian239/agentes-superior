@@ -52,10 +52,36 @@ partial class Janela
         }
     }
 
+    // Agentes de outra pessoa que saiu: continuam passeando, como no site (docs/hotel/ponte-mobile.js).
+    internal static void PassearSoltos(Motor motor)
+    {
+        foreach (var b in motor.Bonecos)
+        {
+            if (!b.Solto || b.De is not null || b.Caminho.Count != 0 || Random.Shared.Next(8) != 0) continue;
+            int x = b.Casa.X + Random.Shared.Next(-3, 4), y = b.Casa.Y + Random.Shared.Next(-3, 4);
+            if (motor.Sala!.Apoio(x, y)?.Base != "std" || motor.Ocupada(x, y, b) || !motor.Andar(b, x, y)) b.Aceno = 2;
+        }
+    }
+
+    // O site desenha os agentes daqui onde eles estão; em sala particular o servidor ignora.
+    string agentesContados = "";
+    DateTime proximaContagem;
+    void ContarAgentesAoSite()
+    {
+        if (rede?.Chave is not string chave) return;
+        var lista = motor.Bonecos.Where(Local).Select(b => new { id = b.Sessao![PrefixoAgenteLocal.Length..], casa = b.Caminho.Count > 0 ? new[] { b.Caminho[^1].X, b.Caminho[^1].Y } : [b.Casa.X, b.Casa.Y] }).ToList();
+        string agora = chave + JsonSerializer.Serialize(lista);
+        // Cada aviso gasta uma mensagem do Supabase: passeio de folga conta no máximo a cada dez segundos.
+        if (agora == agentesContados || agentesRodando.Count == 0 && DateTime.UtcNow < proximaContagem) return;
+        proximaContagem = DateTime.UtcNow.AddSeconds(10);
+        agentesContados = agora;
+        if (lista.Count > 0) _ = rede.Pedir("/presenca", new { tipo = "agentes", chave, lista });
+    }
+
     async Task ExecutarPedidoAvulsoAsync(AgenteSala ag, bool organizar)
     {
         if (motor?.Sala is not Sala sala || memoriaAgentes is null || executorAgente is null) return;
-        if (decisaoAtiva is not null || conversaAtivaCts is not null || agentesRodando.Count > 0)
+        if (decisaoAtiva is not null || EmConversa || agentesRodando.Count > 0)
         {
             Avisar("Há uma tarefa em andamento. Aguarde ou use :parar.");
             return;
@@ -105,11 +131,13 @@ partial class Janela
                 Para chamar um colega use @apelido. Se não tiver nada novo a dizer, deixe fala vazia e a conversa terminar.
                 Não finja falar pelos outros. Não execute tarefas, obras ou comandos neste turno.
                 """ + "\n" + JsonSerializer.Serialize(contexto) + "\n" + string.Join('\n', mapa);
-            var (acao, fala) = LerDecisao(await ExecutorAgente.DecidirAsync(ag, pedido, cts.Token));
+            var (acao, fala) = LerDecisao(await ExecutorAgente.DecidirAsync(ExecutorAgente.ParaEtapaLeve(ag), pedido, cts.Token));
             if (cts.IsCancellationRequested || motor.Sala != sala || !motor.Bonecos.Contains(a)) return;
             a.AcaoPendente = acao;
             if (fala.Length == 0) return;
-            FalarNaConversa(sala.Id, ag.Nome, fala, a);
+            // Só a conversa solta vai para o site: resposta a um pedido pode citar arquivos deste PC.
+            _ = rede.Pedir("/presenca", new { tipo = "agente-fala", chave = rede.Chave, agente = ag.Id, texto = fala });
+            await FalarEntreAgentesAsync(sala.Id, ag.Nome, fala, a, cts.Token);
         }
         catch (Exception e)
         {

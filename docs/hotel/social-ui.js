@@ -7,6 +7,10 @@ import {
     entrarNoGrupo, estaBloqueado, normalizarNome, registrarDm, removerAmigo, sairDoGrupo,
 } from './motor/social.js';
 
+import { tocar } from './som.js';
+
+const SOM_DE = { dm: 'mensagem', amizade: 'convite', campainha: 'campainha', social: 'respeito', presente: 'moeda' };
+
 export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar, abrirPainel, entrarSala, salasPublicas, getSalaAtual, chat, onProgresso, onAbrirTroca }) {
     const vistaEl = document.querySelector('#vista-hotel');
     const vistaCanvas = vistaEl.querySelector('#vista-canvas');
@@ -23,10 +27,14 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
 
     function atualizarBadgeNotif() {
         const naoLidas = (estado.notificacoes ?? []).filter(n => !n.lida).length;
-        if (notifQtd) notifQtd.textContent = naoLidas || '';
+        if (!notifQtd) return;
+        notifQtd.textContent = naoLidas || '';
+        // O "!" do balão só aparece quando há o que ler.
+        notifQtd.previousElementSibling.src = `icones/barra/mensagens${naoLidas ? '' : '-vazio'}.png`;
     }
 
     function notificar(tipo, texto, acao = null) {
+        if (SOM_DE[tipo]) tocar(SOM_DE[tipo]);
         adicionarNotificacao(estado, { tipo, texto, acao });
         salvar();
         atualizarBadgeNotif();
@@ -231,6 +239,7 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
             if (!para || !texto) return;
             conversaAtual = para;
             registrarDm(estado, para, { de: estado.nome, texto, hora: Date.now() });
+            tocar('enviada');
             salvar();
             await pedir('/mensagens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ para, texto }) }).catch(() => {});
             renderizarMensagens();

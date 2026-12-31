@@ -23,6 +23,7 @@ import { ligarConta, pedir } from './conta-ui.js';
 import { cabeca, logo, porIcones, simples as iconePixel } from './icones.js';
 import { ligarRede } from './rede.js';
 import { ligarChat } from './chat.js';
+import { ligarRadio, tocar } from './som.js';
 import { ligarWired, ehRelogio } from './wired.js';
 import { guardar, tirar } from './motor/inventario.js';
 import { arrumarCatalogo, ehVendido, montarIndice } from './motor/loja.js';
@@ -258,6 +259,7 @@ function entrar(i, chegada) {
     dados.visitas = (dados.visitas ?? 0) + 1; dados.ultima = Date.now();
     eu.casa = chegada ? entradaDe(chegada, catalogo.get(chegada.classe)).dentro : [...s.porta]; eu.caminho = []; eu.dir = chegada?.dir ?? dados.planta?.dirEntrada ?? 2; eu.danca = 0;
     motor.entrar(s, [eu]); enquadrar();
+    $('#cartao').hidden = true;
     // Entra andando pela porta.
     if (!chegada && s.apoio(s.porta[0] + 1, s.porta[1])) motor.andar(eu, s.porta[0] + 1, s.porta[1]);
     if (!$('#gestos').hidden || !$('#outro-avatar').hidden) abrirPainel(null);
@@ -341,11 +343,10 @@ function enquadrar() {
 
 function mostrarTitulo() {
     const dados = salaAtualObj ?? estado.salas[estado.atual];
-    const { nome, planta } = dados;
-    const rotuloPlanta = typeof planta === 'string' ? PLANTAS[planta].nome : 'Planta personalizada';
-    $('#titulo strong').textContent = nome;
-    $('#titulo small').textContent = `${rotuloPlanta}, ${casasDa(planta)} casas${dados.publica ? ' · Espaço público' : dados.remota ? ` · de ${dados.donoNome || 'jogador'}` : ''}`;
-    $('#configurar').hidden = !ehDonoSala();
+    $('#titulo strong').textContent = dados.nome;
+    const meu = ehDonoSala();
+    $('#configurar').hidden = !meu;
+    $('#dono').textContent = meu ? '' : dados.publica ? 'Espaço público' : `de ${dados.donoNome || 'jogador'}`;
 }
 
 // ---------- Móvel selecionado
@@ -354,10 +355,10 @@ function mostrarMovel(m) {
     $('#movel').hidden = !m;
     if (!m) return;
     abrirPainel(null);
-    $('#movel').prepend($('#vitrine')); $('#vitrine').hidden = false; expor(m.classe, {});
+    $('#movel h2').after($('#vitrine')); $('#cartao').hidden = true; $('#vitrine').hidden = false; expor(m.classe, {});
     const i = catalogo.get(m.classe), v = motor.visual(m.classe);
     const tele = i.cat === 'teleport', par = acharPar(estado.salas, m), especial = wired.ehEspecial(m);
-    $('#movel h2').textContent = i.nome; $('#movel > p').textContent = !tele ? i.desc : par ? `Leva para: ${par.sala === estado.atual ? 'esta sala' : estado.salas[par.sala].nome}` : 'O par deste teleporte está no inventário.';
+    $('#movel h2').textContent = i.nome; $('#movel .cartao > p').textContent = !tele ? i.desc : par ? `Leva para: ${par.sala === estado.atual ? 'esta sala' : estado.salas[par.sala].nome}` : 'O par deste teleporte está no inventário.';
     $('[data-acao=usar]').textContent = ehWired(m) || especial ? 'Configurar' : wired.ehHighscore(m) ? 'Ver recordes' : wired.ehRoda(m) ? 'Girar roda' : 'Usar';
     $('[data-acao=usar]').disabled = !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
     const podeEditar = ehDonoSala();
@@ -576,11 +577,13 @@ addEventListener('keydown', e => {
 
 // ---------- Painéis
 
+const BALOES = ['gestos', 'outro-avatar'];
 const semConta = () => document.body.classList.contains('sem-conta');
 function abrirPainel(id) {
     if (semConta()) id = 'conta';   // antes de entrar só existe a porta do hotel
     wired.fechar();
     if ($('#gestos').contains(document.activeElement)) $('#cena').focus();
+    if (id && !BALOES.includes(id)) $('#cartao').hidden = true;   // os painéis ocupam o mesmo canto
     $('#cena').setAttribute('aria-expanded', id === 'gestos');
     $$('.painel').forEach(p => { p.hidden = p.id !== id; });
     $$('[data-painel]').forEach(b => b.setAttribute('aria-expanded', b.dataset.painel === id));
@@ -590,6 +593,7 @@ function abrirPainel(id) {
         ({
             catalogo: abrirCatalogo, inventario: abrirInventario, roupas: abrirVisual,
             salas: listarSalas, ficha: mostrarFicha, gestos: mostrarGestos, historico: chat.mostrar,
+            'menu-eu': mostrarAcoes,
             camera: () => camera.abrir(),
             conta: () => conta.abrir(),
             notificacoes: () => social.abrirNotificacoes(),
@@ -646,7 +650,7 @@ async function expor(classe, botao) {
     vitrine.ctx.clearRect(0, 0, tela.width, tela.height);
     $('#vitrine h3').textContent = info?.nome ?? ''; $('#vitrine p').textContent = info?.desc ?? '';
     const p = info ? economia.precoDe(info) : null;
-    $('#compra strong').textContent = !p ? 'grátis' : info.cat === 'teleport' ? `${p.valor}c (par)` : `${p.valor}${p.moeda === 'duckets' ? 'dk' : 'c'}${p.diamantes ? ` + ${p.diamantes}dm` : ''}`;
+    $('#compra strong').textContent = !p ? 'grátis' : `${p.valor} ${p.moeda === 'duckets' ? 'duckets' : 'créditos'}${p.diamantes ? ` + ${p.diamantes} diamantes` : ''}${info.cat === 'teleport' ? ' o par' : ''}`;
     if (!info) return;
     const v = await Mobi.abrir(classe).catch(() => null);
     if (exposto !== classe) return;   // já escolheu outro enquanto baixava
@@ -681,15 +685,16 @@ moveis.forEach(m => { m.chave = simples(`${m.nome} ${m.classe}`); });
 const aVenda = moveis.filter(ehVendido), indice = montarIndice(aVenda);
 
 let paginaAtual = null, escolhido = null;
-$('#paginas').append(...indice.map(([grupo, paginas], i) => {
-    const d = novo('details', { name: 'indice', open: !i }, novo('summary', {}, icone(paginas[0].itens[0].classe), grupo));
-    d.append(...paginas.map(p => p.botao = novo('button', { textContent: p.nome, onclick: () => { $('#busca').value = ''; abrirPagina(p); } })));
-    return d;
+$('#grupos').append(...indice.map(([grupo, paginas]) => {
+    const b = novo('button', { type: 'button', textContent: grupo, onclick: () => { $('#busca').value = ''; abrirPagina(paginas[0]); } });
+    paginas.forEach(p => { p.grupo = b; p.botao = novo('button', { type: 'button', textContent: p.nome, onclick: () => { $('#busca').value = ''; abrirPagina(p); } }); p.irmas = paginas; });
+    return b;
 }));
 
 function abrirPagina(p) {
     paginaAtual = p; mostrarItens(p.nome, p.itens);
-    $$('#paginas button').forEach(b => b.setAttribute('aria-pressed', b === p.botao));
+    if (p.botao.parentNode !== $('#paginas')) $('#paginas').replaceChildren(...p.irmas.map(i => i.botao));
+    marcar($('#grupos'), p.grupo); marcar($('#paginas'), p.botao);
 }
 function mostrarItens(titulo, itens) {
     $('#pagina').textContent = titulo;
@@ -703,8 +708,10 @@ function buscar() {
     const achados = aVenda.filter(m => termos.every(t => m.chave.includes(t)));
     mostrarItens(achados.length ? `${achados.length} ${achados.length === 1 ? 'móvel' : 'móveis'}` : 'Nenhum móvel com esse nome', achados);
 }
+const mostrarSaldo = () => { const m = estado.moedas; $$('.saldo').forEach(e => { e.textContent = `${m.creditos} créditos, ${m.duckets} duckets, ${m.diamantes} diamantes`; }); };
 function abrirCatalogo() {
-    $('#pagina').after($('#vitrine'));
+    mostrarSaldo();
+    $('#itens').after($('#vitrine')); $('#vitrine').hidden = false;
     paginaAtual ??= indice[0][1][0]; buscar();
 }
 let relogioBusca;
@@ -720,6 +727,7 @@ compraForm.onsubmit = async e => {
     const { classe, cat } = escolhido, tele = cat === 'teleport';
     const compra = await economia.comprarDoCatalogo(escolhido, n, { usarBc, presente: ehPres && paraPres ? { para: paraPres, msg: '' } : null });
     if (!compra) return;
+    tocar('moeda');
     const ficam = n - compra.enviados;   // o presente que não chegou volta para quem pagou
     if (tele) for (let i = 0; i < ficam; i++) { const par = novoPar(); guardar(estado.inventario, classe, 2, [par, par]); }
     else if (ficam) guardar(estado.inventario, classe, ficam);
@@ -767,6 +775,7 @@ function listarInventario() {
     escolher(lista[i]?.info.classe, $('#guardados').children[i]);
 }
 function abrirInventario() {
+    mostrarSaldo();
     $('#guardados').after($('#vitrine'));
     listarInventario();
     Object.values(estado.inventario).forEach(i => { i.novos = 0; });
@@ -923,8 +932,7 @@ function renderizarGuardaRoupa() {
 
 const CATEGORIAS = ['Bate-papo', 'Festas', 'Jogos', 'Casas', 'Construção e decoração', 'Outras'];
 const categoriaDe = s => CATEGORIAS.includes(s.categoria) ? s.categoria : 'Outras';
-const fechadas = new Set(['Visitadas há pouco', 'Mais visitadas']);
-let abaSalas = 'mundo';
+let abaSalas = 'todos';
 let estadoRedeSalas = { lotacao: {} };
 
 async function atualizarEstadoSalas() {
@@ -953,23 +961,30 @@ function miniatura(planta, cor) {
     return c;
 }
 
+const traco = (d, titulo = '') => { const i = novo('i', { className: 'traco', title: titulo, innerHTML: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="${d}"/></svg>` }); return i; };
+const TRACOS = {   // os mesmos desenhos de app-nativo/Tema.xaml
+    pessoa: 'M5.5,5 A2.5,2.5 0 1 1 10.5,5 A2.5,2.5 0 1 1 5.5,5 M3,14 C3,8.5 13,8.5 13,14',
+    estrela: 'M8,1.5 L10,6 L14.5,6.4 L11.1,9.4 L12.2,14 L8,11.5 L3.8,14 L4.9,9.4 L1.5,6.4 L6,6 Z',
+    engrenagem: 'M12.83,6.71 L14.7,6.82 L14.7,9.18 L12.83,9.29 L12.33,10.5 L13.57,11.9 L11.9,13.57 L10.5,12.33 L9.29,12.83 L9.18,14.7 L6.82,14.7 L6.71,12.83 L5.5,12.33 L4.1,13.57 L2.43,11.9 L3.67,10.5 L3.17,9.29 L1.3,9.18 L1.3,6.82 L3.17,6.71 L3.67,5.5 L2.43,4.1 L4.1,2.43 L5.5,3.67 L6.71,3.17 L6.82,1.3 L9.18,1.3 L9.29,3.17 L10.5,3.67 L11.9,2.43 L13.57,4.1 L12.33,5.5 Z M5.8,8 A2.2,2.2 0 1 1 10.2,8 A2.2,2.2 0 1 1 5.8,8 Z',
+    senha: 'M3.5,7 H12.5 V13.5 H3.5 Z M5.5,7 V4.5 A2.5,2.5 0 0 1 10.5,4.5 V7',
+    campainha: 'M3,11.5 H13 C11,9.5 11.5,4 8,3 C4.5,4 5,9.5 3,11.5 Z M7,14 H9 M8,1.5 V3',
+    invisivel: 'M1.5,8 C4,3.5 12,3.5 14.5,8 C12,12.5 4,12.5 1.5,8 Z M2.5,14 L13.5,2',
+};
+const minha = s => !s.publica && !s.remota;
+const gente = s => estadoRedeSalas.lotacao?.[s.id] ?? (s === salaAtualObj ? 1 : 0);
+
 function linhaDaSala(s) {
-    const aqui = s === salaAtualObj;
-    const max = s.maxPessoas ?? 50;
-    const pessoas = estadoRedeSalas.lotacao?.[s.id] ?? (aqui ? 1 : 0);
-    const pct = pessoas / Math.max(1, max);
-    const classeLotacao = pessoas ? (pct >= .92 ? 'gente lotacao-vermelha' : pct >= .5 ? 'gente lotacao-amarela' : 'gente') : '';
-    const acesso = s.acesso ?? 'aberta';
-    const icoAcesso = { senha: '🔒 ', campainha: '🔔 ', invisivel: '👁 ' }[acesso] ?? '';
-    const abrir = novo('button', { className: 'entrar', title: s.desc ?? '', onclick: () => solicitarEntrada(s) },
+    const max = s.maxPessoas ?? 50, pessoas = gente(s), dono = s.publica ? 'Espaço público' : minha(s) ? 'Seu quarto' : `de ${s.donoNome || 'jogador'}`;
+    const lotacao = novo('b', { title: `${pessoas}/${max} pessoas` }, traco(TRACOS.pessoa), `${pessoas}/${max}`);
+    lotacao.style.color = pessoas >= max * .92 ? '#b3261e' : pessoas >= max * .5 ? '#8a5a00' : pessoas ? '#2c6e2f' : '#56666c';
+    const acesso = TRACOS[s.acesso] ? traco(TRACOS[s.acesso], { senha: 'Com senha', campainha: 'Campainha', invisivel: 'Invisível' }[s.acesso]) : '';
+    const abrir = novo('button', { className: 'entrar', title: [s.desc, (s.etiquetas ?? []).map(e => `#${e}`).join(' ')].filter(Boolean).join('\n'), onclick: () => solicitarEntrada(s) },
         miniatura(s.planta, s.piso.cor),
-        novo('b', { textContent: `${pessoas}`, title: `${pessoas}/${max} pessoas`, className: classeLotacao }),
-        novo('span', {}, icoAcesso && novo('span', { className: 'acesso-ico', textContent: icoAcesso }), s.nome, novo('small', { textContent: s.publica ? 'Espaço público' : `de ${s.donoNome || estado.nome}` })));
-    const estrela = novo('button', { textContent: '★', className: 'estrela', title: 'Favorita', onclick: () => { s.favorita = !s.favorita; if (!s.publica && !s.remota) salvar(); listarSalas(); } });
-    estrela.setAttribute('aria-label', `Favorita: ${s.nome}`); estrela.setAttribute('aria-pressed', !!s.favorita);
-    if (s.publica || s.remota) return novo('div', { className: 'sala' }, abrir, estrela);
-    const i = estado.salas.indexOf(s);
-    const info = novo('button', { textContent: 'i', className: 'info', title: 'Configurar', onclick: () => abrirFicha(i) });
+        novo('span', {}, novo('strong', {}, acesso, s.nome), novo('small', { textContent: s.categoria ? `${dono} · ${s.categoria}` : dono })), lotacao);
+    const estrela = novo('button', { className: 'estrela', title: 'Favorito', onclick: () => { s.favorita = !s.favorita; if (minha(s)) salvar(); renderizarSalas(); } }, traco(TRACOS.estrela));
+    estrela.setAttribute('aria-label', `Favorito: ${s.nome}`); estrela.setAttribute('aria-pressed', !!s.favorita);
+    if (!minha(s)) return novo('div', { className: 'sala' }, abrir, estrela);
+    const info = novo('button', { title: 'Configurar', onclick: () => abrirFicha(estado.salas.indexOf(s)) }, traco(TRACOS.engrenagem));
     info.setAttribute('aria-label', `Configurar ${s.nome}`);
     return novo('div', { className: 'sala' }, abrir, estrela, info);
 }
@@ -979,21 +994,14 @@ function listarSalas() {
     renderizarSalas();
 }
 function renderizarSalas() {
-    const { salas } = estado, tudo = todasSalas(), texto = $('#busca-salas').value.trim(), por = campo => [...tudo].filter(s => s[campo]).sort((a, b) => b[campo] - a[campo]).slice(0, 10);
-    const secoes = texto ? [['Resultados', acharSalas(tudo, $('#filtro').value, texto)]]
-        : abaSalas === 'publicas' ? [['Espaços públicos', salasPublicas]]
-        : abaSalas === 'mundo' ? [['Minhas salas', salas], ['Favoritas', tudo.filter(s => s.favorita)], ['Visitadas há pouco', por('ultima')], ['Mais visitadas', por('visitas')]]
-        : CATEGORIAS.map(c => [c, tudo.filter(s => categoriaDe(s) === c)]);
-    $$('#abas button').forEach(b => b.setAttribute('aria-pressed', !texto && b.dataset.aba === abaSalas));
-    const cheias = secoes.filter(([, l]) => l.length);
-    $('#secoes').replaceChildren(...cheias.map(([nome, lista]) => {
-        const d = novo('details', { open: !fechadas.has(nome) }, novo('summary', {}, nome, novo('small', { textContent: lista.length })), ...lista.map(linhaDaSala));
-        d.ontoggle = () => fechadas[d.open ? 'delete' : 'add'](nome);
-        return d;
-    }), ...(cheias.length ? [] : [novo('p', { textContent: 'Nenhuma sala encontrada.' })]));
+    const texto = $('#busca-salas').value.trim(), tudo = texto ? acharSalas(todasSalas(), 'tudo', texto) : todasSalas();
+    const lista = tudo.filter({ meus: minha, favoritos: s => s.favorita, publicos: s => s.publica }[abaSalas] ?? (() => true)).sort((a, b) => gente(b) - gente(a) || minha(b) - minha(a));
+    $$('#abas button').forEach(b => b.setAttribute('aria-pressed', b.dataset.aba === abaSalas));
+    $('#secoes').replaceChildren(...lista.map(linhaDaSala), ...(lista.length ? [] : [novo('p', { textContent: texto ? 'Nenhum quarto encontrado.'
+        : { meus: 'Você ainda não tem quarto. Crie o primeiro.', favoritos: 'Clique na estrela de um quarto para guardá-lo aqui.' }[abaSalas] ?? 'Nenhum quarto encontrado.' })]));
 }
-$$('#abas button').forEach(b => { b.onclick = () => { abaSalas = b.dataset.aba; $('#busca-salas').value = ''; listarSalas(); }; });
-$('#busca-salas').oninput = $('#filtro').onchange = renderizarSalas;
+$$('#abas button').forEach(b => { b.onclick = () => { abaSalas = b.dataset.aba; renderizarSalas(); }; });
+$('#busca-salas').oninput = renderizarSalas;
 
 // ---------- Criar e configurar sala
 
@@ -1162,43 +1170,75 @@ function receberInteracao(ev) {
 
 function abrirOutroAvatar(a) {
     if (a.tipo === 'pet') { abrirPainel('companheiros'); return companheiros.abrir('pets'); }
-    const painel = $('#outro-avatar');
-    painel.querySelector('header h2').textContent = a.nome;
-    painel.querySelector('.outro-lema').textContent = a.lema || (a.tipo === 'bot' ? 'Bot do quarto' : 'Visitante');
-    const relAtual = estado.relacoes[a.nome] ?? '';
-    painel.querySelector('.outro-relacao').replaceChildren(...['♥', '☺', '☠'].map(simb => {
-        const b = novo('button', { type: 'button', textContent: simb, title: `Relação ${simb}`, onclick: () => {
-            estado.relacoes[a.nome] = relAtual === simb ? '' : simb; salvar(); abrirOutroAvatar(a);
-        } });
-        b.setAttribute('aria-pressed', relAtual === simb);
-        return b;
-    }));
-    const acoesEl = painel.querySelector('.outro-acoes');
-    const botoes = [
-        ['Acenar', () => { agir('Acenar'); if (a.idSessao) chat.enviarInteracao('acenar', a.idSessao); abrirPainel(null); }],
-        ['Respeitar', () => { agir('Curtir'); if (a.idSessao) chat.enviarInteracao('respeitar', a.idSessao); jogos.avancar('sociavel', 1); avisar(`Você respeitou ${a.nome}!`); abrirPainel(null); }],
-        ['Beijar', () => { agir('Beijo'); if (a.idSessao) chat.enviarInteracao('beijar', a.idSessao); abrirPainel(null); }],
-        ['DM', () => { abrirPainel('comunidade'); social.abrirComunidade('mensagens', a.nome); }],
+    const linhas = [
+        ['Acenar', () => { agir('Acenar'); if (a.idSessao) chat.enviarInteracao('acenar', a.idSessao); }],
+        ['Respeitar', () => { agir('Curtir'); if (a.idSessao) chat.enviarInteracao('respeitar', a.idSessao); jogos.avancar('sociavel', 1); avisar(`Você respeitou ${a.nome}!`); }],
+        ['Beijar', () => { agir('Beijo'); if (a.idSessao) chat.enviarInteracao('beijar', a.idSessao); }],
         ['Trocar', () => { abrirPainel('economia'); economia.abrir('trocas', a.nome); }],
         ['Denunciar', () => { abrirPainel('comunidade'); social.abrirComunidade('moderacao', a.nome); }],
     ];
-    if (a.idSessao) botoes.unshift(['Sussurrar', () => { abrirPainel(null); chat.escolher(a.idSessao); }]);
-    if (eu.handitem > 0) botoes.push(['Passar item', () => {
+    if (a.idSessao) linhas.unshift(['Sussurrar', () => chat.escolher(a.idSessao)]);
+    linhas.unshift(['Mensagem', () => { abrirPainel('comunidade'); social.abrirComunidade('mensagens', a.nome); }]);
+    if (eu.handitem > 0) linhas.push(['Passar item', () => {
         const item = eu.handitem; eu.handitem = 0; a.handitem = item;
         if (a.idSessao) chat.enviarInteracao('passar_item', a.idSessao, item);
         avisar(`Você passou ${infoItemMao(item)?.nome ?? 'o item'} para ${a.nome}.`);
-        abrirPainel(null);
     }]);
     if (salaAtualObj && !salaAtualObj.publica && a.idSessao) {
-        botoes.push(['Silenciar', () => { pedir('/moderacao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'silenciar', sala: salaAtualObj.id, alvo: a.nome, minutos: 5 }) }).catch(() => {}); avisar(`${a.nome} silenciado por 5m.`); abrirPainel(null); }]);
-        botoes.push(['Expulsar', () => { pedir('/moderacao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'expulsar', sala: salaAtualObj.id, alvo: a.nome }) }).catch(() => {}); avisar(`${a.nome} expulso da sala.`); abrirPainel(null); }]);
+        linhas.push(['Silenciar', () => { pedir('/moderacao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'silenciar', sala: salaAtualObj.id, alvo: a.nome, minutos: 5 }) }).catch(() => {}); avisar(`${a.nome} silenciado por 5m.`); abrirPainel(null); }]);
+        linhas.push(['Expulsar', () => { pedir('/moderacao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'expulsar', sala: salaAtualObj.id, alvo: a.nome }) }).catch(() => {}); avisar(`${a.nome} expulso da sala.`); abrirPainel(null); }]);
     }
-    acoesEl.replaceChildren(...botoes.map(([txt, fn]) => novo('button', { type: 'button', textContent: txt, onclick: fn })));
-    const [x, y] = motor.paraTela(...noMundo(a.x, a.y, a.z));
-    painel.style.left = `${Math.max(8, Math.min(x + 28, motor.largura - 260))}px`;
-    painel.style.top = `${Math.max(8, Math.min(y - 100, motor.altura - 280))}px`;
     abrirPainel('outro-avatar');
+    desenharBalao($('#outro-avatar'), a, linhas); mostrarCartao(a);
 }
+
+// Uma linha do balão; escolhida a ação, o balão some e o cartão fica. Quem devolve true só troca de página.
+let alvoBalao, balaoRecolhido = false, quadroBalao;
+function desenharBalao(painel, a, linhas) {
+    alvoBalao = a;
+    painel.querySelector('h2').textContent = a.nome;
+    painel.querySelector('.linhas').replaceChildren(...linhas.map(([texto, faz]) => novo('button', { type: 'button', textContent: texto, onclick: () => {
+        const antes = painel.querySelector('.linhas').firstChild;
+        if (faz() !== true && painel.querySelector('.linhas').firstChild === antes && !painel.hidden) abrirPainel(null);
+    } })));
+    const recolher = painel.querySelector('.recolher');
+    const mostrar = () => { painel.classList.toggle('recolhido', balaoRecolhido); recolher.textContent = balaoRecolhido ? '▲' : '▼'; recolher.setAttribute('aria-label', balaoRecolhido ? 'Mostrar ações' : 'Recolher ações'); };
+    recolher.onclick = () => { balaoRecolhido = !balaoRecolhido; mostrar(); };
+    mostrar(); posicionarBalao();
+}
+// Acompanha o boneco pela sala, sem sair da janela.
+function posicionarBalao() {
+    cancelAnimationFrame(quadroBalao);
+    const painel = BALOES.map(id => $(`#${id}`)).find(p => !p.hidden);
+    if (!painel || !alvoBalao) return;
+    if (!motor.avatares.includes(alvoBalao)) return abrirPainel(null);   // saiu do quarto
+    const [wx, wy] = noMundo(alvoBalao.x, alvoBalao.y, alvoBalao.z), [x, y] = motor.paraTela(wx, wy - 108);
+    painel.style.left = `${Math.round(Math.max(4, Math.min(x - painel.offsetWidth / 2, motor.largura - painel.offsetWidth - 4)))}px`;
+    painel.style.top = `${Math.round(Math.max(4, Math.min(y - painel.offsetHeight - 9, motor.altura - painel.offsetHeight - 4)))}px`;
+    quadroBalao = requestAnimationFrame(posicionarBalao);
+}
+
+function mostrarCartao(a) {
+    const cartao = $('#cartao'), meu = a === eu, lema = cartao.querySelector('input'), corpo = cartao.querySelector('canvas');
+    cartao.hidden = false; $('#movel').hidden = true;
+    cartao.querySelector('h2').textContent = a.nome;
+    corpo.getContext('2d').clearRect(0, 0, corpo.width, corpo.height);
+    const figura = a.figura; if (figura) figurino.carregar(figura).then(() => {
+        const img = figurino.compor(figura, 4, { base: 'std' });
+        if (img && cartao.querySelector('h2').textContent === a.nome) { corpo.getContext('2d').imageSmoothingEnabled = false; corpo.getContext('2d').drawImage(img, 48, 48, 64, 104, 0, 0, 128, 208); }
+    }).catch(() => {});
+    lema.hidden = !meu; lema.value = eu.lema ?? '';
+    const texto = cartao.querySelector('p'); texto.hidden = meu || !a.lema; texto.textContent = a.lema ?? '';
+    const relacao = cartao.querySelector('.outro-relacao'); relacao.hidden = meu;
+    relacao.replaceChildren(...['♥', '☺', '☠'].map(simb => {
+        const b = novo('button', { type: 'button', textContent: simb, title: `Relação ${simb}`, onclick: () => { estado.relacoes[a.nome] = estado.relacoes[a.nome] === simb ? '' : simb; salvar(); mostrarCartao(a); } });
+        b.setAttribute('aria-pressed', estado.relacoes[a.nome] === simb);
+        return b;
+    }));
+}
+$('#fechar-cartao').onclick = () => { $('#cartao').hidden = true; if (BALOES.some(id => !$(`#${id}`).hidden)) abrirPainel(null); };
+$('#cartao input').onchange = e => { $('#lema').value = e.target.value; $('#lema').onchange({ target: $('#lema') }); };
+$('#cartao input').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 
 // ---------- Fala e gestos
 
@@ -1269,6 +1309,7 @@ const companheiros = ligarCompanheiros({
     balao: texto => chat.balao({ texto, modo: 'wired' }),
     getSalaAtual: () => salaAtualObj, onProgresso: (k, d) => jogos.avancar(k, d),
 });
+ligarRadio({ novo, avisar });
 const social = ligarSocial({
     motor, eu, estado, figurino, novo, avisar, salvar, abrirPainel,
     entrarSala: solicitarEntrada, salasPublicas, getSalaAtual: () => salaAtualObj, chat,
@@ -1278,47 +1319,43 @@ const social = ligarSocial({
 $('#logo').append(logo()); $('#logo').onclick = () => social.alternarVistaHotel();
 porIcones();
 function mostrarRosto() { $('#btn-eu').replaceChildren(cabeca(figurino, eu.figura)); }
-// Botão dos amigos: três rostos, como no Habbo.
-const ROSTOS = ['hd-180-2.hr-100-61.ch-255-73', 'hd-600-10.hr-515-45.ch-630-66', 'hd-180-10.hr-893-35.ch-255-82'];
-Promise.all(ROSTOS.map(f => figurino.carregar(f))).then(() => $('#btn-amigos').prepend(...ROSTOS.map(f => cabeca(figurino, f))));
+$('#btn-sair').onclick = () => { if (!conta.contaAtual) return abrirPainel('conta'); if (confirm('Sair da conta?')) conta.sair(); };
+$('#btn-procurar').onclick = () => { abrirPainel('comunidade'); $('.com-corpo input')?.focus(); };
+$('#btn-agentes').onclick = () => { abrirPainel(null); $('#cartao').hidden = true; $('#agentes-barra button')?.click(); };   // o painel é da ponte-mobile.js
+$('#ver-hotel').onclick = () => social.abrirVistaHotel();
 social.atualizarBadgeNotif();
 function alternarGestos() {
     if ($('#gestos').hidden) motor.selecionar(null);
     abrirPainel($('#gestos').hidden ? 'gestos' : null);
 }
 
-function posicionarGestos() {
-    const menu = $('#gestos');
-    if (menu.hidden) return;
-    const [x, y] = motor.paraTela(...noMundo(eu.x, eu.y, eu.z)), lado = 33 * motor.camera.zoom;
-    const esquerda = x + lado + menu.offsetWidth < motor.largura ? x + lado : x - lado - menu.offsetWidth;
-    menu.style.left = `${Math.max(8, Math.min(esquerda, motor.largura - menu.offsetWidth - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(y - menu.offsetHeight / 2 - lado, motor.altura - menu.offsetHeight - 8))}px`;
+let paginaGestos = '';
+function mostrarGestos() { paginaGestos = ''; desenharGestos(); mostrarCartao(eu); $('#gestos .linhas button').focus({ preventScroll: true }); }
+const levantarOuSentar = () => eu.noChao || ['sit', 'lay'].includes(eu.base) ? 'Levantar' : 'Sentar';
+const gestoDe = g => [g, () => agir(g)];
+const DANCAS = [0, 1, 2, 3, 4].map(n => [n ? `Dança ${n}` : 'Parar de dançar', () => agir('Dançar', n)]);
+const itensWired = () => wired.itensMenuContexto('avatar').map(item => [item.rotulo, () => wired.clicarMenuContexto(item)]);
+function desenharGestos() {
+    const pagina = p => () => { paginaGestos = p; desenharGestos(); return true; };
+    const paginas = {
+        'Dançar': DANCAS,
+        'Expressões': [eu.dormindo ? 'Acordar' : 'Dormir', 'Beijo', 'Rir', 'Curtir', 'Pular'].map(gestoDe),
+        'Placas': PLACAS.map((p, i) => [`${i} · ${p}`, () => agir('Placa', i)]),
+    };
+    desenharBalao($('#gestos'), eu, paginaGestos ? [...paginas[paginaGestos], ['◂ Voltar', pagina('')]] : [
+        ...Object.keys(paginas).map(p => [`${p} ▸`, pagina(p)]),
+        ['Visual', () => abrirPainel('roupas')],
+        ...(eu.handitem > 0 ? [['Beber ou usar', () => { eu.bebendo = 2; }], ['Largar item', () => { eu.handitem = 0; eu.bebendo = 0; }]] : []),
+        gestoDe('Acenar'), gestoDe(levantarOuSentar()), ...itensWired(), ['Centralizar', enquadrar],
+    ]);
 }
-new ResizeObserver(posicionarGestos).observe($('#gestos'));
-addEventListener('resize', posicionarGestos);
-
-function mostrarGestos() {
-    const menu = $('#gestos'), levantar = eu.noChao || ['sit', 'lay'].includes(eu.base);
-    menu.querySelector('h2').textContent = eu.nome;
-    menu.querySelector('details').open = false;
-    const botoes = ['Acenar', 'Dançar', levantar ? 'Levantar' : 'Sentar', eu.dormindo ? 'Acordar' : 'Dormir', 'Beijo', 'Rir', 'Pular', 'Curtir'];
-    $('#expressoes').replaceChildren(...botoes.map(g => novo('button', {
-        textContent: g === 'Dançar' && eu.danca ? `Dança ${eu.danca} ›` : g,
-        onclick: () => agir(g),
-    })));
-    if (eu.danca) $('#expressoes').append(novo('button', { textContent: 'Parar dança', onclick: () => agir('Dançar', 0) }));
-    if (eu.handitem > 0) $('#expressoes').append(
-        novo('button', { textContent: `Beber / usar`, onclick: () => { eu.bebendo = 2; abrirPainel(null); } }),
-        novo('button', { textContent: 'Largar item', onclick: () => { eu.handitem = 0; eu.bebendo = 0; abrirPainel(null); } }),
-    );
-    for (const item of wired.itensMenuContexto('avatar')) {
-        $('#expressoes').append(novo('button', { className: 'wired-ctx', textContent: item.rotulo, onclick: () => { abrirPainel(null); wired.clicarMenuContexto(item); } }));
-    }
-    posicionarGestos();
-    $('#expressoes button').focus({ preventScroll: true });
+// O menu do botão Ações da barra.
+function mostrarAcoes() {
+    const linha = ([texto, faz]) => novo('button', { type: 'button', textContent: texto, onclick: () => { abrirPainel(null); faz(); } });
+    const [expressao, ...resto] = [eu.dormindo ? 'Acordar' : 'Dormir', 'Beijo', 'Rir', 'Curtir', 'Pular'];
+    $('#acoes-boneco').replaceChildren(...['Acenar', levantarOuSentar(), expressao, ...resto].map(gestoDe).map(linha),
+        novo('details', {}, novo('summary', {}, 'Dançar'), ...DANCAS.map(linha)), ...itensWired().map(linha), linha(['Centralizar câmera', enquadrar]));
 }
-$('#placas').append(...PLACAS.map((p, i) => novo('button', { textContent: p, ariaLabel: `Placa ${i} · ${p}`, onclick: () => agir('Placa', i) })));
 
 function agir(gesto, n) {
     if (!$('#gestos').hidden) abrirPainel(null);
@@ -1348,7 +1385,6 @@ function agir(gesto, n) {
     if (gesto !== 'Dançar' || eu.danca) wired.disparar({ tipo: 'acao', acao: GESTOS.indexOf(gesto), danca: eu.danca });
     rede?.enviarAvatar({}, true);
 }
-$('#centralizar').onclick = enquadrar;
 
 const integrado = parent !== window && (() => {
     try { return parent.document.getElementById('hotelFrame')?.contentWindow === window && !!parent.contatosHotel; }
@@ -1377,12 +1413,13 @@ if (integrado) {
     };
     if (!window.agentesQuarto) addEventListener('message', async ev => {
         if (ev.source !== parent || ev.origin !== location.origin || !salaAtualObj) return;
-        const {tipo,id,texto} = ev.data || {};
+        const {tipo,id,texto,agente} = ev.data || {};
         if (!['hotel-quarto-contexto','hotel-quarto-executar'].includes(tipo)) return;
         const contexto = tipo === 'hotel-quarto-contexto';
-        const r = await pedir('/construir',{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({sala:salaAtualObj.id,resposta:contexto ? undefined : texto})})
-            .then(r=>r.ok ? r.json() : null).catch(()=>null);
+        const sala = salaAtualObj.id, mandar = corpo => pedir('/construir',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({sala,agente,...corpo})}).then(r=>r.ok ? r.json() : null).catch(()=>null);
+        let r = await mandar({resposta:contexto ? undefined : texto});
+        while (r?.obra) r = await mandar({obra:r.obra});   // uma ação por vez, no ritmo do servidor
         parent.postMessage({id,ok:!!r,tipo:contexto?'hotel-quarto-contexto-resposta':'hotel-quarto-resultado',
             contexto:r?.contexto, fala:r?.fala, resultado:r?.retorno || (!r ? 'Falha ao acessar o quarto.' : '')},location.origin);
     });

@@ -17,22 +17,30 @@ partial class Janela
             if (codigo != 200 && bloco is not null) throw new InvalidOperationException("o hotel não respondeu ao pedido de construção.");
             return r;
         }
+        if (bloco is not null && ag.Autonomia == NivelAutonomia.Supervisionado)
+        {
+            bool permitido = Dispatcher.Invoke(() => Confirmar("Confirmar obra", $"{ag.Nome} quer alterar móveis no quarto. Permitir?"));
+            if (!permitido)
+                return JsonSerializer.SerializeToElement(new { fala = "Ok, não mexi no quarto.", retorno = "O chefe recusou a alteração no quarto. Pergunte como ele prefere prosseguir." });
+        }
         // A sala é a do agente, mesmo que você já tenha ido para outra.
-        var r = await Pedir(new { sala = ag.SalaId, agente = ag.Apelido, resposta = bloco, aosPoucos = true });
+        var r = await Pedir(new { sala = ag.SalaId, agente = ag.Apelido, resposta = bloco });
         while (r.Campo("obra") is JsonElement obra)
         {
             if (r.Campo("ir") is JsonElement ir) await IrAteAsync(ag, ir, ct);
             ct.ThrowIfCancellationRequested();
-            r = await Pedir(new { sala = ag.SalaId, agente = ag.Apelido, obra, aosPoucos = true });
+            r = await Pedir(new { sala = ag.SalaId, agente = ag.Apelido, obra });
+            // O móvel desliza no passo do boneco, que vai junto até o lugar novo.
+            if (r.Campo("levou") is JsonElement levou) await IrAteAsync(ag, levou, ct);
         }
         string campo = bloco is null ? "contexto" : "retorno";
         string? texto = r.Texto(campo);
-        bool temFoto = texto is not null && ag.PastaSessao is null && await FotografarAsync(ag, ct);
+        bool temFoto = texto is not null && ag.PastaSessao is null && await FotografarAsync(ag, bloco is not null, ct);
         string paredes = ResumoParedesLocal(ag.SalaId);
         if (texto is null || paredes.Length == 0 && !temFoto) return r;
         var extra = new System.Text.StringBuilder(texto);
         if (paredes.Length > 0) extra.Append('\n').Append(paredes);
-        if (temFoto) extra.Append($"\nFoto do quarto agora (opcional — se não conseguir abrir imagens, siga usando os dados em texto sem travar): {ArquivoFoto(ag)}.");
+        if (temFoto) extra.Append($"\nFoto do quarto agora: abra e confira se ficou como você queria (opcional — se não conseguir abrir imagens, siga usando os dados em texto sem travar): {ArquivoFoto(ag)}.");
         var comExtras = JsonNode.Parse(r.GetRawText())!;
         comExtras[campo] = extra.ToString();
         return JsonSerializer.SerializeToElement(comExtras);
@@ -55,14 +63,14 @@ partial class Janela
     string ArquivoFoto(AgenteSala ag) => Path.Combine(memoriaAgentes!.PastaTrabalho(ag.Id), "quarto.png");
 
     /// <summary>Mantém a foto na pasta privada para preservar os arquivos do projeto.</summary>
-    // shortcut: só fotografa o quarto que está aberto no app, e Ollama e LM Studio ficam sem foto; montar a cena fora da tela e mandar a imagem no pedido se fizer falta.
-    async Task<bool> FotografarAsync(AgenteSala ag, CancellationToken ct)
+    // Depois da obra a foto vem da réplica no localhost, que não depende da sala aberta. No começo da conversa vale só a foto do app, que é imediata.
+    async Task<bool> FotografarAsync(AgenteSala ag, bool obra, CancellationToken ct)
     {
         string arquivo = ArquivoFoto(ag);
         try
         {
             File.Delete(arquivo);
-            if (Apis.SemFerramentas(ag.Provedor)) return false;
+            if (obra && (await Navegador.EspelhoAsync(rede.Endereco, rede.Token, ag.SalaId, arquivo, ct)).Passou) return true;
             await Task.Delay(700, ct);   // a mudança chega pelo chat, e o móvel ainda desliza até o lugar
             if (motor.Sala?.Id != ag.SalaId) return false;
             if (await motor.Foto() is not Imagem foto) return false;
@@ -74,7 +82,7 @@ partial class Janela
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    // Sem ninguém olhando (outra sala ou janela minimizada), não há por que esperar a caminhada.
+    // Sem ninguém olhando (outra sala ou janela minimizada) não há boneco para andar; o servidor segura a ação pelo mesmo tempo.
     async Task IrAteAsync(AgenteSala ag, JsonElement ir, CancellationToken ct)
     {
         Boneco? Visivel() => motor.Sala?.Id != ag.SalaId || WindowState == WindowState.Minimized ? null : motor.Bonecos.FirstOrDefault(b => b.Sessao == PrefixoAgenteLocal + ag.Id);

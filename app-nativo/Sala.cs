@@ -54,6 +54,10 @@ sealed class Catalogo
     public readonly List<Mobilia> AVenda = [];   // piso, papel de parede e paisagem não são móveis
     public Mobilia? Ver(string classe) => itens.GetValueOrDefault(classe);
 
+    // O catálogo dá 1 a estas mesas, mas o tampo desenhado fica a .4.
+    public const double TampoBaixo = .4;
+    public static bool MesaBaixa(string classe) => classe is "exe_s_table" or "hc_exe_s_table" or "js_exe_s_table";
+
     public Catalogo(JsonElement moveis)
     {
         string[] semPar = ["bb_rnd_tele", "change_state_on_step", "random_teleport"];
@@ -63,7 +67,7 @@ sealed class Catalogo
             bool tele = cat == "teleport" ? !semPar.Contains(classe)
                 : cat == "other" && (Regex.IsMatch(classe, @"(?<!_no)tele(port)?(_dark|_white)?$") || Regex.IsMatch(nome, @"^Tele(porte?|transporte) "));
             bool portao = Regex.IsMatch(classe, "^wf_(firegate|glassdoor|pyramid|proto_pyramid)$");
-            itens[classe] = new(classe, nome, portao ? "gate" : tele ? "teleport" : cat == "teleport" ? "other" : cat, m.Int("x", 1), m.Int("y", 1), m.Num("altura") ?? 0,
+            itens[classe] = new(classe, nome, portao ? "gate" : tele ? "teleport" : cat == "teleport" ? "other" : cat, m.Int("x", 1), m.Int("y", 1), MesaBaixa(classe) ? TampoBaixo : m.Num("altura") ?? 0,
                 !portao && m.Int("pisa") != 0, m.Int("senta") != 0, m.Int("deita") != 0, m.Int("empilha") != 0, m.Int("parede") != 0, m.Texto("linha") ?? "", m.Texto("desc") ?? "");
             if (cat is not ("wallpaper" or "floor_pattern" or "landscape")) AVenda.Add(itens[classe]);
         }
@@ -113,6 +117,12 @@ sealed class Sala
         if (e.Campo("piso") is JsonElement pi) { s.CorPiso = Cor(pi.Texto("cor"), s.CorPiso); s.Xadrez = pi.Int("xadrez") != 0; }
         if (e.Campo("parede") is JsonElement pa) { s.CorParede = Cor(pa.Texto("cor"), s.CorParede); s.Trama = pa.Int("trama") != 0; s.ParedeOculta = pa.Int("oculta") != 0; }
         s.Moveis.AddRange(e.Lista("moveis").Where(m => m.Int("temporario") == 0).Select(Movel.De).Where(m => catalogo.Ver(m.Classe) is not null));
+        // Quarto salvo com a altura antiga: baixa o que ficou flutuando em cima da mesa.
+        foreach (var mesa in s.Moveis.Where(m => Catalogo.MesaBaixa(m.Classe)))
+        {
+            var acima = s.Moveis.Where(m => m != mesa && m.Lado is null && m.Z > mesa.Z && s.Casas(m).Intersect(s.Casas(mesa)).Any()).ToList();
+            if (acima.Count > 0 && Math.Abs(acima.Min(m => m.Z) - mesa.Z - 1) < .001) acima.ForEach(m => m.Z -= 1 - Catalogo.TampoBaixo);
+        }
         return s;
     }
 

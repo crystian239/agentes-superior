@@ -77,6 +77,12 @@ static class Programa
             foreach (var (certo, passo) in web.Lista("desenho").Select((c, n) => (c.GetString()!, n))) Igual($"planta {passo}", certo, veio[passo]);
             d.Pintar(d.Porta.X, d.Porta.Y, 'x'); Igual("a porta não some", "0", $"{d.Mapa[d.Porta.Y][d.Porta.X]}");
         }
+        {
+            // Clique na planta em 3D: os mesmos casos de teste.mjs.
+            var torre = new Sala(new((0, 1), ["x00", "050", "000"], null), catalogo);
+            Igual("planta 3d", "1,1 1,1 2,2 2,0 nada", string.Join(" ", new[] { (0, -128), (0, -20), (0, 64), (64, 32), (0, -160) }.Select(p => GradePlanta.CasaEm(torre, p.Item1, p.Item2) is (int, int) c ? $"{c.X},{c.Y}" : "nada")));
+            Igual("planta 3d vazia", "(0, 0)", GradePlanta.CasaEm(new(new((0, 1), ["x0", "00"], null), catalogo), 0, 0)?.ToString() ?? "nada");
+        }
         foreach (var (certo, i) in web.Lista("teleporte").Select((c, i) => (c.GetString()!, i)))
         {
             var (dentro, frente) = Janela.EntradaDe(new() { X = 5, Y = 7, Dir = i * 2 }, new("t", "", "teleport", 1, 2, 0, false, false, false, false, false, "", ""));
@@ -106,6 +112,11 @@ static class Programa
             motor.Trocar(De("0000", "0000", "0000", "0000")); double pulo = Math.Abs(anda.X - x);
             motor.Atualizar(.5);
             Igual("trocar a planta", "0 2,1 3,2", $"{pulo} {anda.X},{anda.Y} {perde.Casa.X},{perde.Casa.Y}");
+        }
+        {
+            // Mesa executiva pequena: o computador salvo a 1 desce para o tampo, e o do lado não se mexe.
+            var pcs = Sala.De(JsonDocument.Parse("""{"planta":"pequena","moveis":[{"classe":"hc_exe_s_table","x":2,"y":2},{"classe":"computer_flatscreen","x":2,"y":2,"z":1},{"classe":"computer_flatscreen","x":5,"y":2,"z":1}]}""").RootElement, catalogo, plantas)!;
+            Igual("computador no tampo", "0 0.4 1", string.Join(" ", pcs.Moveis.Select(m => N(m.Z))));
         }
         {
             var sala = new Sala(new Planta((0, 0), ["000", "000"], null), catalogo);
@@ -271,6 +282,14 @@ static class Programa
                 for (int i = 0; i < 100; i++) salao.Atualizar(.1);
                 salao.Encarar(vai, 6, 1, 1, 1); salao.Encarar(fica, vai.Casa.X, vai.Casa.Y, 1, 1);
                 Verdade("visita.ao_lado", achou && vai.Casa == (5, 1) && fica.Casa == (6, 1) && vai.Dir == Sala.Direcao(1, 0) && fica.Dir == Sala.Direcao(-1, 0));
+            }
+            {
+                var salao = new Motor(null!, _ => throw new Exception()) { Sala = new Sala(new Planta((0, 0), ["00000000", "00000000", "00000000"], null), new Catalogo(JsonSerializer.SerializeToElement(Array.Empty<int>()))) };
+                Boneco solto = new("Lua (off)", "", (4, 1)) { Solto = true }, parado = new("Ana", "", (0, 0));
+                salao.Chegar(solto); salao.Chegar(parado);
+                bool andou = false;
+                for (int i = 0; i < 400; i++) { Janela.PassearSoltos(salao); salao.Atualizar(1.5); andou |= solto.Casa != (4, 1); }
+                Verdade("agente.de_fora_passeia", andou && parado.Casa == (0, 0) && salao.Sala.Apoio(solto.Casa.X, solto.Casa.Y) is not null);
             }
             Verdade("agente.ocioso", lua.Casa == (0, 0) && lua.Danca == 0 && lua.Estado is null && lua.Fala == 0);
             lua.AcaoPendente = "acenar";
@@ -821,13 +840,24 @@ static class Programa
                 File.Delete(vinculo);
                 Igual("pasta.desvinculada", mem.PastaTrabalho(colega.Id), mem.PastaDoPedido(colega, "Ana"));
                 Verdade("pasta.desvinculada_sessao", colega.SessaoId is null);
+                Verdade("pasta.nova", Directory.Exists(Dialogo.CriarSubpasta(site, " Nova ")) && Directory.Exists(Path.Combine(site, "Nova")));
+                foreach (var ruim in new[] { "", "..", @"a\b", "c:d" })
+                    try { Dialogo.CriarSubpasta(site, ruim); Verdade("pasta.nome_invalido " + ruim, false); }
+                    catch (ArgumentException) { Verdade("pasta.nome_invalido " + ruim, true); }
 
                 Igual("agentes.isolamento_a", 1, mem.ListarDaSala("sala-a").Count);
                 Igual("agentes.isolamento_b", 1, mem.ListarDaSala("sala-b").Count);
                 Igual("agentes.apelido_unico", "arquiteto2", mem.GerarApelidoUnico("sala-a", "Arquiteto"));
                 Igual("agentes.buscar_sala", agA.Id, mem.BuscarNaSala("sala-a", "Arquiteto")?.Id);
 
-                Verdade("memoria.add_novo", mem.AdicionarMemoriaLonga(agA.Id, "Usuário prefere café sem açúcar"));
+                var melhorados = Janela.TextosMelhorados(JsonDocument.Parse("""{"personalidade":" Calma e direta ","instrucoes":"","outra":"x"}""").RootElement,
+                    new Dictionary<string, string> { ["personalidade"] = "calma", ["instrucoes"] = "revisa", ["memoria"] = "gosta de café" });
+                Igual("textos.melhorados", "Calma e direta|revisa|gosta de café", string.Join("|", melhorados.Values));
+                var aninhados = Janela.TextosMelhorados(JsonDocument.Parse("""{"textos":{"instrucoes":["Aja como revisor.","- Seja direto"]}}""").RootElement, new Dictionary<string, string> { ["instrucoes"] = "revisa" });
+                Igual("textos.aninhados", "Aja como revisor.\n- Seja direto", aninhados["instrucoes"]);
+
+                Verdade("projeto.perfil", mem.Perfil(agA) is var perfilA && perfilA.Contains(agA.Nome) && JsonDocument.Parse(perfilA["Perfil: ".Length..]).RootElement.Texto("instrucoes") == mem.LerArquivo(agA.Id, "INSTRUCTIONS.md"));
+                Verdade("memoria.add_novo",mem.AdicionarMemoriaLonga(agA.Id, "Usuário prefere café sem açúcar"));
                 Verdade("memoria.add_dedup", !mem.AdicionarMemoriaLonga(agA.Id, "usuario prefere cafe sem acucar"));
 
                 var (respLimpa, fatos) = MemoriaAgente.ExtrairMemoriasDaResposta("Combinado!\n[MEMORIA: O projeto usa .NET 10]\nAté mais.");
@@ -1096,6 +1126,7 @@ static class Programa
                 Verdade("colegas.erro_volta_ao_autor", paraTodos.Contains("veja na conversa quem fez e chame") && paraTodos.Contains("só chame um colega se achar um erro") && memCol.MontarContextoPrompt(euAg, "Luna", "@carlos, corrige?", colegasSala: [euAg, colAg], pedidoDeColega: true).Contains("corrija agora"));
                 Verdade("prompt.fontes", paraTodos.Contains("busque na web antes") && paraTodos.IndexOf("[Pesquisa e fontes]") < paraTodos.IndexOf("[Ana disse]"));
                 Verdade("prompt.passos", paraTodos.Contains("[Passos do trabalho]") && paraTodos.Contains("divida você em uma frase"));
+                Igual("fala.sem_emoji", "Oi tudo bem?\n- pronto\n1. feito\nfim → 2 × 3", MemoriaAgente.SemEmoji("👋 Oi 😘 tudo bem? 🎉\n- ✅ pronto\n1. ⚠️ 🚀 feito\nfim → 2 × 3"));
                 Igual("fala.link_de_arquivo", "Criei index.html e a página.", MemoriaAgente.LimparFala("Criei [index.html](index.html) e [a página](<//index.html>)."));
                 var chefia = new AgenteSala { Nome = "Isa", Apelido = "isa", SalaId = "s1", Provedor = "codex" };
                 var dev = new AgenteSala { Nome = "Saulo", Apelido = "saulo", SalaId = "s1", Provedor = "codex" };
@@ -1210,8 +1241,29 @@ static class Programa
             // Cumprimento: a mesma dupla espera 10 minutos, em qualquer ordem; outra dupla não.
             {
                 var ha = DateTimeOffset.UtcNow; var dados = new Dictionary<(string, string), DateTimeOffset> { [Janela.Dupla("b", "a")] = ha };
-                Igual("cumprimento.dupla", "False False True True", string.Join(" ", Janela.PodeCumprimentar(dados, "a", "b", ha.AddMinutes(9)), Janela.PodeCumprimentar(dados, "b", "a", ha),
-                    Janela.PodeCumprimentar(dados, "a", "c", ha), Janela.PodeCumprimentar(dados, "a", "b", ha.AddMinutes(10))));
+                Igual("cumprimento.dupla", "False False True True", string.Join(" ", Janela.PodeCumprimentar(dados, "a", "b", ha.AddMinutes(2)), Janela.PodeCumprimentar(dados, "b", "a", ha),
+                    Janela.PodeCumprimentar(dados, "a", "c", ha), Janela.PodeCumprimentar(dados, "a", "b", ha.AddMinutes(3))));
+                Igual("pv.sem_mencao", "Criei a tarefa.|@anabela oi|@ana", string.Join("|", Janela.SemMencao("@Ana, criei a tarefa.", "ana"), Janela.SemMencao("@anabela oi", "ana"), Janela.SemMencao("@ana", "ana")));
+                Igual("kanban.aviso", "Fiz a tarefa #3. O resultado está no Kanban.", Janela.AvisoDaTarefa(3, ColunaKanban.Concluido));
+                Igual("pagina.pedido_longo", "True True False False", string.Join(" ", Janela.PedidoLongo("@luis faz um relatório sobre a segunda guerra"), Janela.PedidoLongo("pesquise maneiras de ganhar dinheiro"), Janela.PedidoLongo("cria uma tarefa para Carla fazer um relatório"), Janela.PedidoLongo("oi, tudo bem?")));
+                Igual("pagina.titulo", "Segunda Guerra|faz um relatório", string.Join("|", Janela.TituloDaPagina("# Segunda Guerra\n\nCausas...", "faz um relatório"), Janela.TituloDaPagina(new string('a', 120), "faz um relatório")));
+                var equipe = new[] { new AgenteSala { Id = "g", Cargo = "Gerente" }, new AgenteSala { Id = "a", Cargo = "Auxiliar" } };
+                Igual("auxiliar.chefe", "g||", string.Join("|", Janela.Chefe(equipe[1], equipe, x => x.Id == "g")?.Id, Janela.Chefe(equipe[0], equipe, x => x.Id == "g")?.Id, Janela.Chefe(equipe[1], equipe, _ => false)?.Id));
+                Igual("papo.quadro", "Oi, Bia! Tudo certo?|O quadro está em dia.", string.Join("|", Janela.Papo("Bia", 2, null, 3).Ida, Janela.Papo("Bia", 0, null, 3).Ida));
+                var doLucas = new AgenteSala { Id = "l", Nome = "Lucas", Apelido = "lucas" };
+                Igual("tarefa.retoma_so_a_fazendo_do_agente", "8", string.Join(",", Janela.Retomaveis(
+                [
+                    new TarefaQuadro { Id = 8, Coluna = ColunaKanban.Fazendo, Responsavel = "@lucas" },
+                    new TarefaQuadro { Id = 9, Coluna = ColunaKanban.AFazer, Responsavel = "lucas" },
+                    new TarefaQuadro { Id = 10, Coluna = ColunaKanban.Fazendo, Responsavel = "" },
+                    new TarefaQuadro { Id = 11, Coluna = ColunaKanban.Fazendo, Responsavel = "outro" },
+                ], [doLucas]).Select(t => t.Id)));
+                string arquivoLugares = Path.Combine(Path.GetTempPath(), $"lugares-{Guid.NewGuid():N}.json");
+                File.WriteAllText(arquivoLugares, JsonSerializer.Serialize(new Dictionary<string, Janela.LugarAgente> { ["ag"] = new("sala", 3, 4, 6) }));
+                Igual("agentes.lugar_salvo", new Janela.LugarAgente("sala", 3, 4, 6), Janela.LerLugares(arquivoLugares)["ag"]);
+                File.Delete(arquivoLugares);
+                Igual("agentes.lugar_sem_arquivo", 0, Janela.LerLugares(arquivoLugares).Count);
+                Verdade("papo.sem_tarefa_pendente", Enumerable.Range(0, 8).All(i => !Janela.Papo("Bia", 5, null, i).Ida.Contains("tarefa")));
             }
 
             // Divisão em múltiplos balões
@@ -1436,11 +1488,7 @@ static class Programa
                 Verdade("quadro.notificou", notificacoes > 0);
                 Verdade("quadro.historico_preenchido", repo2.Carregar("sala-1").Historico.Count >= 5);
 
-                // Vigia inteligente (atraso/debounce, leitura de recados, anti-loop e pausa)
-                repo2.ConfigurarVigia("sala-1", "Ana", ativo: true, atrasoSegundos: 45, lerNotas: true);
-                var cfgVigia = new RepositorioQuadro(pastaQuadro.FullName).Carregar("sala-1");
-                Verdade("vigia.persiste_config", cfgVigia.VigiaAtivo && cfgVigia.AtrasoVigiaSegundos == 45 && cfgVigia.VigiaLerNotas);
-
+                // Vigia (espera, leitura de recados, anti-loop e pausa)
                 var pastaVigia = Directory.CreateTempSubdirectory("Aurora-vigia-");
                 try
                 {
@@ -1461,11 +1509,6 @@ static class Programa
                     var proxNota = VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer);
                     Verdade("vigia.escolhe_nota_quando_sem_tarefa", proxNota is not null && proxNota.Agente.Id == "g1" && proxNota.Tarefas.Count == 0 && proxNota.Notas.Single().Id == nv.Id);
 
-                    // Desligar leitura de recados -> ignora nota
-                    rv.ConfigurarVigia("sv", "Ana", lerNotas: false);
-                    Verdade("vigia.ignora_nota_se_desligado", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer) is null);
-                    rv.ConfigurarVigia("sv", "Ana", lerNotas: true);
-
                     // Editar tarefa vista faz voltar como novidade
                     Thread.Sleep(5);
                     rv.AtualizarTarefa("sv", "Ana", tv.Id, descricao: "Alinhar logo e menu");
@@ -1482,42 +1525,549 @@ static class Programa
                     Verdade("vigia.corta_cadeia", VigiaQuadro.ProximoDespertar(rv.Carregar("sv"), timeV, EhGer, cadeiaAtual: VigiaQuadro.MaxCadeiaAutomatica) is null);
                     rv.MarcarTarefasVistas("sv", [tPassada]);
 
-                    // AgendaVigia: debounce, aguardando usuário, disparo, adiar e pausa
-                    var tvAgenda = rv.CriarTarefa("sv", "Ana", "Tarefa agendada", "", ColunaKanban.AFazer, "alta", "saulo");
+                    // Tarefas de agentes diferentes saem juntas; quem está ocupado fica para depois sem segurar os outros
+                    var tDev = rv.CriarTarefa("sv", "Ana", "Tarefa do dev", "", ColunaKanban.AFazer, "alta", "saulo");
+                    var tIsa = rv.CriarTarefa("sv", "Ana", "Tarefa da chefia", "", ColunaKanban.AFazer, "alta", "isa");
                     var dvAgenda = rv.Carregar("sv");
+                    Igual("vigia.juntas", $"{tDev.Id},{tIsa.Id}", string.Join(",", VigiaQuadro.ProximoDespertar(dvAgenda, timeV, EhGer)!.Tarefas.Select(t => t.Id).Order()));
+                    Igual("vigia.ocupado_nao_segura", tIsa.Id, VigiaQuadro.ProximoDespertar(dvAgenda, timeV, EhGer, ocupado: (id, _) => id == "d1")!.Tarefas.Single().Id);
+
+                    // Auxiliar: só a chefia tem; de preferência quem tem o cargo, nunca quem está ocupado
+                    var aux = new AgenteSala { Id = "x1", Nome = "Bia", Apelido = "bia", Cargo = "Auxiliar", SalaId = "sv" };
+                    Igual("auxiliar.cargo", "x1", VigiaQuadro.Auxiliar(chefe, [chefe, dev, aux], EhGer, _ => true)?.Id);
+                    Igual("auxiliar.ocupado", "d1", VigiaQuadro.Auxiliar(chefe, [chefe, dev, aux], EhGer, a => a.Id != "x1")?.Id);
+                    Verdade("auxiliar.ninguem", VigiaQuadro.Auxiliar(chefe, [chefe], EhGer, _ => true) is null && VigiaQuadro.Auxiliar(dev, [chefe, dev, aux], EhGer, _ => true) is null);
+
+                    // Agenda: espera, segura com a pessoa no quadro, dispara depois de fechado e pausa
                     var agenda = new AgendaVigia();
                     var t0 = new DateTimeOffset(2026, 12, 29, 16, 0, 0, TimeSpan.Zero);
-                    agenda.RegistrarMudanca("sv", t0, 30, origemHumana: true);
-                    var av1 = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(10));
-                    Verdade("agenda.contando", av1.Estado == EstadoVigia.Contando && av1.SegundosRestantes == 20 && av1.Pronto is null);
+                    AvaliacaoVigia Olhar(int s, bool editando = false, bool aberto = false, bool ocupados = false) =>
+                        agenda.Avaliar("sv", dvAgenda, timeV, EhGer, (_, _) => ocupados, editando, t0.AddSeconds(s), aberto);
+                    agenda.RegistrarMudanca("sv", t0, origemHumana: true);
+                    Verdade("agenda.contando", Olhar(4) is { Estado: EstadoVigia.Contando, SegundosRestantes: 6, Pronto: null });
+                    agenda.RegistrarMudanca("sv", t0.AddSeconds(8), origemHumana: true);
+                    Verdade("agenda.reinicia_a_cada_mexida", Olhar(11) is { Estado: EstadoVigia.Contando, SegundosRestantes: 7 });
+                    Verdade("agenda.segura_enquanto_edita", Olhar(60, editando: true) is { Estado: EstadoVigia.AguardandoUsuario, Pronto: null });
+                    Verdade("agenda.segura_quadro_aberto", Olhar(100, aberto: true) is { Estado: EstadoVigia.AguardandoUsuario, Pronto: null });
+                    Verdade("agenda.fechou_espera", Olhar(105).Estado == EstadoVigia.Contando);
+                    Verdade("agenda.todos_ocupados", Olhar(111, ocupados: true).Estado == EstadoVigia.Ocupado);
+                    Verdade("agenda.fechou_dispara", Olhar(111) is { Estado: EstadoVigia.Pronto, Pronto.Tarefas.Count: 2 });
 
-                    // Nova edição humana reinicia o timer (não dispara na hora)
-                    agenda.RegistrarMudanca("sv", t0.AddSeconds(25), 30, origemHumana: true);
-                    var av2 = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(31));
-                    Verdade("agenda.debounce_reinicia", av2.Estado == EstadoVigia.Contando && av2.SegundosRestantes == 24);
-
-                    // Enquanto usuário está digitando, segura o disparo
-                    var avEdit = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: true, t0.AddSeconds(60));
-                    Verdade("agenda.segura_enquanto_edita", avEdit.Estado == EstadoVigia.AguardandoUsuario && avEdit.Pronto is null);
-
-                    // Adiar estende o relógio
-                    agenda.Adiar(t0.AddSeconds(60), 30);
-                    var avAdiado = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(80));
-                    Verdade("agenda.adiar", avAdiado.Estado == EstadoVigia.Contando && avAdiado.SegundosRestantes >= 20);
-
-                    // Ao estourar o tempo, dispara Pronto
-                    var avPronto = agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(130));
-                    Verdade("agenda.dispara_pronto", avPronto.Estado == EstadoVigia.Pronto && avPronto.Pronto?.Tarefas.Single().Id == tvAgenda.Id);
-
-                    // Pausa por :parar até alteração humana ou OlharAgora
+                    // :parar pausa até a pessoa mexer de novo
                     agenda.PausarPorParada();
-                    Verdade("agenda.pausado", agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(200)).Estado == EstadoVigia.Pausado);
-                    agenda.OlharAgora("sv", t0.AddSeconds(201));
-                    Verdade("agenda.olhar_agora", agenda.Avaliar("sv", dvAgenda, timeV, EhGer, ocupado: false, usuarioEditando: false, t0.AddSeconds(201)).Estado == EstadoVigia.Pronto);
+                    Verdade("agenda.pausado", Olhar(200).Estado == EstadoVigia.Pausado);
+                    agenda.RegistrarMudanca("sv", t0.AddSeconds(201), origemHumana: true);
+                    Verdade("agenda.volta_ao_mexer", Olhar(212).Estado == EstadoVigia.Pronto);
+
+                    // Auto-registro de tarefas vindas do chat ou PV
+                    Verdade("quadro.auto_detecta_tarefa",
+                        RepositorioQuadro.DeveRegistrarTarefaAutomatica("preciso arruma sala, colocando mesa executiva, cadeira e computadores. conseque?")
+                        && RepositorioQuadro.DeveRegistrarTarefaAutomatica("@carlos cria um site de portfolio")
+                        && RepositorioQuadro.DeveRegistrarTarefaAutomatica("pesquisa os melhores notebooks para escritorio")
+                        && RepositorioQuadro.DeveRegistrarTarefaAutomatica("quero um relatorio de vendas da semana"));
+
+                    Verdade("quadro.auto_ignora_conversa_e_comandos",
+                        !RepositorioQuadro.DeveRegistrarTarefaAutomatica("oi")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica("tudo bem?")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica("obrigado, valeu!")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica("qual seu nome?")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica("preciso falar contigo")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica("cria uma tarefa no kanban para revisar o site")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica("apaga a tarefa #2")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica(":parar")
+                        && !RepositorioQuadro.DeveRegistrarTarefaAutomatica("[PLANO APROVADO] execute"));
+
+                    string tituloLimpo = RepositorioQuadro.TituloAutomatico("@carlos preciso arruma sala, colocando mesa executiva, cadeira e computadores. conseque?");
+                    Igual("quadro.auto_titulo", "Preciso arruma sala, colocando mesa executiva, cadeira e computadores", tituloLimpo);
+
+                    var ra = new RepositorioQuadro(pastaVigia.FullName);
+                    var tAuto1 = ra.RegistrarTarefaAutomatica("sa", "Bakeend007", tituloLimpo, "pedido original", "saulo", ["pv"]);
+                    Verdade("quadro.auto_criada_fazendo", tAuto1.Coluna == ColunaKanban.Fazendo && tAuto1.Responsavel == "saulo" && tAuto1.Etiquetas.Contains("pv"));
+                    Verdade("quadro.auto_nao_acorda_vigia_fazendo", VigiaQuadro.ProximoDespertar(ra.Carregar("sa"), timeV, EhGer) is null);
+
+                    var tAutoDup = ra.RegistrarTarefaAutomatica("sa", "Bakeend007", tituloLimpo, "pedido repetido", "saulo", ["pv"]);
+                    Igual("quadro.auto_reutiliza_sem_duplicar", tAuto1.Id, tAutoDup.Id);
+
+                    var tAutoFim = ra.FinalizarTarefaAutomatica("sa", "Saulo", tAuto1.Id, ColunaKanban.Concluido, "Mesa e computadores colocados.");
+                    Verdade("quadro.auto_concluida_com_comentario", tAutoFim is not null && tAutoFim.Coluna == ColunaKanban.Concluido && tAutoFim.Comentarios.LastOrDefault()?.Texto == "Mesa e computadores colocados.");
+                    Verdade("quadro.auto_nao_acorda_vigia_concluida", VigiaQuadro.ProximoDespertar(ra.Carregar("sa"), timeV, EhGer) is null);
+
+                    var tAuto2 = ra.RegistrarTarefaAutomatica("sa", "Bakeend007", "Montar sala de reuniao", "montar sala", "saulo", ["chat"]);
+                    var tAutoInt = ra.FinalizarTarefaAutomatica("sa", "Saulo", tAuto2.Id, ColunaKanban.AFazer, "Execução interrompida.");
+                    Verdade("quadro.auto_interrompida_volta_sem_loop", tAutoInt is not null && tAutoInt.Coluna == ColunaKanban.AFazer && tAutoInt.Comentarios.LastOrDefault()?.Texto == "Execução interrompida." && VigiaQuadro.ProximoDespertar(ra.Carregar("sa"), timeV, EhGer) is null);
                 }
                 finally { pastaVigia.Delete(true); }
             }
             finally { pastaQuadro.Delete(true); }
+        }
+
+        // 22) Novas melhorias da IA nativa (memória híbrida/sala, ferramentas nativas/stream, Utility AI, Liberdade/Projeto incremental, eventos reativos)
+        {
+            var pastaNv = Directory.CreateTempSubdirectory("Aurora-ia-nativa-");
+            try
+            {
+                // 22a) Memória híbrida (stemming + sinônimos PT-BR + embeddings mock + cache vetores.json) e SALA_MEMORY.md
+                var memH = new MemoriaAgente(Path.Combine(pastaNv.FullName, "agentes"));
+                var agH = new AgenteSala { Id = "h1", Nome = "Nora", Apelido = "nora", SalaId = "sala-h", SalaNome = "Lab", Provedor = "openrouter", Cargo = "Dev" };
+                memH.SalvarAgente(agH, soul: "Dev prática e objetiva.");
+                memH.AdicionarMemoriaLonga(agH.Id, "A autenticação do painel usa token JWT");
+                memH.AdicionarMemoriaLonga(agH.Id, "Ontem corrigiu o erro do menu mobile");
+
+                var resLogin = memH.BuscarMemorias(agH.Id, "login");
+                Verdade("hibrida.sinonimo_login", resLogin.Count > 0 && resLogin[0].Texto.Contains("autenticação"));
+                var resBug = memH.BuscarMemorias(agH.Id, "arrumar bug");
+                Verdade("hibrida.sinonimo_bug", resBug.Count > 0 && resBug[0].Texto.Contains("corrigiu o erro"));
+
+                int chamadasEmbed = 0;
+                Task<float[]?> EmbedMock(string texto, CancellationToken _)
+                {
+                    chamadasEmbed++;
+                    string s = MemoriaAgente.Simples(texto);
+                    float[] v = s.Contains("jwt") || s.Contains("login") || s.Contains("autenticacao") ? [1f, 0f] : [0f, 1f];
+                    return Task.FromResult<float[]?>(v);
+                }
+                var h1 = memH.BuscarMemoriasHibridoAsync(agH.Id, "login", limite: 2, salaId: agH.SalaId, embedder: EmbedMock).GetAwaiter().GetResult();
+                int chamadasPrimeira = chamadasEmbed;
+                var h2 = memH.BuscarMemoriasHibridoAsync(agH.Id, "login", limite: 2, salaId: agH.SalaId, embedder: EmbedMock).GetAwaiter().GetResult();
+                Verdade("hibrida.embedding_rank", h1.Count > 0 && h1[0].Texto.Contains("autenticação"));
+                Verdade("hibrida.embedding_cache", File.Exists(Path.Combine(memH.PastaAgente(agH.Id), "vetores.json")) && chamadasEmbed == chamadasPrimeira && h2.Count > 0);
+
+                // SALA_MEMORY.md + tags [MEMORIA_SALA], [CORRIGIR_SALA], [ESQUECER_SALA]
+                Verdade("sala_mem.add", memH.AdicionarMemoriaSala(agH.SalaId, "Projeto usa tema escuro"));
+                Verdade("sala_mem.dedup", !memH.AdicionarMemoriaSala(agH.SalaId, "projeto usa tema escuro"));
+                var (limpaSala, _) = MemoriaAgente.ExtrairMemoriasDaResposta("Feito!\n[MEMORIA_SALA: Sem emojis no chat]\n[CORRIGIR_SALA 1: Projeto usa tema claro]\nOk.");
+                Igual("sala_mem.limpa_fala", "Feito!\n\nOk.", limpaSala);
+                var vistasSala = memH.LinhasMemoriaSala(agH.SalaId);
+                memH.AplicarMarcas(agH.Id, memH.LinhasMemoria(agH.Id), "[MEMORIA_SALA: Sem emojis no chat]\n[CORRIGIR_SALA 1: Projeto usa tema claro]", salaId: agH.SalaId, vistasSala: vistasSala);
+                Verdade("sala_mem.aplicou_corrigir", memH.LinhasMemoriaSala(agH.SalaId).Count == 2 && memH.LinhasMemoriaSala(agH.SalaId)[0].Contains("tema claro"));
+                memH.AplicarMarcas(agH.Id, memH.LinhasMemoria(agH.Id), "[ESQUECER_SALA 2]", salaId: agH.SalaId, vistasSala: memH.LinhasMemoriaSala(agH.SalaId));
+                Igual("sala_mem.esqueceu", 1, memH.LinhasMemoriaSala(agH.SalaId).Count);
+                Verdade("sala_mem.no_prompt", memH.MontarContextoPrompt(agH, "Ana", "oi").Contains("[Memória compartilhada da sala]") && memH.MontarContextoPrompt(agH, "Ana", "oi").Contains("tema claro"));
+
+                Igual("intencao.conversa", IntencaoPedido.ConversaSimples, MemoriaAvancada.ClassificarIntencao("oi tudo bem?"));
+                Igual("intencao.obra", IntencaoPedido.ObraQuarto, MemoriaAvancada.ClassificarIntencao("coloca um sofa no quarto"));
+                Igual("intencao.codigo", IntencaoPedido.CodigoOuWeb, MemoriaAvancada.ClassificarIntencao("cria um site html com css"));
+                Igual("intencao.quadro", IntencaoPedido.Quadro, MemoriaAvancada.ClassificarIntencao("adiciona uma tarefa no kanban"));
+                Verdade("orcamento.conversa_simples_omite_nav", !memH.MontarContextoPrompt(new AgenteSala { Id = agH.Id, SalaId = agH.SalaId, Provedor = "claude" }, "Ana", "oi, tudo bem?").Contains("[NAVEGADOR:"));
+
+                // 22b) FerramentasNativas + LeitorStreamApi + fallback automático + SessaoChatApi
+                var sandboxDir = Directory.CreateDirectory(Path.Combine(pastaNv.FullName, "proj"));
+                bool bloqueouFora = false;
+                try { FerramentasNativas.ResolverSeguro(sandboxDir.FullName, "../fora.txt"); } catch (UnauthorizedAccessException) { bloqueouFora = true; }
+                Verdade("ferramentas.bloqueia_traversal", bloqueouFora);
+                bool bloqueouAbs = false;
+                try { FerramentasNativas.ResolverSeguro(sandboxDir.FullName, Path.GetFullPath(pastaNv.FullName)); } catch (UnauthorizedAccessException) { bloqueouAbs = true; }
+                Verdade("ferramentas.bloqueia_absoluto", bloqueouAbs);
+
+                var ctxF = new ContextoFerramentas
+                {
+                    PastaBase = sandboxDir.FullName,
+                    AoQuadro = t => t.Contains("criar_tarefa") ? "Quadro: criou #1" : null,
+                };
+                Verdade("ferramentas.escrever", FerramentasNativas.ExecutarFerramentaAsync(new("c1", "escrever_arquivo", """{"caminho":"src/app.txt","conteudo":"linha1\nlinha2\n"}"""), ctxF, default).GetAwaiter().GetResult().Contains("Arquivo salvo"));
+                Verdade("ferramentas.editar", FerramentasNativas.ExecutarFerramentaAsync(new("c2", "editar_arquivo", """{"caminho":"src/app.txt","buscar":"linha2","substituir":"linhaDois"}"""), ctxF, default).GetAwaiter().GetResult().Contains("editado"));
+                Verdade("ferramentas.ler", FerramentasNativas.ExecutarFerramentaAsync(new("c3", "ler_arquivo", """{"caminho":"src/app.txt"}"""), ctxF, default).GetAwaiter().GetResult().Contains("2: linhaDois"));
+                Verdade("ferramentas.listar", FerramentasNativas.ExecutarFerramentaAsync(new("c4", "listar_arquivos", "{}"), ctxF, default).GetAwaiter().GetResult().Contains("src/app.txt"));
+                Verdade("ferramentas.buscar", FerramentasNativas.ExecutarFerramentaAsync(new("c5", "buscar_texto", """{"termo":"linhadois"}"""), ctxF, default).GetAwaiter().GetResult().Contains("src/app.txt:2:"));
+                Verdade("ferramentas.quadro", FerramentasNativas.ExecutarFerramentaAsync(new("c6", "atualizar_quadro", """{"operacoes_json":"[{\"op\":\"criar_tarefa\",\"titulo\":\"Teste\"}]"}"""), ctxF, default).GetAwaiter().GetResult().Contains("criou #1"));
+                Verdade("ferramentas.memoria", FerramentasNativas.ExecutarFerramentaAsync(new("c7", "salvar_memoria", """{"acao":"adicionar","texto":"Prefere dotnet"}"""), ctxF, default).GetAwaiter().GetResult().Contains("[MEMORIA:") && ctxF.MarcasMemoria.Count == 1);
+
+                // SSE OpenAI
+                var estSse = new LeitorStreamApi.EstadoStream();
+                LeitorStreamApi.ProcessarLinhaSse("""data: {"choices":[{"delta":{"content":"Ola "}}]}""", estSse);
+                LeitorStreamApi.ProcessarLinhaSse("""data: {"choices":[{"delta":{"content":"mundo"}}]}""", estSse);
+                LeitorStreamApi.ProcessarLinhaSse("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{"name":"ler_arquivo","arguments":"{\"cam"}}]}}]}""", estSse);
+                LeitorStreamApi.ProcessarLinhaSse("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"inho\":\"a.txt\"}"}}]}}],"usage":{"total_tokens":42}}""", estSse);
+                LeitorStreamApi.ProcessarLinhaSse("data: [DONE]", estSse);
+                Igual("stream.sse_texto", "Ola mundo", estSse.Texto.ToString());
+                Igual("stream.sse_tool", "ler_arquivo", estSse.ConstruirChamadas().Single().Nome);
+                Igual("stream.sse_args", """{"caminho":"a.txt"}""", estSse.ConstruirChamadas().Single().ArgumentosJson);
+                Igual("stream.sse_tokens", 42, estSse.Tokens);
+
+                // NDJSON Ollama
+                var estOl = new LeitorStreamApi.EstadoStream();
+                LeitorStreamApi.ProcessarLinhaOllama("""{"message":{"content":"Oi "},"done":false}""", estOl);
+                LeitorStreamApi.ProcessarLinhaOllama("""{"message":{"content":"do Ollama","tool_calls":[{"function":{"name":"listar_arquivos","arguments":{}}}]},"done":true,"prompt_eval_count":10,"eval_count":5}""", estOl);
+                Igual("stream.ollama_texto", "Oi do Ollama", estOl.Texto.ToString());
+                Igual("stream.ollama_tool", "listar_arquivos", estOl.ConstruirChamadas().Single().Nome);
+                Igual("stream.ollama_tokens", 15, estOl.Tokens);
+
+                // Loop agêntico + fallback automático de visão/tools + sessão API
+                var sessApi = new SessaoChatApi(memH.PastaAgente(agH.Id));
+                string fotoFake = Path.Combine(pastaNv.FullName, "fake.png");
+                File.WriteAllBytes(fotoFake, [1, 2, 3, 4]);
+                int turnoLoop = 0;
+                var ctxLoop = new ContextoFerramentas { PastaBase = sandboxDir.FullName };
+                var (respLoop, tokLoop) = FerramentasNativas.ExecutarLoopAsync(
+                    "teste-cap|modelo-x",
+                    "[Identidade]\nVoce e Nora.\n[Ana disse]\nCrie e leia nota.txt",
+                    sessApi,
+                    ctxLoop,
+                    (req, _) =>
+                    {
+                        if (req.UsarVisao) return Task.FromResult(new RespostaChatNativa("", [], 0, 400, "visao nao suportada"));
+                        turnoLoop++;
+                        if (turnoLoop == 1) return Task.FromResult(new RespostaChatNativa("Vou criar.", [new("c1", "escrever_arquivo", """{"caminho":"nota.txt","conteudo":"ola-loop"}""")], 20));
+                        if (turnoLoop == 2) return Task.FromResult(new RespostaChatNativa("", [new("c2", "ler_arquivo", """{"caminho":"nota.txt"}""")], 30));
+                        return Task.FromResult(new RespostaChatNativa("Concluido: ola-loop", [], 45));
+                    },
+                    caminhoImagem: fotoFake).GetAwaiter().GetResult();
+                Verdade("loop.fallback_visao", !FerramentasNativas.ObterCapacidades("teste-cap|modelo-x").SuportaVisao);
+                Verdade("loop.resultado", respLoop.Contains("ola-loop") && tokLoop == 45 && File.Exists(Path.Combine(sandboxDir.FullName, "nota.txt")));
+                Verdade("loop.sessao_salva", sessApi.Carregar().Count == 2);
+                memH.LimparSessao(agH.Id);
+                Igual("loop.sessao_limpa", 0, sessApi.Carregar().Count);
+
+                // 22c) Utility AI (VidaAgente) + BancoFalas + PapoContextual
+                var vida = new GerenciadorVida(Path.Combine(pastaNv.FullName, "vida.json"));
+                var agoraVida = new DateTimeOffset(2026, 12, 31, 10, 0, 0, TimeSpan.FromHours(-3));
+                vida.DefinirEstado("v1", energia: 0.15, social: 0.90, foco: 0.50, humor: 0.70, ultimaAcao: "", agora: agoraVida);
+                string acaoCansado = vida.EscolherAcao("v1", "Dev", "", ["cafe", "dancar", "estante"], agoraVida, 0, ruido: 0);
+                Igual("vida.cansado_cafe", "cafe", acaoCansado);
+                vida.DefinirEstado("v2", energia: 0.90, social: 0.10, foco: 0.50, humor: 0.80, ultimaAcao: "", agora: agoraVida);
+                Igual("vida.isolado_conversar", "conversar", vida.EscolherAcao("v2", "Dev", "", ["conversar", "estante", "planta"], agoraVida, 0, ruido: 0));
+                vida.DefinirEstado("v3", energia: 0.85, social: 0.85, foco: 0.80, humor: 0.70, ultimaAcao: "", agora: agoraVida);
+                Igual("vida.gerente_quadro", "quadro", vida.EscolherAcao("v3", "Gerente", "", ["quadro", "planta", "tv"], agoraVida, 3, ruido: 0));
+                vida.RegistrarAcaoLivre("v3", "quadro");
+                Verdade("vida.nao_repete_ultima", vida.EscolherAcao("v3", "Gerente", "", ["quadro", "planta"], agoraVida, 3, ruido: 0) == "planta");
+                Mobilia MovelUso(string classe, string nome, bool senta = false) => new(classe, nome, "other", 1, 1, 1, false, senta, false, false, false, "", "");
+                string UsoDe(Mobilia i) => string.Join(",", Janela.UsosDeMovel.Where(u => u.Serve(i)).Select(u => u.Acao));
+                Igual("vida.usa_moveis", "jogar|musica|cozinhar|fogueira|estrelas|treinar||", string.Join("|", UsoDe(MovelUso("arcade_c23_space", "Arcade Space Invaders")), UsoDe(MovelUso("jukebox*1", "Jukebox")), UsoDe(MovelUso("ktchn_stove", "Fogão")),
+                    UsoDe(MovelUso("campfire", "Fogueira")), UsoDe(MovelUso("attic15_telescope", "Telescópio Cosmos ")), UsoDe(MovelUso("rare_pbag*0", "Habbosaco de pancadas I")), UsoDe(MovelUso("school_console", "Carteira")), UsoDe(MovelUso("arcade_chair", "Cadeira", senta: true))));
+                // Quarto vazio por quatro horas: varia, não repete em seguida e quase não dança.
+                string[] semMoveis = ["passear", "olhar", "pensar", "chao", "brincar", "corrida", "dancar"];
+                var sorteVida = new Random(7);
+                var feitas = new Dictionary<string, List<string>> { ["r1"] = [], ["r2"] = [] };
+                foreach (var (id, lista) in feitas)
+                {
+                    vida.DefinirEstado(id, energia: 0.80, social: 0.98, foco: 0.65, humor: 1, ultimaAcao: "dancar", agora: agoraVida);
+                    for (var t = agoraVida; t < agoraVida.AddHours(4); t = t.AddSeconds(20))
+                    {
+                        lista.Add(vida.EscolherAcao(id, "Dev", "", semMoveis, t, 0, rng: sorteVida));
+                        vida.RegistrarAcaoLivre(id, lista[^1], agora: t);
+                    }
+                    var contas = lista.GroupBy(a => a).ToDictionary(g => g.Key, g => g.Count());
+                    string resumoVida = string.Join(", ", contas.OrderByDescending(c => c.Value).Select(c => $"{c.Key} {c.Value * 100 / lista.Count}%"));
+                    Verdade($"vida.quarto_vazio_varia ({resumoVida})", semMoveis.All(contas.ContainsKey) && contas.Values.Max() < lista.Count * 0.45 && contas["dancar"] <= 12
+                        && lista.Zip(lista.Skip(1)).All(p => p.First != p.Second));
+                }
+                Verdade("vida.humor_passa", vida.Estado("r1").Humor < 1);
+                double afinAntes = vida.Afinidade("v1", "v2");
+                vida.RegistrarTrabalhoConcluido("v1", ["v2"]);
+                Verdade("vida.afinidade_sobe", vida.Afinidade("v1", "v2") > afinAntes);
+
+                var papoCtx = Janela.PapoContextual(agH, "", null, "", memH.PastaAgente(agH.Id), null, "Leo", 0, "Header", 0);
+                Verdade("vida.papo_contextual", papoCtx.Ida.Length > 0 && papoCtx.Volta.Length > 0);
+                Verdade("vida.salva_banco_falas", BancoFalas.SalvarSeValido(memH.PastaAgente(agH.Id), BancoFalas.CalcularHash("Dev", ""), JsonSerializer.SerializeToElement(new
+                {
+                    saudacoes = new[] { "Fala {colega}, tudo compilando?" },
+                    respostas = new[] { "100% por aqui!" },
+                })));
+                Verdade("vida.usa_banco_falas", Janela.PapoContextual(agH, "", null, "", memH.PastaAgente(agH.Id), null, "Leo", 1, null, 0).Ida.Contains("Fala Leo"));
+
+                // 22d) Roteamento (ParaEtapaLeve) + Liberdade persistida + Projeto incremental na pasta
+                var agPesado = new AgenteSala { Id = "p1", Provedor = "claude", Modelo = "claude-opus-4-6", ModeloRapido = "claude-haiku-4-5", Raciocinio = "high" };
+                var agLeve = ExecutorAgente.ParaEtapaLeve(agPesado);
+                Igual("roteamento.modelo_rapido", "claude-haiku-4-5", agLeve.Modelo);
+                Igual("roteamento.raciocinio_baixo", "low", agLeve.Raciocinio);
+
+                var rq = new RepositorioQuadro(Path.Combine(pastaNv.FullName, "quadros"));
+                rq.DefinirMissao("sm", "Ana", "Manter o site com testes verdes");
+                int tid = rq.CriarTarefa("sm", "Ana", "Criar API").Id;
+                rq.RegistrarTentativaLiberdade("sm", tid);
+                var rq2 = new RepositorioQuadro(Path.Combine(pastaNv.FullName, "quadros"));
+                Igual("liberdade.missao_persiste", "Manter o site com testes verdes", rq2.Carregar("sm").MissaoSala);
+                Verdade("liberdade.tentativa_persiste", rq2.Carregar("sm").TarefasTentadasLiberdade.Contains(tid));
+                Verdade("liberdade.missao_no_prompt", rq2.FormatarParaPrompt("sm", agH, true).Contains("Manter o site com testes verdes"));
+                Igual("eventos.falha_1", 1, rq2.RegistrarFalhaTarefa("sm", tid));
+                Igual("eventos.falha_2", 2, rq2.RegistrarFalhaTarefa("sm", tid));
+                rq2.ConcluirTarefa("sm", "Nora", tid, "OK");
+                Igual("eventos.falha_limpa_ao_concluir", 0, rq2.Carregar("sm").FalhasTarefa.GetValueOrDefault(tid));
+
+                // ProjetoEquipe com executarNaPasta (edita no disco sem JSON gigante)
+                var gP = new AgenteSala { Apelido = "ana", Cargo = "Gerente" };
+                var dP = new AgenteSala { Apelido = "leo", Cargo = "QA" };
+                var projInc = new ProjetoEquipe(Path.Combine(pastaNv.FullName, "proj-inc"), "Implementar soma", [gP, dP]);
+                int usosPasta = 0;
+                try
+                {
+                    projInc.ExecutarAsync(
+                        (a, etapa, _) =>
+                        {
+                            if (etapa == "Divisão")
+                                return Task.FromResult(JsonSerializer.SerializeToElement(new
+                                {
+                                    fala = "plano",
+                                    ambiente = "node",
+                                    tarefas = new[]
+                                    {
+                                        new { agente = "ana", objetivo = "somar", arquivos = new[] { "soma.mjs", "README.md" } },
+                                        new { agente = "leo", objetivo = "testar", arquivos = new[] { "test.mjs" } },
+                                    },
+                                }));
+                            if (etapa == "Revisão")
+                                return Task.FromResult(JsonSerializer.SerializeToElement(new { fala = "ok", aprovado = true, instrucoes = "rodar node --test" }));
+                            return Task.FromResult(JsonSerializer.SerializeToElement(new { fala = "ok" }));
+                        },
+                        (_, _) => { },
+                        CancellationToken.None,
+                        executarNaPasta: (a, etapa, instr, _, staging) =>
+                        {
+                            if (instr.Contains("é você quem escreve os arquivos") && instr.Contains("Implementar soma")) usosPasta++;
+                            if (etapa == "Implementação" && a == gP)
+                            {
+                                File.WriteAllText(Path.Combine(staging, "soma.mjs"), "export const soma=(a,b)=>a+b");
+                                File.WriteAllText(Path.Combine(staging, "README.md"), "node --test test.mjs");
+                            }
+                            if (etapa == "Implementação" && a == dP)
+                            {
+                                File.WriteAllText(Path.Combine(staging, "test.mjs"), "import test from 'node:test';import assert from 'node:assert/strict';import {soma} from './soma.mjs';test('soma',()=>assert.equal(soma(2,3),5));");
+                            }
+                            return Task.FromResult<string?>("Arquivos gravados no disco.");
+                        },
+                        testarProjeto: (versao, amb, _) =>
+                        {
+                            bool ok = amb == "node" && File.Exists(Path.Combine(versao, "soma.mjs")) && File.Exists(Path.Combine(versao, "test.mjs"));
+                            return Task.FromResult((ok, ok ? "ok: teste simulado" : "falhou"));
+                        }).GetAwaiter().GetResult();
+                    Verdade("projeto.incremental_pasta", usosPasta == 2 && projInc.Aguardando && File.Exists(Path.Combine(projInc.Pasta, "versao-1", "soma.mjs")));
+                }
+                catch (Exception e)
+                {
+                    string rel = Path.Combine(projInc.Pasta, "relatorio.txt");
+                    Console.WriteLine($"projInc erro: {e.Message}\n{(File.Exists(rel) ? File.ReadAllText(rel) : "(sem relatorio)")}");
+                    Verdade("projeto.incremental_pasta", false);
+                }
+
+                // 22e) CoordenadorEventosSala
+                var evSala = new CoordenadorEventosSala(Path.Combine(pastaNv.FullName, "visitas.json"));
+                var tEv = new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+                Verdade("eventos.boas_vindas_primeira_com_novidade", evSala.AvaliarBoasVindas("s1", tEv, true));
+                Verdade("eventos.boas_vindas_cooldown", !evSala.AvaliarBoasVindas("s1", tEv.AddMinutes(10), true));
+                Verdade("eventos.boas_vindas_apos_30m", evSala.AvaliarBoasVindas("s1", tEv.AddMinutes(41), false));
+                Verdade("eventos.resumo_boas_vindas", CoordenadorEventosSala.MontarResumoBoasVindas("Ana", 2, 1, 3).Contains("1 tarefa concluida") && CoordenadorEventosSala.MontarResumoBoasVindas("Ana", 2, 1, 3).Contains("2 pendentes"));
+                Verdade("eventos.movel_cooldown", evSala.PodeReagirMovelNovo("s1", tEv) && !evSala.PodeReagirMovelNovo("s1", tEv.AddSeconds(20)) && evSala.PodeReagirMovelNovo("s1", tEv.AddSeconds(50)));
+                Verdade("eventos.movel_cafe", CoordenadorEventosSala.ComentarioMovelNovo("Maquina de Cafe", "vending_machine", null, 0).Contains("cafe"));
+                Verdade("eventos.movel_pc", CoordenadorEventosSala.ComentarioMovelNovo("Computador", "electronics", null, 0).Contains("Estacao"));
+            }
+            finally
+            {
+                try { pastaNv.Delete(true); } catch (IOException) { }
+            }
+        }
+
+        // 23) Plano do gerente com revisão e aprovação pelo dono
+        {
+            var pastaPlano = Directory.CreateTempSubdirectory("Aurora-plano-");
+            try
+            {
+                // 23a) Detecção de pedidos grandes
+                Verdade("plano.grande_sistema", PlanoGerente.ParecePedidoGrande("cria um sistema completo de vendas com login, carrinho e painel"));
+                Verdade("plano.grande_reforma", PlanoGerente.ParecePedidoGrande("reforma o quarto inteiro em estilo retro"));
+                Verdade("plano.pequeno_oi", !PlanoGerente.ParecePedidoGrande("oi, tudo bem?"));
+                Verdade("plano.pequeno_cadeira", !PlanoGerente.ParecePedidoGrande("coloca uma cadeira"));
+                Verdade("plano.ignora_aprovado", !PlanoGerente.ParecePedidoGrande("[PLANO APROVADO PELO CHEFE] cria um sistema completo do zero"));
+
+                // 23b) Atalhos de chat
+                Igual("plano.atalho_revisar", "revisar", PlanoGerente.LerAtalhoChat(":plano"));
+                Igual("plano.atalho_aprovar", "aprovar", PlanoGerente.LerAtalhoChat("aprovar plano"));
+                Igual("plano.atalho_rejeitar", "rejeitar", PlanoGerente.LerAtalhoChat(":rejeitar"));
+                Verdade("plano.atalho_nulo", PlanoGerente.LerAtalhoChat("oi pessoal") is null);
+
+                // 23c) Extração JSON com cercas markdown + remoção da fala visível
+                var gerente = new AgenteSala { Id = "g1", Nome = "Isa", Apelido = "isa", Cargo = "Gerente", SalaId = "sala-p", Provedor = "claude" };
+                var dev = new AgenteSala { Id = "d1", Nome = "Leo", Apelido = "leo", Cargo = "Dev", SalaId = "sala-p", Provedor = "codex" };
+                string respostaJson = """
+                    Preparei o plano para voce revisar antes de comecar.
+                    [PLANO]
+                    ```json
+                    {
+                      "titulo": "Portal de Vendas",
+                      "resumo": "Criar base web com login, catalogo e carrinho.",
+                      "etapas": [
+                        {"titulo": "Autenticacao", "descricao": "Tela e validacao", "responsavel": "@leo", "criterio": "Login funcionando"},
+                        {"titulo": "Catalogo", "descricao": "Listagem e busca", "responsavel": "isa", "criterio": "Filtro ok"}
+                      ],
+                      "riscos": ["Dependencia de API externa"],
+                    }
+                    ```
+                    [/PLANO]
+                    """;
+                var extraido = PlanoGerente.Extrair(respostaJson, gerente, "cria um portal de vendas");
+                Verdade("plano.extrai_json", extraido is not null && extraido.Titulo == "Portal de Vendas" && extraido.Etapas.Count == 2 && extraido.Etapas[0].Responsavel == "leo" && extraido.Etapas[0].Criterio == "Login funcionando" && extraido.Riscos.Count == 1);
+                Igual("plano.sem_bloco", "Preparei o plano para voce revisar antes de comecar.", PlanoGerente.SemBloco(respostaJson));
+
+                // 23d) Fallback Markdown sem JSON
+                string respostaMd = "[PLANO]\n# Reforma do Hotel\n1. Trocar piso da recepcao\n2. Organizar area de cafe\n[/PLANO]";
+                var extraidoMd = PlanoGerente.Extrair(respostaMd, gerente, "reforma o hotel");
+                Verdade("plano.extrai_markdown", extraidoMd is not null && extraidoMd.Titulo == "Reforma do Hotel" && extraidoMd.Etapas.Count == 2);
+
+                // 23e) Persistência em RepositorioPlanos
+                var repoP = new RepositorioPlanos(Path.Combine(pastaPlano.FullName, "planos"));
+                repoP.Salvar(extraido!);
+                var repoP2 = new RepositorioPlanos(Path.Combine(pastaPlano.FullName, "planos"));
+                Igual("plano.repo_pendente", extraido!.Id, repoP2.ObterPendente("sala-p")?.Id);
+                repoP2.AtualizarEstado("sala-p", extraido.Id, EstadoPlano.EmExecucao, "Texto editado pelo chefe", "Priorizar mobile");
+                Verdade("plano.repo_execucao", repoP2.ObterPendente("sala-p") is null && repoP2.ObterAtivo("sala-p")?.Estado == EstadoPlano.EmExecucao);
+                Verdade("plano.repo_texto_editado", repoP2.ObterAtivo("sala-p")?.TextoEditavel == "Texto editado pelo chefe");
+                repoP2.AtualizarEstado("sala-p", extraido.Id, EstadoPlano.Concluido);
+                Verdade("plano.repo_concluido_sai_ativo", repoP2.ObterAtivo("sala-p") is null);
+
+                // 23f) Prompt: gerente recebe [PLANO] apenas antes da aprovação; dev não recebe
+                var memP = new MemoriaAgente(Path.Combine(pastaPlano.FullName, "agentes"));
+                memP.SalvarAgente(gerente);
+                memP.SalvarAgente(dev);
+                string promptGer = memP.MontarContextoPrompt(gerente, "Ana", "cria um sistema completo de vendas com login, carrinho e painel", colegasSala: [gerente, dev]);
+                string promptGerAprov = memP.MontarContextoPrompt(gerente, "Ana", PlanoGerente.FormatarParaExecucao(extraido), colegasSala: [gerente, dev], planoAprovado: true);
+                string promptDev = memP.MontarContextoPrompt(dev, "Ana", "cria um sistema completo de vendas com login, carrinho e painel", colegasSala: [gerente, dev]);
+                Verdade("plano.prompt_gerente", promptGer.Contains("[Plano antes de executar]") && promptGer.Contains("[Sinal de pedido grande]"));
+                Verdade("plano.prompt_aprovado_sem_bloco", !promptGerAprov.Contains("[Plano antes de executar]"));
+                Verdade("plano.prompt_dev_sem_bloco", !promptDev.Contains("[Plano antes de executar]"));
+
+                // 23g) ColaborarAsync e ConstruirAsync interrompem imediatamente com [PLANO]
+                int chamouColega = 0;
+                string rCol = ExecutorAgente.ColaborarAsync(
+                    "p",
+                    _ => Task.FromResult("Veja o plano @leo.\n[PLANO]{\"titulo\":\"Teste\",\"etapas\":[\"A\"]}[/PLANO]"),
+                    _ => { chamouColega++; return Task.FromResult<string?>("resposta"); },
+                    () => true).GetAwaiter().GetResult();
+                Verdade("plano.colaborar_para", chamouColega == 0 && PlanoGerente.ContemBloco(rCol));
+
+                int voltasPlano = 0;
+                string rCon = ExecutorAgente.ConstruirAsync(
+                    "p",
+                    _ => { voltasPlano++; return Task.FromResult("Vou montar tudo.\n[PLANO]{\"titulo\":\"Obra\",\"etapas\":[\"A\"]}[/PLANO]"); },
+                    _ => Task.FromResult(JsonSerializer.SerializeToElement(new { fala = "", retorno = "nao" })),
+                    () => true).GetAwaiter().GetResult();
+                Verdade("plano.construir_para_sem_cobranca", voltasPlano == 1 && PlanoGerente.ContemBloco(rCon));
+
+                // 23h) FerramentasNativas com propor_plano encerra o loop imediatamente
+                var ctxPlano = new ContextoFerramentas { PastaBase = pastaPlano.FullName, PermitirProporPlano = true };
+                int turnosLoopPlano = 0;
+                var (respLoopPlano, _) = FerramentasNativas.ExecutarLoopAsync(
+                    "teste-plano|m1",
+                    "[Identidade]\nVoce e gerente.\n[Ana disse]\nCria sistema completo",
+                    sessao: null,
+                    ctxPlano,
+                    (req, _) =>
+                    {
+                        turnosLoopPlano++;
+                        Verdade("plano.tool_habilitada", req.IncluirPlano);
+                        return Task.FromResult(new RespostaChatNativa("Propondo plano.", [new("p1", "propor_plano", """{"plano_json":"{\"titulo\":\"Meu Plano\",\"etapas\":[\"Etapa 1\"]}"}""")], 12));
+                    }).GetAwaiter().GetResult();
+                Verdade("plano.loop_encerra", turnosLoopPlano == 1 && PlanoGerente.ContemBloco(respLoopPlano));
+                Verdade("plano.loop_extrai", PlanoGerente.Extrair(respLoopPlano, gerente, "Cria sistema completo")?.Titulo == "Meu Plano");
+            }
+            finally
+            {
+                try { pastaPlano.Delete(true); } catch (IOException) { }
+            }
+        }
+
+        // 24) API multi-modelo, consumo/fallback, web/teste seguros, supervisao, checklist vivo, aprendizado e presets
+        {
+            var pastaExt = Directory.CreateTempSubdirectory("Aurora-ext-");
+            try
+            {
+                // 24a) Filtro multi-termo de modelos e RoteadorFallback
+                var catalogo = new[] { "anthropic/claude-sonnet-4", "anthropic/claude-haiku-4", "google/gemini-2.5-flash:free", "openai/gpt-4.1-mini" };
+                Igual("api.filtro_multi", 1, Apis.FiltrarModelos(catalogo, "claude sonnet").Count);
+                Igual("api.filtro_free", "google/gemini-2.5-flash:free", Apis.FiltrarModelos(catalogo, "gemini free").Single());
+                var agMulti = new AgenteSala
+                {
+                    Id = "m1", Nome = "Nora", Provedor = "openrouter", Modelo = "anthropic/claude-sonnet-4",
+                    ModelosReserva = ["google/gemini-2.5-flash:free", "ollama:llama3.2", "google/gemini-2.5-flash:free"],
+                    ProvedorReserva = "deepseek",
+                };
+                var cands = RoteadorFallback.MontarCandidatos(agMulti);
+                Igual("fallback.candidatos_qtd", 4, cands.Count);
+                Igual("fallback.candidato_mesma_api", ("openrouter", "google/gemini-2.5-flash:free"), (cands[1].Provedor, cands[1].Modelo));
+                Igual("fallback.candidato_outro_prov", ("ollama", "llama3.2"), (cands[2].Provedor, cands[2].Modelo));
+                Igual("fallback.candidato_prov_reserva", "deepseek", cands[3].Provedor);
+                Verdade("fallback.erro_429", RoteadorFallback.EhErroFallbackavel(new InvalidOperationException("OpenRouter respondeu 429: rate limit")));
+                Verdade("fallback.erro_timeout", RoteadorFallback.EhErroFallbackavel(new InvalidOperationException("OpenRouter demorou demais.")));
+                Verdade("fallback.erro_401_nao", !RoteadorFallback.EhErroFallbackavel(new InvalidOperationException("OpenRouter respondeu 401: chave invalida")));
+
+                // 24b) ControladorConsumo + teto Liberdade + reset por dia
+                string arqCons = Path.Combine(pastaExt.FullName, "consumo.json");
+                var cons = new ControladorConsumo(arqCons);
+                var dia1 = new DateTime(2026, 12, 31, 10, 0, 0);
+                cons.DefinirLimiteLiberdade(1000);
+                cons.RegistrarUso("a1", 600, 2, dia1);
+                Verdade("consumo.abaixo_limite", !cons.LiberdadeExcedeuLimite(dia1));
+                cons.RegistrarUso("a2", 500, 1, dia1);
+                Verdade("consumo.excede_limite", cons.LiberdadeExcedeuLimite(dia1) && cons.TokensHoje(agora: dia1) == 1100 && cons.FerramentasHoje(agora: dia1) == 3);
+                var cons2 = new ControladorConsumo(arqCons);
+                Igual("consumo.persiste", 1100L, cons2.TokensHoje(agora: dia1));
+                var dia2 = dia1.AddDays(1);
+                Igual("consumo.reseta_dia", 0L, cons2.TokensHoje(agora: dia2));
+                Igual("consumo.preserva_limite", 1000L, cons2.LimiteLiberdade);
+
+                // 24c) Ferramentas web & teste seguro + modo Supervisionado
+                Verdade("web.url_publica_ok", FerramentasNativas.UrlPublicaSegura("https://exemplo.com/artigo", out _));
+                Verdade("web.url_bloqueia_privadas",
+                    !FerramentasNativas.UrlPublicaSegura("http://127.0.0.1:8080/", out _) &&
+                    !FerramentasNativas.UrlPublicaSegura("http://localhost/x", out _) &&
+                    !FerramentasNativas.UrlPublicaSegura("http://169.254.169.254/latest", out _) &&
+                    !FerramentasNativas.UrlPublicaSegura("http://192.168.0.1/", out _) &&
+                    !FerramentasNativas.UrlPublicaSegura("file:///c:/windows/win.ini", out _));
+                Igual("web.limpa_html", "Ola mundo & teste", FerramentasNativas.ExtrairTextoHtml("<script>alert(1)</script><style>a{}</style><p>Ola <b>mundo</b> &amp; teste</p>"));
+                var ddg = FerramentasNativas.ExtrairResultadosDuckDuckGo("""<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexemplo.org%2Fdoc">Docs</a><a class="result__snippet">Guia completo</a>""");
+                Verdade("web.ddg_parse", ddg.Count == 1 && ddg[0].Url == "https://exemplo.org/doc" && ddg[0].Trecho == "Guia completo");
+                Verdade("teste.allowlist_ok",
+                    FerramentasNativas.ValidarComandoTeste("node --test test.mjs", out _, out _, out _) &&
+                    FerramentasNativas.ValidarComandoTeste("npm test", out _, out _, out _) &&
+                    FerramentasNativas.ValidarComandoTeste("python -m unittest", out _, out _, out _) &&
+                    FerramentasNativas.ValidarComandoTeste("dotnet test", out _, out _, out _));
+                Verdade("teste.allowlist_bloqueia",
+                    !FerramentasNativas.ValidarComandoTeste("rm -rf /", out _, out _, out _) &&
+                    !FerramentasNativas.ValidarComandoTeste("node -e console.log(1)", out _, out _, out _) &&
+                    !FerramentasNativas.ValidarComandoTeste("npm test && whoami", out _, out _, out _) &&
+                    !FerramentasNativas.ValidarComandoTeste("node --test; calc", out _, out _, out _));
+
+                var ctxSup = new ContextoFerramentas
+                {
+                    PastaBase = pastaExt.FullName,
+                    Autonomia = NivelAutonomia.Supervisionado,
+                    ConfirmarAcaoSensivel = (_, _) => Task.FromResult(false),
+                };
+                string rNegado = FerramentasNativas.ExecutarFerramentaAsync(new("s1", "escrever_arquivo", """{"caminho":"negado.txt","conteudo":"x"}"""), ctxSup, default).GetAwaiter().GetResult();
+                Verdade("supervisionado.recusa", rNegado.Contains("recusada") && !File.Exists(Path.Combine(pastaExt.FullName, "negado.txt")));
+
+                // 24d) Checklist vivo e checkpoints no Plano
+                var gerCk = new AgenteSala { Id = "gc1", Nome = "Clara", Apelido = "clara", Cargo = "Gerente", SalaId = "sc1" };
+                var planoCk = PlanoGerente.Extrair("""[PLANO]{"titulo":"Site","etapas":[{"titulo":"Home","responsavel":"clara"},{"titulo":"Publicar","requer_confirmacao":true},{"titulo":"Opcional"}]}[/PLANO]""", gerCk, "faz site")!;
+                planoCk.Etapas[2].Incluir = false;
+                planoCk.TextoEditavel = PlanoGerente.MontarTextoEditavel(planoCk);
+                string txtExec = PlanoGerente.FormatarParaExecucao(planoCk);
+                Verdade("plano.checkpoint_no_texto", txtExec.Contains("[CHECKPOINT") && !txtExec.Contains("Opcional"));
+                var rqCk = new RepositorioQuadro(Path.Combine(pastaExt.FullName, "qck"));
+                int tCk1 = rqCk.CriarTarefa("sc1", "Ana", "Home", coluna: ColunaKanban.Concluido).Id;
+                int tCk2 = rqCk.CriarTarefa("sc1", "Ana", "Publicar", coluna: ColunaKanban.AFazer).Id;
+                planoCk.Etapas[0].TarefaKanbanId = tCk1;
+                planoCk.Etapas[1].TarefaKanbanId = tCk2;
+                Igual("plano.progresso", (1, 2), PlanoGerente.CalcularProgresso(planoCk, rqCk.Carregar("sc1")));
+
+                // 24e) AprendizadoEquipe
+                Verdade("aprendizado.json_ok", AprendizadoEquipe.ExtrairLicaoValida(JsonSerializer.SerializeToElement(new { relevante = true, licao = "Sempre testar layout mobile antes de entregar." })) is not null);
+                Verdade("aprendizado.json_falso", AprendizadoEquipe.ExtrairLicaoValida(JsonSerializer.SerializeToElement(new { relevante = false, licao = "ignorar" })) is null);
+                Verdade("aprendizado.heuristica_sim", AprendizadoEquipe.LicaoHeuristicaDeAjuste("sempre incluir testes mobile no plano") is not null);
+                Verdade("aprendizado.heuristica_nao", AprendizadoEquipe.LicaoHeuristicaDeAjuste("muda o titulo para Home") is null);
+
+                // 24f) PresetsEquipe + Autonomia no prompt
+                var memPr = new MemoriaAgente(Path.Combine(pastaExt.FullName, "ag-pr"));
+                var criadosPr = PresetsEquipe.AplicarPreset(memPr, rqCk, "sala-pr", "DevRoom", "Ana", PresetsEquipe.Todos[0], "openrouter", "anthropic/claude-sonnet-4", modelosReserva: ["google/gemini-2.5-flash:free"], autonomia: NivelAutonomia.Autonomo);
+                Igual("preset.qtd", 4, criadosPr.Count);
+                Verdade("preset.missao", !string.IsNullOrWhiteSpace(rqCk.Carregar("sala-pr").MissaoSala));
+                Verdade("preset.reserva", criadosPr[0].ModelosReserva.Contains("google/gemini-2.5-flash:free"));
+                var agSupPrompt = new AgenteSala { Id = criadosPr[0].Id, Nome = "Clara", Cargo = "Gerente", SalaId = "sala-pr", Provedor = "claude", Autonomia = NivelAutonomia.Supervisionado };
+                Verdade("autonomia.supervisionado_prompt", memPr.MontarContextoPrompt(agSupPrompt, "Ana", "cria um arquivo").Contains("[Autonomia: Supervisionado]"));
+                Verdade("autonomia.autonomo_sem_plano", !memPr.MontarContextoPrompt(criadosPr[0], "Ana", "cria um sistema completo de vendas com login, carrinho e painel").Contains("[Plano antes de executar]"));
+            }
+            finally
+            {
+                try { pastaExt.Delete(true); } catch (IOException) { }
+            }
         }
 
         Console.WriteLine(erros == 0 ? $"ok: {feitos} testes de assinaturas passaram" : $"{erros} de {feitos} falharam");

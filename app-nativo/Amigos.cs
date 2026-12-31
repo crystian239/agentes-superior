@@ -142,9 +142,10 @@ public partial class Janela
         DesenharPainelAmigos(); DesenharConversas();
         string? resposta = null;
         using var cts = new CancellationTokenSource();
-        try { resposta = await ExecutarTurnoAgenteAsync(ag, eu.Nome, texto, eu, [MaxTurnosEntreAgentes], [], [], cts.Token, noPv: true); }
+        try { resposta = await ExecutarTurnoAgenteAsync(ag, eu.Nome, texto, eu, [MaxTurnosEntreAgentes], [], [], cts.Token, noPv: true, registrarNoKanban: true); }
         catch (OperationCanceledException) { }
         finally { emPv.Remove(ag.Id); passoPv.Remove(ag.Id); }
+        Som.Tocar("mensagem");
         AnotarPv(ag, ag.Nome, resposta is null ? "Parei antes de terminar." : resposta.Length == 0 ? "Pronto." : resposta);
         string chave = ChavePv(ag);
         if (!Vendo(chave) && AgenteDaChave(chave) is not null)
@@ -167,6 +168,7 @@ public partial class Janela
     async Task RecebeuRecado(JsonElement dm)
     {
         string de = dm.Texto("de") ?? "";
+        Som.Tocar("mensagem");
         AbrirConversa(de);
         if (Vendo(de)) await rede.Pedir("/amizade", new { acao = "lido", para = de });
         else Avisar($"Mensagem de {de}.");
@@ -176,6 +178,7 @@ public partial class Janela
     async Task RecebeuAmizade(JsonElement am)
     {
         string de = am.Texto("de") ?? "";
+        if (am.Texto("acao") is "pedir" or "aceitar") Som.Tocar("convite");
         if (am.Texto("acao") == "pedir") Avisar($"{de} quer ser seu amigo.");
         else if (am.Texto("acao") == "aceitar") Avisar($"{de} aceitou seu pedido de amizade.");
         await AtualizarAmigos();
@@ -199,6 +202,7 @@ public partial class Janela
         if (AgenteDaChave(para) is AgenteSala agente) { await MandarAoAgente(agente, texto); return; }
         var (codigo, r) = await rede.Pedir("/mensagens", new { para, texto });
         if (codigo != 200) { Recado.Text = texto; Avisar(codigo == 0 ? "O hotel não respondeu." : r.Texto("erro") ?? "A mensagem não foi enviada."); return; }
+        Som.Tocar("enviada");
         await AtualizarAmigos();
     }
 

@@ -157,7 +157,7 @@ public partial class Janela
         {
             string de = falas[i].De;
             List<string> textos = [];
-            while (i < falas.Count && falas[i].De == de) textos.Add(falas[i++].Texto);
+            while (i < falas.Count && falas[i].De == de) { var fala = falas[i++].Texto; textos.Add(agente is null ? fala : SemMencao(fala, eu.Nome)); }
             bool minha = MesmoNome(de, eu.Nome);
             FalasConversa.Children.Add(Balao(minha ? eu.Figura : figuraDele, de, textos, minha));
         }
@@ -172,6 +172,13 @@ public partial class Janela
         // Só rola quando entrou coisa nova, para não puxar quem está lendo lá em cima.
         string agora = $"{conversaCom}|{falas.Count}|{falas.LastOrDefault().Texto}|{trabalhando}|{passo}";
         if (agora != conversaRolada) { conversaRolada = agora; RolagemConversa.ScrollToEnd(); }
+    }
+
+    // Em particular o agente já fala com você: o "@seu-nome" no começo sobra.
+    internal static string SemMencao(string texto, string nome)
+    {
+        var resto = System.Text.RegularExpressions.Regex.Replace(texto, $@"^\s*@{System.Text.RegularExpressions.Regex.Escape(nome)}(?![\p{{L}}\p{{N}}_])[\s,:!–—-]*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return resto.Length == 0 || resto == texto ? texto : char.ToUpper(resto[0]) + resto[1..];
     }
 
     // O boneco do lado do balão: o outro à esquerda, você à direita.

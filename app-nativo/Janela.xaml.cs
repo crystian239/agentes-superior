@@ -49,11 +49,12 @@ public partial class Janela : Window
         relogioBaloes.Tick += (_, _) => SubirBaloesOciosos();
         relogioBaloes.Start();
         Loaded += async (_, _) => { try { await Ligar(); } catch (Exception e) { Estado.Text = e.Message; } };
-        Closed += (_, _) => { relogioBaloes.Stop(); PararVigiaNoFechamento(); FecharQuadro(); CancelarTodosAgentes(); wired?.Dispose(); rede?.Sair(); servidor?.Dispose(); };
+        Closed += (_, _) => { relogioBaloes.Stop(); PararVigiaNoFechamento(); FecharQuadro(); LembrarLugares(); CancelarTodosAgentes(saindo: true); Som.Calar(); wired?.Dispose(); rede?.Sair(); servidor?.Dispose(); };
         Entrar.Click += async (_, _) => await Autenticar();
         Trocar.Click += (_, _) => MostrarFormulario(SoCriar.Visibility != Visibility.Visible);
-        foreach (var (botao, nome) in new[] { (AbrirQuartos, "Quartos"), (AbrirCatalogo, "Catálogo"), (AbrirInventario, "Inventário"), (AbrirHistorico, "Conversa"), (Acoes, "Ações"), (AbrirIAs, "Agentes"), (SairDaConta, "Sair") })
+        foreach (var (botao, nome) in new[] { (AbrirQuartos, "Quartos"), (AbrirCatalogo, "Catálogo"), (AbrirInventario, "Inventário"), (AbrirHistorico, "Conversa"), (Acoes, "Ações"), (AbrirIAs, "Agentes"), (SairDaConta, "Sair"), (AbrirRadio, "Rádio") })
             IconeBarra.Por(botao, nome);
+        LigarRadio();
         AbrirHistorico.Click += (_, _) => { Alternar(Historico); Mensagens.ScrollToEnd(); };
         Acoes.Click += (_, _) => MostrarAcoes(Acoes);
         SairDaConta.Click += async (_, _) => { if (!Confirmar("Sair", "Sair da conta?")) return; agendaVigia.TrocarSala(null); FecharQuadro(); SairDoWired(); CancelarTodosAgentes(); ZerarAmigos(); projetos.Clear(); ordens.Clear(); conversaDosAgentes.Clear(); await rede.Pedir("/conta", new { acao = "sair" }); rede.Sair(); rede.Token = null; motor.Sala = null; await PedirConta(); };
@@ -90,9 +91,21 @@ public partial class Janela : Window
     {
         string pasta = Servidor.Pasta() ?? throw new InvalidOperationException("Deixe o HotelAurora.exe na pasta do projeto do hotel, junto do servidor.mjs.");
         InicializarAgentes(pasta);
-        try { servidor = new Servidor(pasta, Assinaturas.PastasClis()); }
-        catch (Win32Exception) { throw new InvalidOperationException("Não achei o Node.js. Instale pelo site nodejs.org e abra de novo."); }
-        rede = new Rede(await servidor.Endereco(), Path.Combine(pasta, "cache", "sessao-app.bin"));
+        string? remoto = Environment.GetEnvironmentVariable("AURORA_SERVIDOR");
+        if (string.IsNullOrWhiteSpace(remoto))
+        {
+            try { servidor = new Servidor(pasta, Assinaturas.PastasClis()); }
+            catch (Win32Exception) { throw new InvalidOperationException("Não achei o Node.js. Instale pelo site nodejs.org e abra de novo."); }
+            rede = new Rede(await servidor.Endereco(), Path.Combine(pasta, "cache", "sessao-app.bin"));
+        }
+        else
+        {
+            if (!Uri.TryCreate(remoto, UriKind.Absolute, out var url) || url.Scheme != "https" || url.UserInfo.Length != 0)
+                throw new InvalidOperationException("AURORA_SERVIDOR deve ser o endereço HTTPS do Hotel.");
+            string origem = url.GetLeftPart(UriPartial.Authority);
+            string chave = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(origem)));
+            rede = new Rede(origem, Path.Combine(pasta, "cache", $"sessao-{chave}.bin"));
+        }
         Estado.Text = "Carregando móveis e roupas…";
         var (moveis, figura, dancas) = (rede.Dados("moveis"), rede.Dados("figura"), rede.Dados("dancas"));
         using (var fluxo = typeof(Janela).Assembly.GetManifestResourceStream("dados.json")!) Programa.LerDados(fluxo, plantas, publicas, indice);
@@ -214,8 +227,9 @@ public partial class Janela : Window
         var saida = chegada is null ? null : sala.Moveis.FirstOrDefault(m => m.Id == chegada);
         if (saida is not null) { eu.Casa = EntradaDe(saida, sala.Info(saida)).Dentro; eu.Dir = saida.Dir; saida.Estado = 2; }
         dono = q.Meu; ConfigurarSala.Visibility = dono ? Visibility.Visible : Visibility.Collapsed;
+        DonoSala.Text = q.Dono; DonoSala.Visibility = dono ? Visibility.Collapsed : Visibility.Visible;
         CancelarTodosAgentes(trocandoDeQuarto: true); SairDoWired(); FecharPerfil(); LembrarLugares();
-        motor.Entrar(sala, eu); Selecionar(null); SincronizarAgentesNaSala(); DesenharPainelAgentes(); AtualizarJanelaQuadroParaSala();
+        motor.Entrar(sala, eu); Selecionar(null); SincronizarAgentesNaSala(); DesenharPainelAgentes(); AtualizarJanelaQuadroParaSala(); AgendarBoasVindas(sala);
         if (Loja.IsVisible) Alternar(null);
         NomeSala.Text = sala.Nome; Presenca.Text = "Conectando ao chat…";
         Baloes.Children.Clear(); Mensagens.Document.Blocks.Clear(); presentes = [];
@@ -232,6 +246,7 @@ public partial class Janela : Window
     void Chegou(JsonElement m)
     {
         if (m.Campo("dm") is JsonElement dm) { _ = RecebeuRecado(dm); return; }
+        if (m.Campo("conviteIA") is not null) { Som.Tocar("convite"); Avisar("Convite recebido. Responda em Times de IA.", 12); return; }
         if (m.Campo("amizade") is JsonElement am) { _ = RecebeuAmizade(am); return; }
         if (motor.Sala is null) return;
         if (m.Campo("pessoas") is not null) Sincronizar([.. m.Lista("pessoas")]);
@@ -248,13 +263,17 @@ public partial class Janela : Window
         else if (m.Campo("interacao") is JsonElement i)
         {
             if (i.Texto("paraId") == rede.Id && i.Texto("tipo") is string t)
+            {
+                Som.Tocar("respeito");
                 Avisar(i.Texto("deNome") + t switch { "respeitar" => " respeitou você!", "acenar" => " acenou para você.", "beijar" => " mandou um beijo!", _ => " passou um item para você." });
+            }
         }
         else if (m.Texto("texto") is not null) Balao(m);
     }
 
     async Task Atender(JsonElement c)
     {
+        Som.Tocar("campainha");
         bool aceitar = Dialogo.Show(this, $"{c.Texto("nome")} tocou a campainha. Deixar entrar?", "Campainha", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
         await rede.Pedir("/salas-acesso", new { acao = "campainha_responder", id = c.Texto("id"), aceitar });
     }
@@ -272,21 +291,23 @@ public partial class Janela : Window
                 : new[] { (px + 1, py), (px + 2, py), (px + 1, py + 1) }.Where(c => sala.Apoio(c.Item1, c.Item2) is not null && !motor.Ocupada(c.Item1, c.Item2)).FirstOrDefault((px, py));
             motor.Chegar(new(p.Texto("nome") ?? "Visitante", av.Texto("figura") ?? VisualPadrao, casa, (av.Int("dir", 2) % 8 + 8) % 8)
             {
-                Sessao = id, Lema = av.Texto("lema") ?? "", Danca = av.Int("danca"), NoChao = av.Int("noChao") != 0, Dormindo = av.Int("dormindo") != 0, Item = av.Int("handitem"),
+                Sessao = id, Lema = av.Texto("lema") ?? "", Danca = av.Int("danca"), NoChao = av.Int("noChao") != 0, Dormindo = av.Int("dormindo") != 0, Item = av.Int("handitem"), Solto = av.Int("solto") != 0,
             });
         }
-        Presenca.Text = $"{pessoas.Count} no chat, você é {pessoas.FirstOrDefault(p => p.Texto("id") == rede.Id).Texto("nome") ?? eu.Nome}";
+        Presenca.Text = "";   // conectado: só o nome do quarto
         presentes = [.. outros.Select(p => new Pessoa(p.Texto("id")!, p.Texto("nome") ?? ""))];
         DesenharPerfil();
+        if (PainelIAs.IsVisible) DesenharPainelAgentes();
     }
 
     void ReceberBoneco(JsonElement e)
     {
         if (motor.Bonecos.FirstOrDefault(b => b.Sessao is not null && b.Sessao == e.Texto("id")) is not Boneco a) return;
+        if (PainelIAs.IsVisible && e.Texto("nome") is string novoNome && novoNome != a.Nome) { a.Nome = novoNome; DesenharPainelAgentes(); }
         a.Nome = e.Texto("nome") ?? a.Nome; a.Figura = e.Texto("figura") ?? a.Figura; a.Lema = e.Texto("lema") ?? a.Lema;
         if (a == vendo) DesenharPerfil();
         if (e.Num("dir") is double d && a.Base is "std") a.Dir = ((int)d % 8 + 8) % 8;
-        a.Danca = e.Int("danca", a.Danca); a.NoChao = e.Int("noChao", a.NoChao ? 1 : 0) != 0; a.Dormindo = e.Int("dormindo", a.Dormindo ? 1 : 0) != 0;
+        a.Danca = e.Int("danca", a.Danca); a.NoChao = e.Int("noChao", a.NoChao ? 1 : 0) != 0; a.Dormindo = e.Int("dormindo", a.Dormindo ? 1 : 0) != 0; a.Solto = e.Int("solto", a.Solto ? 1 : 0) != 0;
         a.Item = e.Int("handitem", a.Item); a.Bebendo = e.Num("bebendo") ?? a.Bebendo;
         if (e.Texto("gesto") is string g) { a.Gesto = g; a.Restante = g == "Pular" ? 1 : 2; }
         if (e.Num("aceno") > 0) a.Aceno = e.Num("aceno")!.Value;
@@ -303,7 +324,7 @@ public partial class Janela : Window
         if (op == "recolher_tudo") { sala.Moveis.Clear(); motor.Colocando = null; Selecionar(null); motor.Assentar(); DesenharPainelAgentes(); return; }
         if (op == "colocar")
         {
-            if (e.Campo("movel") is JsonElement novo && Movel.De(novo) is { } n && catalogo.Ver(n.Classe) is not null) { sala.Moveis.Add(n); motor.Assentar(); DesenharPainelAgentes(); }
+            if (e.Campo("movel") is JsonElement novo && Movel.De(novo) is { } n && catalogo.Ver(n.Classe) is not null) { sala.Moveis.Add(n); motor.Assentar(); DesenharPainelAgentes(); ReagirMovelNovo(sala, n); }
             return;
         }
         var alvo = e.Campo("movel") is JsonElement x ? Movel.De(x) : null;
@@ -318,7 +339,7 @@ public partial class Janela : Window
         {
             m.X = l.Int("x", m.X); m.Y = l.Int("y", m.Y); m.Z = l.Num("z") ?? m.Z; m.Dir = l.Int("dir", m.Dir);
             m.Lado = l.Texto("lado") ?? m.Lado; m.Linha = l.Num("linha") ?? m.Linha; m.Pos = l.Num("pos") ?? m.Pos; m.Alt = l.Num("alt") ?? m.Alt;
-            if (m.Lado is null) motor.Deslizar(m, de, 250);
+            if (m.Lado is null) motor.Deslizar(m, de, Math.Max(250, e.Num("ms") ?? 0));
         }
         else if (op == "bola" && Motor.EhBola(m))
         {
@@ -364,6 +385,7 @@ public partial class Janela : Window
         if (!meu && bloqueados.Contains(Simples(nome))) return;
         var quem = meu ? eu : motor.Bonecos.FirstOrDefault(a => a.Sessao == m.Texto("de"));
         BalaoLocal(nome, texto, quem, modo, m.Texto("para"), meu);
+        if (!meu && (m.Texto("para") is not null || m.Campo("fim") is { ValueKind: JsonValueKind.True })) Som.Tocar("mensagem");   // sussurro, ou o agente terminou
         // Sussurro fica só entre os dois: os agentes não leem.
         if (modo != "sussurrar" && motor.Sala is Sala sala) Anotar(sala.Id, meu ? eu.Nome : $"{nome} (outro jogador)", texto);
     }
@@ -372,13 +394,13 @@ public partial class Janela : Window
     {
         bool meu = ehMeu ?? (quem == eu);
         bool deAgenteLocal = quem?.Sessao?.StartsWith(PrefixoAgenteLocal, StringComparison.Ordinal) == true;
-        string titulo = modo == "passo" ? $"{nome} (trabalhando): " : para is not null
-            ? meu ? $"Você → {para}: " : deAgenteLocal ? $"{nome} → {para}: " : $"{nome} → você: "
+        string titulo = para is not null
+            ? meu ? $"Você para {para}: " : deAgenteLocal ? $"{nome} para {para}: " : $"{nome} para você: "
             : $"{nome}: ";
-        var (fundo, tinta) = modo switch { "gritar" => ("#ffefac", "#1b2a30"), "sussurrar" => ("#efe5ff", "#543278"), "wired" => ("#fff2ca", "#1b2a30"), "passo" => ("#eef1f2", "#4a5a60"), _ => ("#ffffff", "#1b2a30") };
+        var (fundo, tinta) = modo switch { "gritar" => ("#ffefac", "#1b2a30"), "sussurrar" => ("#efe5ff", "#543278"), "wired" => ("#fff2ca", "#1b2a30"), _ => ("#ffffff", "#1b2a30") };
         Brush B(string cor) => (Brush)new BrushConverter().ConvertFromString(cor)!;
         var nomesPessoas = presentes.Select(p => p.Nome).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
-        bool mencionaEu = !meu && modo != "passo" && MencionaEu(texto, eu.Nome);
+        bool mencionaEu = !meu && MencionaEu(texto, eu.Nome);
         string fundoDestaque = mencionaEu && modo is "falar" or "gritar" ? "#fff3c4" : fundo;
 
         // O histórico guarda sempre o texto inteiro em uma única entrada.
@@ -389,8 +411,6 @@ public partial class Janela : Window
         Mensagens.Document.Blocks.Add(linha);
         if (Mensagens.Document.Blocks.Count > 100) Mensagens.Document.Blocks.Remove(Mensagens.Document.Blocks.FirstBlock);
         if (noFim || meu) Mensagens.ScrollToEnd();
-        if (modo == "passo") return;   // fica sobre a cabeça de quem trabalha: balão na fila atrasaria a conversa do quarto
-
         var partes = MemoriaAgente.DividirEmBaloes(texto);
         if (partes.Count == 0) return;
 
@@ -874,7 +894,7 @@ public partial class Janela : Window
     void Alternar(Border? painel)
     {
         bool abrir = painel is { IsVisible: false };
-        Quartos.Visibility = Historico.Visibility = Loja.Visibility = PainelIAs.Visibility = PainelAmigos.Visibility = Visibility.Collapsed;
+        Quartos.Visibility = Historico.Visibility = Loja.Visibility = PainelIAs.Visibility = PainelAmigos.Visibility = PainelRadio.Visibility = Visibility.Collapsed;
         if (abrir) { FecharPerfil(); Selecionar(null); painel!.Visibility = Visibility.Visible; UpdateLayout(); }
     }
 
@@ -882,6 +902,21 @@ public partial class Janela : Window
     {
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(segundos) };
         t.Tick += (_, _) => { t.Stop(); faz(); }; t.Start();
+    }
+
+    void LigarRadio()
+    {
+        ListaRadios.ItemsSource = Som.Radios; VolumeRadio.Value = Som.Volume; SonsLigados.IsChecked = Som.Ligados;
+        AbrirRadio.Click += (_, _) => Alternar(PainelRadio);
+        ListaRadios.SelectionChanged += (_, _) =>
+        {
+            if (ListaRadios.SelectedItem is not Estacao e) return;
+            if (!Som.Ouvir(e.Url)) { Avisar("Este Windows está sem o Windows Media Player, que toca a rádio.", 8); return; }
+            Depois(15, () => { if (ReferenceEquals(ListaRadios.SelectedItem, e) && !Som.Tocando) Avisar("A rádio não respondeu."); });
+        };
+        PararRadio.Click += (_, _) => { Som.Calar(); ListaRadios.SelectedItem = null; };
+        VolumeRadio.ValueChanged += (_, _) => { Som.Volume = (int)VolumeRadio.Value; Som.Gravar(); };
+        SonsLigados.Click += (_, _) => { Som.Ligados = SonsLigados.IsChecked == true; Som.Gravar(); };
     }
 
     int avisos;

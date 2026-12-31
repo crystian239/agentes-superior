@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Espelho do quarto</title>
+<style>
+    body { margin: 0; background: #000; color: #fff; font: 14px sans-serif; }
+    main { width: max-content; }
+    canvas { display: block; pointer-events: none; }
+    p { margin: 0; padding: 8px; }
+    p:empty { display: none; }
+</style>
+<main><canvas></canvas><p role="status"></p></main>
+<script type="module">
+// Réplica só de leitura: desenha a sala salva no servidor, sem entrar nela.
+import { Motor } from '/espelho/motor/motor.js';
+import { Mobi } from '/espelho/motor/mobi.js';
+import { Sala } from '/espelho/motor/sala.js';
+import { arrumarCatalogo } from '/espelho/motor/loja.js';
+import { pedir } from '/espelho/conta-ui.js';
+
+const FOLGA = 60;   // móveis que passam da parede
+const tela = document.querySelector('canvas'), aviso = document.querySelector('p');
+const quadro = () => new Promise(requestAnimationFrame);
+let catalogo, motor, visto;
+
+async function mostrar() {
+    const r = await pedir(`/salas?id=${encodeURIComponent(new URLSearchParams(location.search).get('sala') ?? '')}`);
+    const texto = await r.text();
+    if (!r.ok) throw new Error(JSON.parse(texto || '{}').erro ?? `O hotel respondeu ${r.status}.`);
+    if (texto === visto) return;
+    const { sala: dados } = JSON.parse(texto);
+    dados.moveis = dados.moveis.filter(m => catalogo.has(m.classe));
+    const classes = [...new Set(dados.moveis.map(m => m.classe))];
+    const abertos = await Promise.allSettled(classes.map(c => Mobi.abrir(c)));
+    const faltam = classes.filter((_, i) => abertos[i].status === 'rejected').map(c => catalogo.get(c).nome);
+    motor ??= new Motor(tela, null, null, {});
+    motor.entrar(new Sala(dados, catalogo), []);
+    const { width, height } = motor.fundoSala.imagem;
+    tela.style.width = `${width + 2 * FOLGA}px`; tela.style.height = `${height + 2 * FOLGA}px`;
+    // Um quadro para o motor medir a tela nova, um para pedir os desenhos e outro para pintar.
+    await quadro(); await quadro(); motor.centralizar(); await quadro(); await quadro();
+    aviso.textContent = faltam.length ? `Está no quarto, mas sem desenho: ${faltam.join(', ')}` : '';
+    visto = texto;
+}
+
+async function acompanhar() {
+    try { await mostrar(); document.body.dataset.pronto = 'sim'; }
+    catch (e) { aviso.textContent = e.message; document.body.dataset.pronto = 'erro'; }
+    setTimeout(acompanhar, 2000);
+}
+catalogo = arrumarCatalogo(await (await fetch('/dados/moveis.json')).json());
+acompanhar();
+</script>
+</html>

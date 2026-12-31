@@ -52,6 +52,11 @@ function unirPorId(atual, copia){
 var S;
 try { S = JSON.parse(localStorage.getItem(LS)) || defaultState(); }
 catch(e){ S = null; }
+// Tarefa do quadro que ficou pela metade quando a página fechou: o agente pega de novo ao entrar no quarto.
+// shortcut: duas abas abertas podem retomar a mesma tarefa; marcar a aba dona se isso aparecer.
+((S && S.tasks) || []).forEach(function (t) {
+  if (t.peloQuadro && t.status === 'fazendo') { t.status = 'a fazer'; t.avisar = true; t.updatedAt = Date.now(); delete t.peloQuadro; }
+});
 if (!S || !S.settings) {
   // Estado principal ilegivel/ausente: tenta a copia antes de semear
   // exemplos por cima das contas logadas do dono.
@@ -327,7 +332,8 @@ function enviarCadastroAgentesHotel(){
   if (!fr || !fr.contentWindow) return;
   fr.contentWindow.postMessage({ tipo:'hotel-agentes-cadastro',
     agentes:C.agentesParaHotel(S.agents,
-      S.settings.team.participantes || []) }, '*');
+      S.settings.team.participantes || []).map(function(a){
+        return Object.assign(a, { api:!!apiFor(agentById(a.id)) }); }) }, '*');
 }
 function fmtTime(t){ var d=new Date(t); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
 function fmtWhen(t){ if(!t) return 'nunca aberto';
@@ -521,6 +527,7 @@ function viewChat(){
     '<div style="min-width:0"><b>Conversa geral da equipe</b><br><span>'+(act.length===1?'1 agente ativo':act.length+' agentes ativos')+' · você é o dono</span></div></div>';
   h += '<div class="actions"><button class="btn" onclick="go(\'mensageiro\')">💬 Mensageiro</button>' +
     '<button class="btn" onclick="go(\'reuniao\')">🤝 Reunião</button>' +
+    '<button class="btn" onclick="timesIA()">Times de IA</button>' +
     '<button class="btn" onclick="guestFriendsModal()">👥 Convidar amigos ('+convVivos+' de '+C.GUEST_MAX+')</button>' +
     '<button class="btn icone" onclick="alternarBuscaChat()" aria-label="Pesquisar no chat" title="Pesquisar no chat">🔍</button>' +
     '<button class="btn icone" onclick="notificacoesModal()" aria-label="Notificações" title="Notificações">🔔</button></div>';
@@ -1031,7 +1038,7 @@ function receberReuniaoQuartoHotel(d){
     ata.tarefas.forEach(function(t){
       S.tasks.push({ id:C.uid(), title:t.titulo,
         desc:'Tarefa da reunião do Hotel Aurora "' + conv.titulo + '".',
-        agentId:t.agentId, agentName:t.agentName, status:'a fazer',
+        agentId:t.agentId, agentName:t.agentName, status:'a fazer', avisar:true,
         mission:t.titulo, created:Date.now(), updatedAt:Date.now() });
     });
     r.decisoes = ata.decisoes; r.ata = ata.ata || conv.ataTexto;
@@ -2506,7 +2513,7 @@ function encerrarReuniao(id){
   ata.tarefas.forEach(function(t){
     S.tasks.push({ id:C.uid(), title:t.titulo,
       desc:'Tarefa gerada na reunião "' + r.titulo + '".',
-      agentId:t.agentId, agentName:t.agentName, status:'a fazer',
+      agentId:t.agentId, agentName:t.agentName, status:'a fazer', avisar:true,
       mission:t.titulo, created:Date.now(), updatedAt:Date.now() });
   });
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
@@ -3487,7 +3494,7 @@ function trabalharComQuarto(a, item, etapa, promptExtra){
       ': hotel executando no quarto');
     save(); render();
     return pedirAoHotel('hotel-quarto-executar',
-      { texto:text, agente:a.name }, 180000).then(function(d){
+      { texto:text, agente:a.name }, 900000).then(function(d){
       if (item.turno) conferirTurno(item.turno);
       if (item.turno?.livre && (!d || d.ok === false)) throw new Error(d?.resultado || 'O quarto não respondeu.');
       if (!d) return C.limparFalaAgente(C.falaSemBlocoQuarto(text)) +
@@ -3685,7 +3692,7 @@ function criarTarefasLiberdade(a, objetivo, silencioso){
 function aprovarProposta(taskId){
   var t = S.tasks.find(function(x){ return x.id === taskId; });
   if (!t) return;
-  t.aguardandoAprovacao = false; t.updatedAt = Date.now();
+  t.aguardandoAprovacao = false; t.avisar = true; t.updatedAt = Date.now();
   registrarDiario(t.agentId, t.agentName || '',
     'Proposta aprovada pelo dono: ' + t.title, 'dono');
   save(); render(); syncNow(false);
@@ -3718,6 +3725,7 @@ function setTaskStatus(id, st){
   if (t && t.status !== st) {
     registrar(t,t.status+' → '+C.kanbanColunaDe(st));
     t.status = C.kanbanColunaDe(st); t.updatedAt = Date.now();
+    t.avisar = t.status === 'a fazer' && !t.quartoLivre;   // olharQuadro() pega quando o dono sair do quadro
     responderPedidoHotel(t);
   }
   save(); render(); syncNow(false);

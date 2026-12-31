@@ -20,8 +20,8 @@ partial class Janela
         {
             Content = livre ? "Liberdade: ligada" : "Liberdade: desligada",
             Background = CorHex(livre ? "#e1f7cd" : "#e9e6dc"),
-            Margin = new(0, 0, 0, 8),
-            ToolTip = "Os agentes se reúnem, criam tarefas no Kanban, escolhem quem faz e executam. Usa a cota deles. Parar desliga.",
+            Margin = new(0, 0, 0, 4),
+            ToolTip = "Os agentes criam e fazem tarefas sozinhos. Usa a cota deles.",
         };
         botao.Click += (_, _) =>
         {
@@ -29,11 +29,76 @@ partial class Janela
             {
                 salasLivres[salaId] = MaxIdeiasPorVez;
                 proximaAcaoLivre = proximaIdeia = DateTime.UtcNow;
-                Avisar("Liberdade ligada: os agentes vão se reunir e cuidar do quarto por conta própria. Mande parar para desligar.", 7);
+                Avisar("Liberdade ligada.");
             }
             DesenharPainelAgentes();
         };
         return botao;
+    }
+
+    Button BotaoMissaoSala(string salaId)
+    {
+        string missao = quadroKanban?.Carregar(salaId).MissaoSala ?? "";
+        var botao = new Button
+        {
+            Content = missao.Length == 0 ? "Definir missão da sala" : "Editar missão da sala",
+            Background = CorHex(missao.Length == 0 ? "#e9e6dc" : "#dff2f8"),
+            FontSize = 11,
+            Margin = new(0, 0, 0, 8),
+            ToolTip = missao.Length == 0 ? "Define um objetivo contínuo para orientar os agentes no modo Liberdade." : missao,
+        };
+        botao.Click += (_, _) => AbrirDialogoMissaoSala(salaId);
+        return botao;
+    }
+
+    void AbrirDialogoMissaoSala(string salaId)
+    {
+        if (quadroKanban is null) return;
+        string atual = quadroKanban.Carregar(salaId).MissaoSala;
+        var campo = new System.Windows.Controls.TextBox
+        {
+            Text = atual,
+            AcceptsReturn = true,
+            TextWrapping = System.Windows.TextWrapping.Wrap,
+            Height = 90,
+            MaxLength = 600,
+            Padding = new(6),
+            BorderBrush = CorHex("#14232a"),
+            BorderThickness = new(2),
+            Margin = new(0, 6, 0, 10),
+        };
+        var ok = new Button { Content = "Salvar", IsDefault = true, Background = CorHex("#b4e48b") };
+        var limpar = new Button { Content = "Limpar", Margin = new(0, 0, 8, 0) };
+        var cancelar = new Button { Content = "Cancelar", IsCancel = true, Margin = new(0, 0, 8, 0) };
+        var janela = new System.Windows.Window
+        {
+            Owner = this,
+            Title = "Missão da sala",
+            Width = 420,
+            SizeToContent = System.Windows.SizeToContent.Height,
+            ResizeMode = System.Windows.ResizeMode.NoResize,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner,
+            Background = CorHex("#e9e6dc"),
+            FontFamily = new System.Windows.Media.FontFamily("Verdana"),
+            FontSize = 12,
+            Content = new StackPanel
+            {
+                Margin = new(16),
+                Children =
+                {
+                    new TextBlock { Text = "Objetivo contínuo da equipe neste quarto (orienta o modo Liberdade e as tarefas).", TextWrapping = System.Windows.TextWrapping.Wrap },
+                    campo,
+                    new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Children = { limpar, cancelar, ok } },
+                },
+            },
+        };
+        limpar.Click += (_, _) => campo.Clear();
+        ok.Click += (_, _) => janela.DialogResult = true;
+        janela.Loaded += (_, _) => campo.Focus();
+        if (janela.ShowDialog() != true) return;
+        quadroKanban.DefinirMissao(salaId, eu.Nome, campo.Text);
+        DesenharPainelAgentes();
+        Avisar(campo.Text.Trim().Length == 0 ? "Missão da sala removida." : "Missão da sala salva.");
     }
 
     // Parar um agente também tira a liberdade do quarto, para ele não recomeçar sozinho.
@@ -49,14 +114,25 @@ partial class Janela
         if (motor?.Sala is not Sala sala || !salasLivres.TryGetValue(sala.Id, out int restantes) || quadroKanban is null || memoriaAgentes is null) return;
         if (DateTime.UtcNow < proximaAcaoLivre || OcupadoComAgentes || decisaoAtiva is not null || emPv.Count > 0 || fila.Count > 0) return;
         if (janelaQuadro?.Editando == true || !string.IsNullOrWhiteSpace(Fala.Text)) return;
+        if (controladorConsumo?.LiberdadeExcedeuLimite() == true)
+        {
+            salasLivres.Remove(sala.Id);
+            Avisar("Liberdade desligada: limite diário de tokens atingido.", 8);
+            DesenharPainelAgentes();
+            return;
+        }
         var agentes = memoriaAgentes.ListarDaSala(sala.Id).OrderByDescending(memoriaAgentes.EhGerente).ToList();
         if (agentes.Count == 0) return;
         proximaAcaoLivre = DateTime.UtcNow + EntreTarefas;
 
         try
         {
+            var dadosQuadro = quadroKanban.Carregar(sala.Id);
+            foreach (int idTentado in dadosQuadro.TarefasTentadasLiberdade)
+                jaTentadas.Add((sala.Id, idTentado));
+
             // Só o que os próprios agentes criaram; o que foi interrompido ou falhou não é refeito.
-            var pendente = quadroKanban.Carregar(sala.Id).Tarefas
+            var pendente = dadosQuadro.Tarefas
                 .Where(t => t.Coluna == ColunaKanban.AFazer && !jaTentadas.Contains((sala.Id, t.Id)) && agentes.Any(a => a.Nome == t.Autor))
                 .Where(t => !t.Comentarios.Any(c => c.Texto is "Execução interrompida." or "Não foi possível concluir automaticamente."))
                 .OrderBy(t => RepositorioQuadro.PesoPrioridade(t.Prioridade)).ThenBy(t => t.Id)
@@ -64,22 +140,27 @@ partial class Janela
             if (pendente is not null)
             {
                 jaTentadas.Add((sala.Id, pendente.Id));
+                quadroKanban.RegistrarTentativaLiberdade(sala.Id, pendente.Id);
                 await ExecutarFilaTarefasAsync(sala.Id, [pendente], automatico: true);
             }
             else if (restantes <= 0)
             {
                 salasLivres.Remove(sala.Id);
-                Avisar("Liberdade desligada: chegou ao limite desta vez. Ligue de novo para continuar.", 7);
+                Avisar("Liberdade desligada: chegou ao limite desta vez.", 7);
                 DesenharPainelAgentes();
             }
             else if (DateTime.UtcNow >= proximaIdeia)
             {
                 proximaIdeia = DateTime.UtcNow + EntreIdeias;
                 int limite = Math.Min(2, restantes);
+                string missao = dadosQuadro.MissaoSala;
+                var memSala = memoriaAgentes.LinhasMemoriaSala(sala.Id);
+                string contextoExtra = (missao.Length > 0 ? $" Missão da sala: {missao}." : "")
+                    + (memSala.Count > 0 ? $" Decisões da equipe: {string.Join("; ", memSala.Take(5))}." : "");
                 // Em dois ou mais, decidem numa reunião; sozinho, pensa e anota.
                 int criadas = agentes.Count > 1
-                    ? await ReuniaoAsync(sala, $"vocês estão livres para decidir o que é melhor fazer neste quarto. Móveis: {MoveisDaSala(sala)}.", null, [.. agentes], limite)
-                    : await TerIdeiasAsync(sala, agentes, limite);
+                    ? await ReuniaoAsync(sala, $"vocês estão livres para decidir o que é melhor fazer neste quarto.{contextoExtra} Móveis: {MoveisDaSala(sala)}.", null, [.. agentes], limite)
+                    : await TerIdeiasAsync(sala, agentes, limite, contextoExtra);
                 if (salasLivres.ContainsKey(sala.Id)) salasLivres[sala.Id] -= Math.Max(1, criadas);
             }
         }
@@ -116,7 +197,7 @@ partial class Janela
     }
 
     // Um agente só: olha o quarto e o quadro e anota o que acha que vale a pena.
-    async Task<int> TerIdeiasAsync(Sala sala, IReadOnlyList<AgenteSala> agentes, int limite)
+    async Task<int> TerIdeiasAsync(Sala sala, IReadOnlyList<AgenteSala> agentes, int limite, string contextoExtra = "")
     {
         if (quadroKanban is null || memoriaAgentes is null || executorAgente is null) return 0;
         var lider = agentes[0];
@@ -125,14 +206,14 @@ partial class Janela
         InterromperIniciativa();
         rotinaLivreCts?.Cancel();
         using var cts = new CancellationTokenSource();
-        conversaAtivaCts = cts;
+        andamento.Add(cts);
         agentesRodando[lider.Id] = cts;
         var b = motor.Bonecos.FirstOrDefault(x => x.Sessao == PrefixoAgenteLocal + lider.Id);
         DesenharPainelAgentes();
         try
         {
             await IrAteQuadroAsync(lider, "Pensando no quarto", cts.Token);
-            string pedido = $"[Liberdade] O chefe deixou você decidir o que é melhor para este quarto. Móveis: {MoveisDaSala(sala)}.\n"
+            string pedido = $"[Liberdade] O chefe deixou você decidir o que é melhor para este quarto.{contextoExtra} Móveis: {MoveisDaSala(sala)}.\n"
                 + PedidoDeTarefas(limite, agentes) + "\nNão chame ninguém com @. Responda em 1 ou 2 frases.";
             string fala = await executorAgente.ExecutarAsync(lider, eu.Nome, eu.Nome, pedido, _ => { },
                 passo => Dispatcher.Invoke(() => LinhaDeRaciocinio(b, passo)), cts.Token,
@@ -145,7 +226,7 @@ partial class Janela
         finally
         {
             if (agentesRodando.GetValueOrDefault(lider.Id) == cts) agentesRodando.Remove(lider.Id);
-            if (conversaAtivaCts == cts) conversaAtivaCts = null;
+            andamento.Remove(cts);
             if (b is not null && !agentesRodando.ContainsKey(lider.Id)) b.Estado = b.Recado = null;
             DesenharPainelAgentes();
         }

@@ -119,6 +119,29 @@ static class Dialogo
 
     public static MessageBoxResult Show(string texto, string titulo, MessageBoxButton botoes, MessageBoxImage icone) => Show(null, texto, titulo, botoes, icone);
 
+    public static string CriarSubpasta(string pai, string nome)
+    {
+        nome = nome.Trim().TrimEnd('.');   // o Windows descarta ponto no fim
+        if (nome.Length == 0 || nome.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException("Nome de pasta inválido.");
+        return Directory.CreateDirectory(Path.Combine(pai, nome)).FullName;
+    }
+
+    // Janelinha de um campo só; null se cancelar.
+    static string? PedirNome(Window dono, string titulo)
+    {
+        var campo = new TextBox { MaxLength = 100 };
+        System.Windows.Automation.AutomationProperties.SetName(campo, "Nome da pasta");
+        var cancelar = Botao("Cancelar"); cancelar.IsCancel = true;
+        var criar = Botao("Criar", principal: true); criar.IsDefault = true;
+        var acoes = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0), Children = { cancelar, criar } };
+        var janela = Nova(dono, titulo, 340, new StackPanel { Margin = new(16), Children = { campo, acoes } });
+        string? nome = null;
+        criar.Click += (_, _) => { nome = campo.Text; janela.Close(); };
+        janela.Loaded += (_, _) => campo.Focus();
+        janela.ShowDialog();
+        return nome;
+    }
+
     /// <summary>Escolha de pasta. Digitar um caminho que não existe cria a pasta, depois de confirmar.</summary>
     public static string? EscolherPasta(Window dono, string titulo)
     {
@@ -131,10 +154,12 @@ static class Dialogo
         var subir = Botao("Subir"); subir.Margin = new(0);
         var cancelar = Botao("Cancelar"); cancelar.IsCancel = true;
         var escolher = Botao("Escolher", principal: true);
-        var rodape = new DockPanel { LastChildFill = false, Children = { subir, escolher, cancelar } };
-        DockPanel.SetDock(subir, Dock.Left); DockPanel.SetDock(escolher, Dock.Right); DockPanel.SetDock(cancelar, Dock.Right);
+        var nova = Botao("Nova pasta");
+        var rodape = new DockPanel { LastChildFill = false, Children = { subir, nova, escolher, cancelar } };
+        DockPanel.SetDock(subir, Dock.Left); DockPanel.SetDock(nova, Dock.Left); DockPanel.SetDock(escolher, Dock.Right); DockPanel.SetDock(cancelar, Dock.Right);
         var janela = Nova(dono, titulo, 460, new StackPanel { Margin = new(16), Children = { caminho, lista, rodape } });
 
+        string atual = "";
         // Vazio mostra os discos.
         void Ir(string pasta)
         {
@@ -146,6 +171,7 @@ static class Dialogo
                     : [.. new DirectoryInfo(pasta).EnumerateDirectories().Where(d => (d.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0).Select(d => d.FullName).Order(StringComparer.OrdinalIgnoreCase)];
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { Show(janela, "Não dá para abrir essa pasta.", titulo); return; }
+            atual = pasta; nova.IsEnabled = pasta.Length > 0;   // na lista de discos não há onde criar
             caminho.Text = pasta; caminho.CaretIndex = pasta.Length;
             lista.Items.Clear();
             foreach (var d in dentro) lista.Items.Add(new ListBoxItem { Tag = d, Content = Path.GetFileName(d) is { Length: > 0 } n ? n : d, Padding = new(8, 4, 8, 4) });
@@ -156,6 +182,13 @@ static class Dialogo
         lista.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Entrar(); e.Handled = true; } };
         caminho.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Ir(caminho.Text.Trim()); e.Handled = true; } };
         subir.Click += (_, _) => Ir(caminho.Text.Length == 0 ? "" : Path.GetDirectoryName(caminho.Text) ?? "");
+        nova.Click += (_, _) =>
+        {
+            if (PedirNome(janela, "Nova pasta") is not string nome) return;
+            // Já entra na pasta criada: falta só clicar em Escolher.
+            try { Ir(CriarSubpasta(atual, nome)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { Show(janela, e.Message, titulo); }
+        };
         escolher.Click += (_, _) =>
         {
             // Uma pasta só selecionada na lista vale como escolha, como no seletor do Windows.

@@ -13,7 +13,7 @@ static class IconeBarra
     static readonly Dictionary<string, string> Arquivos = new()
     {
         ["Quartos"] = "quartos", ["Catálogo"] = "catalogo", ["Inventário"] = "inventario", ["Conversa"] = "conversa",
-        ["Ações"] = "acoes", ["Agentes"] = "agentes", ["Sair"] = "sair",
+        ["Ações"] = "acoes", ["Rádio"] = "radio", ["Agentes"] = "agentes", ["Sair"] = "sair",
         ["Amigos"] = "amigos", ["Procurar"] = "procurar", ["Mensagens"] = "mensagens", ["Conversar"] = "recado", ["Seguir"] = "seguir",
         ["Aceitar"] = "aceitar", ["Recusar"] = "recusar", ["Remover"] = "recusar", ["Adicionar"] = "adicionar",
     };
@@ -21,7 +21,9 @@ static class IconeBarra
     // Botão sem texto: o nome fica na dica e no leitor de tela. "desenho" troca o ícone padrão (a sua cabeça em Ações).
     public static void Por(Button botao, string nome, int quantos = 0, BitmapSource? desenho = null)
     {
-        desenho ??= new BitmapImage(new Uri($"pack://application:,,,/HotelAurora;component/icones/{Arquivos[nome]}.png"));
+        // O "!" do balão de mensagens só aparece quando há o que ler.
+        string arquivo = nome == "Mensagens" && quantos == 0 ? "mensagens-vazio" : Arquivos[nome];
+        desenho ??= new BitmapImage(new Uri($"pack://application:,,,/HotelAurora;component/icones/{arquivo}.png"));
         var imagem = new Image { Source = desenho, Width = desenho.PixelWidth, Height = desenho.PixelHeight };
         RenderOptions.SetBitmapScalingMode(imagem, BitmapScalingMode.NearestNeighbor);
         var grade = new Grid { Children = { imagem } };

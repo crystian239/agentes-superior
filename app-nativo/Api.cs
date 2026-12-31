@@ -40,6 +40,8 @@ static class Apis
 
     public static bool SemFerramentas(string provedor) => provedor is "ollama" or "lmstudio" || De(provedor) is not null;
 
+    public static bool SuportaFerramentasNativas(string provedor) => SemFerramentas(provedor);
+
     public static string ArquivoEm(string appData) => Path.Combine(appData, "HotelAurora", "apis.dat");
 
     static string Arquivo => ArquivoEm(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
@@ -79,8 +81,8 @@ static class Apis
     {
         var p = De(agente.Provedor)!;
         var conta = Ler().GetValueOrDefault(p.Id) ?? throw new InvalidOperationException($"Falta a chave de {p.Nome}. Cadastre em Agentes, Provedores.");
-        string modelo = agente.Modelo.Trim() is { Length: > 0 } escolhido ? escolhido : conta.Modelo;
-        if (modelo.Length == 0) throw new InvalidOperationException($"Escolha o modelo de {agente.Nome}.");
+        string modelo = agente.Modelo.Trim() is { Length: > 0 } escolhido ? escolhido : conta.Modelo.Trim() is { Length: > 0 } salvo ? salvo : p.ModeloPadrao;
+        if (modelo.Length == 0) throw new InvalidOperationException($"Escolha o modelo de {agente.Nome} ao editar o agente.");
         using var pedido = new HttpRequestMessage(HttpMethod.Post, Base(p, conta) + "/chat/completions")
         {
             Content = JsonContent.Create(new { model = modelo, stream = false, messages = new[] { new { role = "user", content = prompt } } }),
@@ -93,6 +95,151 @@ static class Apis
             return Resposta(p.Nome, (int)resposta.StatusCode, await resposta.Content.ReadAsStringAsync(ct));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new InvalidOperationException($"{p.Nome} demorou demais."); }
+    }
+
+    public static async Task<RespostaChatNativa> ExecutarChatNativoAsync(
+        AgenteSala agente,
+        RequisicaoChatNativa req,
+        Action<string>? aoDeltaTexto,
+        Action<string>? aoPasso,
+        CancellationToken ct,
+        string? baseOverride = null,
+        string? chaveOverride = null,
+        string? nomeOverride = null)
+    {
+        ProvedorApi? p = De(agente.Provedor);
+        string nome = nomeOverride ?? p?.Nome ?? agente.Provedor;
+        string baseUrl;
+        ContaApi? conta = null;
+        if (baseOverride is not null)
+        {
+            baseUrl = baseOverride.TrimEnd('/');
+            conta = new ContaApi(chaveOverride ?? "", agente.Modelo.Trim(), baseUrl);
+        }
+        else
+        {
+            if (p is null) throw new InvalidOperationException($"Provedor de API desconhecido: {agente.Provedor}");
+            conta = Ler().GetValueOrDefault(p.Id) ?? throw new InvalidOperationException($"Falta a chave de {p.Nome}. Cadastre em Agentes, Provedores.");
+            baseUrl = Base(p, conta);
+        }
+
+        string modelo = agente.Modelo.Trim() is { Length: > 0 } escolhido ? escolhido : conta.Modelo.Trim() is { Length: > 0 } salvo ? salvo : (p?.ModeloPadrao ?? "");
+        if (modelo.Length == 0) throw new InvalidOperationException($"Escolha o modelo de {agente.Nome} ao editar o agente.");
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = modelo,
+            ["stream"] = req.UsarStream,
+            ["messages"] = FerramentasNativas.SerializarMensagensOpenAi(req.Mensagens, req.UsarVisao),
+        };
+        if (req.UsarStream && req.UsarStreamOptions)
+            payload["stream_options"] = new { include_usage = true };
+        if (req.UsarFerramentas)
+        {
+            payload["tools"] = FerramentasNativas.DefinicoesOpenAi(incluirQuarto: true, incluirQuadro: true, incluirNavegador: true, incluirPlano: req.IncluirPlano);
+            payload["tool_choice"] = "auto";
+        }
+
+        using var pedido = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions")
+        {
+            Content = JsonContent.Create(payload),
+        };
+        Autorizar(pedido, conta);
+        if (p?.Id == "opencodego") pedido.Headers.Add("x-opencode-session", agente.Id);
+
+        try
+        {
+            using var resposta = await Http.SendAsync(pedido, req.UsarStream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
+            int status = (int)resposta.StatusCode;
+            if (!resposta.IsSuccessStatusCode)
+            {
+                string errCorpo = await resposta.Content.ReadAsStringAsync(ct);
+                string motivo = ExtrairMotivoErro(errCorpo, status);
+                return new RespostaChatNativa("", [], 0, status, $"{nome} respondeu {status}: {motivo}");
+            }
+
+            if (req.UsarStream)
+            {
+                var estado = new LeitorStreamApi.EstadoStream();
+                using var stream = await resposta.Content.ReadAsStreamAsync(ct);
+                using var leitor = new StreamReader(stream, Encoding.UTF8);
+                while (await leitor.ReadLineAsync(ct) is string linha)
+                {
+                    string? delta = LeitorStreamApi.ProcessarLinhaSse(linha, estado);
+                    if (!string.IsNullOrEmpty(delta)) aoDeltaTexto?.Invoke(delta);
+                }
+                if (!string.IsNullOrEmpty(estado.Erro))
+                    return new RespostaChatNativa("", [], estado.Tokens, 502, $"{nome}: {estado.Erro}");
+                return new RespostaChatNativa(estado.Texto.ToString(), estado.ConstruirChamadas(), estado.Tokens, status);
+            }
+            else
+            {
+                string corpo = await resposta.Content.ReadAsStringAsync(ct);
+                return LerRespostaOpenAiNativa(nome, status, corpo);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException($"{nome} demorou demais.");
+        }
+    }
+
+    internal static RespostaChatNativa LerRespostaOpenAiNativa(string nome, int codigo, string corpo)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(corpo);
+            var root = doc.RootElement;
+            int tokens = (int)(root.Campo("usage")?.Num("total_tokens") ?? 0);
+            if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+                return new RespostaChatNativa("", [], tokens, codigo, $"{nome}: resposta sem texto.");
+            var msg = choices[0].Campo("message") ?? default;
+            string texto = "";
+            if (msg.ValueKind == JsonValueKind.Object && msg.TryGetProperty("content", out var cont))
+            {
+                if (cont.ValueKind == JsonValueKind.String) texto = cont.GetString() ?? "";
+                else if (cont.ValueKind == JsonValueKind.Array)
+                    texto = string.Concat(cont.EnumerateArray().Where(x => x.Texto("type") == "text").Select(x => x.Texto("text")));
+            }
+            var chamadas = new List<ChamadaFerramenta>();
+            if (msg.ValueKind == JsonValueKind.Object && msg.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+            {
+                int idx = 0;
+                foreach (var tc in tcs.EnumerateArray())
+                {
+                    var fn = tc.Campo("function") ?? default;
+                    string fnNome = fn.Texto("name") ?? "";
+                    if (fnNome.Length == 0) continue;
+                    string argsJson = fn.TryGetProperty("arguments", out var argsEl)
+                        ? argsEl.ValueKind == JsonValueKind.String ? argsEl.GetString() ?? "{}" : argsEl.GetRawText()
+                        : "{}";
+                    chamadas.Add(new ChamadaFerramenta(tc.Texto("id") ?? $"call_{idx}", fnNome, argsJson));
+                    idx++;
+                }
+            }
+            return new RespostaChatNativa(texto, chamadas, tokens, codigo);
+        }
+        catch (JsonException)
+        {
+            return new RespostaChatNativa("", [], 0, codigo, $"{nome}: resposta inválida.");
+        }
+    }
+
+    static string ExtrairMotivoErro(string corpo, int codigo)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(corpo);
+            var raiz = doc.RootElement;
+            if (raiz.ValueKind == JsonValueKind.Object && raiz.TryGetProperty("error", out var erro))
+            {
+                string motivo = erro.ValueKind == JsonValueKind.String ? erro.GetString()!
+                    : erro.ValueKind == JsonValueKind.Object ? erro.Texto("message") ?? "" : "";
+                if (motivo.Length > 0) return motivo.Length > 200 ? motivo[..200] + "…" : motivo;
+            }
+        }
+        catch (JsonException) { }
+        return codigo is >= 200 and < 300 ? "resposta sem texto" : "sem explicação";
     }
 
     /// <summary>O texto da resposta, ou o motivo que o serviço deu para não responder.</summary>
@@ -132,9 +279,17 @@ static class Apis
                 : raiz.TryGetProperty("data", out var dados) ? dados
                 : raiz.TryGetProperty("models", out var modelos) ? modelos : default;
             if (lista.ValueKind != JsonValueKind.Array) return [];
-            return [.. lista.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.Object).Select(m => m.Texto("id") ?? "").Where(id => id.Length > 0).Distinct().Take(60)];
+            return [.. lista.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.Object).Select(m => m.Texto("id") ?? "").Where(id => id.Length > 0).Distinct().Take(400)];
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or IOException or UriFormatException or InvalidOperationException) { return []; }
+    }
+
+    internal static List<string> FiltrarModelos(IEnumerable<string> modelos, string? filtro)
+    {
+        string f = (filtro ?? "").Trim();
+        if (f.Length == 0) return [.. modelos];
+        var termos = f.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return [.. modelos.Where(m => termos.All(t => m.Contains(t, StringComparison.OrdinalIgnoreCase)))];
     }
 
     /// <summary>Os cadastrados, prontos para virar agente.</summary>
@@ -145,18 +300,18 @@ static class Apis
             var modelos = ModelosAsync(p, c.Value).GetAwaiter().GetResult();
             if (c.Value.Modelo.Length > 0 && !modelos.Contains(c.Value.Modelo)) modelos.Insert(0, c.Value.Modelo);
             return new AssinaturaIA(p.Id, p.Nome, EstadoAssinatura.Pronto, true, true, null, "chave de API", "por API", null,
-                "Chave guardada neste computador", false, "Pago por uso na sua conta. Só conversa, sem mexer em arquivos.", "", modelos, "API do provedor");
+                "Chave guardada neste computador", false, "Pago por uso na sua conta. Suporta ferramentas nativas (arquivos, quadro, quarto e visão).", "", modelos, "API do provedor");
         });
 }
 
 partial class Janela
 {
-    void EscolherProvedorApi() => Opcoes("Provedor por API", "Pago por uso, na sua conta do provedor. Esses agentes conversam e montam o quarto, mas não mexem em arquivos.",
+    void EscolherProvedorApi() => Opcoes("Provedor por API", "Pago por uso, na sua conta do provedor. Esses agentes agora suportam ferramentas nativas (arquivos, quadro, quarto e visão quando o modelo aceitar).",
         [.. Apis.Todos.Select(p => (p.Nome, "#d8dede", (Action)(() => DialogoApi(p))))]);
 
     void OpcoesApi(ProvedorApi p) => Opcoes(p.Nome, "",
         ("Criar agente", "#b4e48b", () => AbrirDialogoAgente(provedorInicial: p.Id)),
-        ("Trocar chave ou modelo", "#e9e6dc", () => DialogoApi(p)),
+        ("Trocar chave", "#e9e6dc", () => DialogoApi(p)),
         ("Remover chave", "#ffd0c4", () =>
         {
             if (!Confirmar("Remover chave", $"Remover a chave de {p.Nome}? Os agentes que usam esse provedor param de responder.")) return;
@@ -182,8 +337,7 @@ partial class Janela
         }
         var endereco = p.Endereco.Length == 0 ? Campo("Endereço da API (termina em /v1)", new TextBox { Text = atual?.Endereco ?? "" }) : null;
         var chave = Campo(atual is null ? "Chave da API" : "Chave da API (vazio mantém a atual)", new PasswordBox());
-        var modelo = Campo("Modelo padrão", new TextBox { Text = atual?.Modelo ?? p.ModeloPadrao });
-        pilha.Children.Add(new TextBlock { Text = "A chave fica cifrada para o seu usuário do Windows, fora da pasta do projeto.", FontSize = 11, Foreground = CorHex("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 12) });
+        pilha.Children.Add(new TextBlock { Text = "A chave fica cifrada neste Windows. Você escolhe os modelos ao criar cada agente.", FontSize = 11, Foreground = CorHex("#56666c"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 12) });
         var ok = new Button { Content = "Salvar", IsDefault = true, Background = CorHex("#b4e48b") };
         var cancelar = new Button { Content = "Cancelar", IsCancel = true, Margin = new(0, 0, 8, 0) };
         pilha.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancelar, ok } });
@@ -195,7 +349,7 @@ partial class Janela
             if (valor.Length == 0 && endereco is null) { chave.Focus(); return; }
             // Uma chave antiga não segue para um endereço novo.
             if (chave.Password.Trim().Length == 0 && atual is not null && atual.Endereco != onde) { Dialogo.Show(janela, "Mudou o endereço: digite a chave de novo.", p.Nome); return; }
-            try { Apis.Gravar(p.Id, new(valor, modelo.Text.Trim(), onde)); }
+            try { Apis.Gravar(p.Id, new(valor, atual?.Modelo ?? p.ModeloPadrao, onde)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { Dialogo.Show(janela, $"Não consegui guardar a chave. {e.Message}", p.Nome); return; }
             janela.DialogResult = true;
         };
