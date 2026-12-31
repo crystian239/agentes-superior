@@ -1526,7 +1526,9 @@
           if (typeof corpo[k] === 'string')
             av[k] = corpo[k].slice(0, 20);
         });
-        ['danca', 'dormindo', 'noChao'].forEach(function (k) {
+        if (Number.isInteger(corpo.danca) && corpo.danca >= 0 &&
+            corpo.danca <= 4) av.danca = corpo.danca;
+        ['dormindo', 'noChao'].forEach(function (k) {
           if (typeof corpo[k] === 'boolean') av[k] = corpo[k];
         });
         if (typeof corpo.figura === 'string')
