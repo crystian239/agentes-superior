@@ -4,10 +4,7 @@ import { Figurino, TELA } from './motor/avatar.js';
 import { Sala, PLANTAS, SEPARADAS, casasDa } from './motor/sala.js';
 import { Mobi } from './motor/mobi.js';
 import { ehWired, pecaDe, GESTOS } from './motor/wired.js';
-import { BASE_POLICIA } from './base.js';
-import { JOGO_WIRED } from './jogo-wired.js';
-import { PING_PONG } from './ping-pong.js';
-import { SALAS_PUBLICAS } from './publicas.js';
+import { QUARTO_INICIAL, SALAS_PUBLICAS } from './publicas.js';
 import { ligarEditorPlanta } from './planta-ui.js';
 import { passoEsteiras } from './motor/esteira.js';
 import { ehDado, ehMaquinaOuComida, infoItemMao, itemDeMobi } from './motor/itens-mao.js';
@@ -56,41 +53,24 @@ function montar(nome, planta, piso, parede, itens) {
     return s;
 }
 
-const basePolicia = () => Object.assign(montar('Polícia Aurora', 'policia', '#81a2cd', '#bdbfce', BASE_POLICIA), { id: 'base-policia', categoria: 'Jogos' });
-const arenaWired = () => Object.assign(montar('Arena WIRED', 'ampla', '#9fa2af', '#797f9d', JOGO_WIRED), {
-    id: 'arena-wired', categoria: 'Jogos',
-    desc: 'Jogo 100% automático com WIRED: pise no anel da entrada para começar, pontue nos pisos coloridos e fuja dos dragões!',
-});
-const pingPong = () => Object.assign(montar('Ping Pong WIRED', 'ampla', '#e2e2e2', '#bdbfce', PING_PONG), {
-    id: 'ping-pong-wired', categoria: 'Jogos',
-    desc: 'Ping Pong 100% automático com WIRED: pise nas placas das pontas para rebater a bola luminosa!',
-});
-// Quadra com bolas e discos que têm física: ande até a bola para chutar ou passe por ela para conduzir.
-const quadra = () => Object.assign(montar('Quadra Aurora', 'ampla', '#5d9b3f', '#d8e6c8', [
-    ['fball_goal_b', 6, 0, 0], ['fball_goal_r', 6, 12, 0], ['fball_score_b', 3, 0, 0], ['fball_score_r', 11, 0, 0],
-    ['fball_ball', 7, 6], ['fball_ball2', 4, 3], ['bw_bball', 10, 9], ['bb_puck', 11, 4], ['es_puck', 3, 9], ['toy1*2', 13, 7],
-]), {
-    id: 'quadra', categoria: 'Jogos',
-    desc: 'Bolas e discos com física: ande até a bola para chutar, passe por ela para conduzir e marque gol nas traves.',
+const meuQuartoInicial = () => Object.assign(montar(QUARTO_INICIAL.nome, QUARTO_INICIAL.planta, QUARTO_INICIAL.piso, QUARTO_INICIAL.parede, QUARTO_INICIAL.itens), {
+    id: crypto.randomUUID(),
+    desc: QUARTO_INICIAL.desc,
+    categoria: QUARTO_INICIAL.categoria,
+    etiquetas: [...QUARTO_INICIAL.etiquetas],
+    acesso: 'aberta',
+    maxPessoas: QUARTO_INICIAL.maxPessoas,
 });
 
 const inicial = () => ({
-    temBase: true, temJogoWired: true, temPingPong: 3, temQuadra: true, donoId: crypto.randomUUID(), criadoEm: Date.now(),
+    donoId: crypto.randomUUID(), criadoEm: Date.now(),
     nome: 'Visitante', lema: '', figura: 'hd-180-10.hr-100-45.ch-255-92.lg-280-82.sh-305-62', atual: 0, inventario: {},
     guardaRoupa: Array(10).fill(null), respeitos: 0, relacoes: {},
     amigos: [], pedidosAmizade: [], mensagensPrivadas: {}, listaGrupos: [], bloqueados: [], denuncias: [], notificacoes: [], fotos: [],
     xp: 0, progresso: {}, conquistasGanhas: {}, missoes: {}, emblemasDesbloqueados: ['AURORA'],
     hcAte: 0, bcAte: 0, bcUsados: 0, bcLimite: 250, vendasMercado: 0, historicoEconomia: [],
     moedas: { creditos: 2500, duckets: 1500, diamantes: 200 }, grupos: [], emblemas: ['AURORA'], efeitos: [], conquistas: {},
-    salas: [
-        montar('Lobby Aurora', 'ampla', '#989865', '#bdbfce', [['carpet_standard*1', 4, 4], ['sofa_silo*2', 4, 3, 4], ['table_silo_med*2', 4, 5], ['chair_silo', 7, 5, 6], ['plant_pineapple', 1, 0], ['plant_big_cactus', 14, 0], ['rare_fountain', 11, 8], ['shelves_polyfon', 2, 0, 4], ['jukebox*1', 9, 0, 4], ['rare_dragonlamp*4', 13, 11, 2], ['lamp_armas', 1, 12], ['throne', 12, 1, 4]]),
-        montar('Palco do Sol', 'palco', '#986500', '#fecc00', [['throne', 6, 0, 4], ['rare_dragonlamp*4', 4, 0, 2], ['rare_dragonlamp*4', 8, 0, 2], ['chair_plasto*3', 4, 8], ['chair_plasto*3', 6, 8], ['chair_plasto*3', 8, 8], ['plant_bulrush', 12, 0]]),
-        montar('Quarto Tranquilo', 'pequena', '#81a2cd', '#dfc7ff', [['bed_polyfon', 5, 0], ['carpet_polar', 2, 3], ['lamp_basic', 4, 0], ['fireplace_polyfon', 1, 0, 4], ['chair_polyfon', 6, 6, 6], ['plant_rose', 7, 7]]),
-        basePolicia(),
-        arenaWired(),
-        pingPong(),
-        quadra(),
-    ],
+    salas: [meuQuartoInicial()],
 });
 
 // Um asset pode sair do catálogo e uma planta pode mudar de nome entre versões.
@@ -114,15 +94,6 @@ try {
     estado.salas.forEach(arrumarSala);
     if (!estado.salas.length) estado = { ...inicial(), inventario: estado.inventario };
     estado.inventario = Object.fromEntries(Object.entries(estado.inventario ?? {}).filter(([classe]) => catalogo.has(classe)));
-    // Quem já tinha um hotel salvo ganha a base uma única vez; se excluir, ela não volta.
-    if (!estado.temBase) { estado.salas.push(basePolicia()); estado.temBase = true; }
-    if (!estado.temJogoWired) { estado.salas.push(arenaWired()); estado.temJogoWired = true; }
-    if (estado.temPingPong !== 3) {
-        const i = estado.salas.findIndex(s => s.id === 'ping-pong-wired');
-        if (i >= 0) estado.salas[i] = pingPong(); else estado.salas.push(pingPong());
-        estado.temPingPong = 3;
-    }
-    if (!estado.temQuadra) { estado.salas.push(quadra()); estado.temQuadra = true; }
     estado.donoId ??= crypto.randomUUID();
     estado.criadoEm ??= Date.now();
     estado.lema ??= '';
@@ -228,11 +199,7 @@ const motor = new Motor($('#cena'), figurino, dancas, {
 motor.fisica = new Fisica(motor, {
     parou: m => { salvar(); if (m) rede?.enviarSalaOp('bola', { movelId: m.idMobi, movel: m, x: m.x, y: m.y, z: m.z }); },
     gol: (cor, bola) => {
-        const placares = motor.sala.dados.moveis.filter(m => m.classe === `fball_score_${cor}`);
-        for (const m of placares) { m.estado = ((m.estado ?? 0) + 1) % 100; m.desde = motor.tempo; }
-        const nome = { r: 'vermelha', g: 'verde', b: 'azul', y: 'amarela' }[cor];
-        avisar(`GOL! ${catalogo.get(bola.classe)?.nome ?? 'A bola'} entrou na trave ${nome}${placares.length ? ` (${placares[0].estado})` : ''}.`);
-        salvar();
+        jogos.aoGol(cor, bola);
         // Ninguém entra na trave: a bola volta sozinha para o meio da sala.
         const sala = motor.sala;
         setTimeout(() => {

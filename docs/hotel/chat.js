@@ -160,6 +160,7 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         const tipo = gritar && lida.modo === 'falar' ? 'gritar' : lida.modo;
         if (lida.modo === 'sussurrar' && !lida.para) return avisar('Ninguém com esse nome na sala. Escreva :sussurrar nome mensagem.');
         if (!texto) return;
+        if (!lida.prefixo && window.equipeHotel().length && parent.comandoEquipe(texto)) { campo.value = ''; return; }
         const ordem = !lida.prefixo && texto.match(AGENTE);
         if (ordem) return pedirAoAgente(ordem[1].toLowerCase(), texto.slice(ordem[0].length).trim());
         const acao = !lida.prefixo && comando(texto);

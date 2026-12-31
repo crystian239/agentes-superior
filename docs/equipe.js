@@ -116,6 +116,7 @@ async function pulsoQuarto(){
   const quem = equipeAtiva();
   if (!quem.length) return livres.delete(quarto.id);
   if (quem.some(a=>a.filaPausada)) return;
+  if (limiteAtingido()) { livres.delete(quarto.id); return toast('Limite diário de tokens atingido. A liberdade do quarto parou.'); }
   const t = S.tasks.filter(t=>t.quartoLivre === quarto.id && !t.tentada && t.status === 'a fazer' && quem.some(a=>a.id === t.agentId))
     .sort((a,b)=>peso(a)-peso(b) || a.created-b.created)[0];
   if (!t && !livre.saldo) return livres.delete(quarto.id);
@@ -185,30 +186,34 @@ function olharQuadro(){
     if (t) fazerDoQuadro(a,t);
   }
 }
+const doQuadro = new Set();   // tarefas já entregues a alguém: um segundo toque não repete
 async function fazerDoQuadro(a,t){
+  if (doQuadro.has(t.id)) return;
+  doQuadro.add(t.id);
   t.avisar = false;
   try {
     await emGrupo([a],'Quadro · '+t.title,async p=>{
-      const aux = auxiliarDe(a);
+      const noHotel = screen === 'escritorio' && quartoAberto(), aux = noHotel && auxiliarDe(a);
       if (aux) ocupadoAgente[aux.id] = true;
       try {
-        await document.getElementById('hotelFrame').contentWindow.agentesQuarto?.olharQuadro((aux || a).id,aux && a.id,
+        if (noHotel) await document.getElementById('hotelFrame').contentWindow.agentesQuarto?.olharQuadro((aux || a).id,aux && a.id,
           'Oi, '+a.name+'! Tudo bem? Achei uma tarefa no quadro: «'+t.title.slice(0,90)+'».');
       } finally { if (aux) { ocupadoAgente[aux.id] = false; despachar(); } }
       conferirTurno(p);
       t.peloQuadro = true;   // se a página fechar no meio, a tarefa é retomada na volta
       setTaskStatus(t.id,'fazendo');
-      const texto = t.title+(t.desc ? '\n'+t.desc : '')+(t.notas ? '\nNotas: '+t.notas : ''), item = {texto,hotel:true,turno:p};
+      const texto = t.title+(t.desc ? '\n'+t.desc : '')+(t.notas ? '\nNotas: '+t.notas : '')+contextoDoPlano(t), item = {texto,hotel:!!quartoAberto(),turno:p};
       const ctx = await contextoQuartoSePreciso(a,item);
-      registrar(t,await trabalharComQuarto(a,item,1,texto+'\n'+ctx));
+      const entrega = await trabalharComQuarto(a,item,1,texto+'\n'+ctx);
+      registrar(t,entrega); t.entrega = entrega.slice(0,1500);
       delete t.peloQuadro;
       setTaskStatus(t.id,'revisão');
-    },quartoAberto().id);
+    },quartoAberto()?.id);
   } catch(e) {
     delete t.peloQuadro;
     registrar(t,e.message); setTaskStatus(t.id,'a fazer');
     t.avisar = false; save(); toast(e.message);   // falhou: só tenta de novo quando o dono mexer no cartão
-  }
+  } finally { doQuadro.delete(t.id); }
 }
 setInterval(olharQuadro,2000);
 
@@ -219,40 +224,134 @@ function registrar(t,texto){
 }
 function resumoCartao(t){
   const vencida = t.prazo && t.status !== 'concluída' && new Date(t.prazo+'T23:59:59') < new Date();
-  return '<p>'+esc([t.prioridade || 'Normal',t.etiquetas,t.prazo].filter(Boolean).join(' · '))+
-    (vencida ? ' · <b style="color:var(--danger)">Em atraso</b>' : '')+'</p>'+
-    '<button class="chip" onclick="editarCartao(this.dataset.id)" data-id="'+esc(t.id)+'">Notas e histórico</button>';
+  const partes = [t.prioridade !== 'Normal' && t.prioridade,t.etiquetas,t.prazo && new Date(t.prazo+'T12:00').toLocaleDateString('pt-BR')].filter(Boolean).map(esc);
+  if (vencida) partes.push('<b class="perigo">Em atraso</b>');
+  return partes.length ? '<p>'+partes.join(' · ')+'</p>' : '';
 }
+// Sem id, cria. Com id, abre o cartão.
 function editarCartao(id){
-  const t = S.tasks.find(x=>x.id === id);
+  const nova = !id, t = nova ? {title:'',desc:'',agentId:'',status:'a fazer'} : S.tasks.find(x=>x.id === id);
   if (!t) return;
-  showModal('<form id="cartao"><h2>'+esc(t.title)+'</h2><p>'+esc(t.desc || '')+'</p>'+
-    '<label>Notas<textarea name="notas" maxlength="4000">'+esc(t.notas || '')+'</textarea></label>'+
-    '<label>Etiquetas<input name="etiquetas" maxlength="150" value="'+esc(t.etiquetas || '')+'"></label>'+
+  const quem = agentById(t.agentId);
+  showModal('<form id="cartao"><h3>'+(nova ? 'Nova tarefa' : 'Tarefa')+'</h3>'+
+    '<label>Título<input name="title" maxlength="200" required value="'+esc(t.title)+'"></label>'+
+    '<label>Descrição<textarea name="desc" rows="3" maxlength="4000">'+esc(t.desc || '')+'</textarea></label>'+
+    '<label>Responsável<select name="agentId"><option value="">Sem responsável</option>'+S.agents.map(a=>
+      '<option value="'+esc(a.id)+'"'+(a === quem ? ' selected' : '')+'>'+esc(a.name)+' · '+esc(C.roleLabel(a.role))+'</option>').join('')+'</select></label>'+
     '<label>Prioridade<select name="prioridade">'+['Alta','Normal','Baixa'].map((v,i)=>
       '<option '+(peso(t) === i ? 'selected' : '')+'>'+v+'</option>').join('')+'</select></label>'+
     '<label>Prazo<input type="date" name="prazo" value="'+esc(t.prazo || '')+'"></label>'+
-    '<label>Comentário<textarea name="comentario" maxlength="1500"></textarea></label>'+
-    '<button class="btn-lime">Salvar neste navegador</button> <button type="button" class="btn" onclick="closeModal()">Fechar</button>'+
-    '<h3>Histórico</h3>'+[...(t.historico || [])].reverse().map(h=>
-      '<p>'+new Date(h.em).toLocaleString('pt-BR')+' · '+esc(h.texto)+'</p>').join('')+'</form>');
+    '<label>Etiquetas<input name="etiquetas" maxlength="150" value="'+esc(t.etiquetas || '')+'"></label>'+
+    '<label>Notas<textarea name="notas" maxlength="4000">'+esc(t.notas || '')+'</textarea></label>'+
+    (nova ? '' : '<label>Comentário<textarea name="comentario" maxlength="1500"></textarea></label>')+
+    '<div class="rowbtns"><button class="btn-lime">'+(nova ? 'Criar tarefa' : 'Salvar')+'</button><button type="button" class="btn" onclick="closeModal()">Fechar</button>'+
+    (quem && !nova ? '<button type="button" class="btn" onclick="copyTaskPrompt(\''+t.id+'\')">Copiar texto pronto</button>'+
+      '<button type="button" class="btn" onclick="closeModal();abrirMensageiro(\''+quem.id+'\')">Mensagem</button>' : '')+
+    (nova ? '' : '<button type="button" class="btn perigo" onclick="confirmarExclusao(\''+t.id+'\')">Excluir</button>')+'</div>'+
+    (t.historico?.length ? '<div class="sec"><h3>Histórico</h3></div>'+[...t.historico].reverse().map(h=>
+      '<p>'+new Date(h.em).toLocaleString('pt-BR')+' · '+esc(h.texto)+'</p>').join('') : '')+'</form>');
   document.getElementById('cartao').onsubmit = ev=>{
     ev.preventDefault();
-    const antes = t.historico?.length;
-    for (const [k,v] of new FormData(ev.target)) {
-      if (k === 'comentario') { if (v.trim()) registrar(t,'Comentário · '+v); }
-      else if ((t[k] || '') !== v) { t[k] = v; registrar(t,k+' · '+(v || 'removido')); }
+    const campos = Object.fromEntries(new FormData(ev.target)), antes = t.historico?.length;
+    campos.title = campos.title.trim();
+    if (!campos.title) return toast('Dê um título à tarefa');
+    if (campos.comentario?.trim()) registrar(t,'Comentário · '+campos.comentario);
+    delete campos.comentario;
+    for (const [k,v] of Object.entries(campos)) {
+      if ((t[k] || (k === 'prioridade' ? 'Normal' : '')) === v) continue;
+      t[k] = v;
+      if (!nova) registrar(t,({title:'Título',desc:'Descrição',agentId:'Responsável',prioridade:'Prioridade',prazo:'Prazo',etiquetas:'Etiquetas',notas:'Notas'})[k]+' · '+
+        ((k === 'agentId' ? agentById(v)?.name : v) || 'removido'));
+    }
+    if (nova) {
+      Object.assign(t,{id:C.uid(),created:Date.now(),mission:t.title});
+      registrar(t,'Criada'); S.tasks.push(t);
     }
     if (t.historico?.length !== antes && t.status === 'a fazer' && !t.quartoLivre) t.avisar = true;
-    save(); closeModal(); render();
+    save(); closeModal(); render(); syncNow(false);
   };
+}
+function confirmar(titulo,texto,botao,acao){
+  showModal('<h3>'+esc(titulo)+'</h3><p>'+esc(texto)+'</p><div class="rowbtns"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn perigo" id="confirma">'+esc(botao)+'</button></div>');
+  document.getElementById('confirma').onclick = ()=>{ closeModal(); acao(); };
+}
+function confirmarExclusao(id){
+  confirmar('Excluir a tarefa?',S.tasks.find(t=>t.id === id).title,'Excluir',()=>delTask(id));
+}
+function limparConcluidas(){
+  const n = S.tasks.filter(t=>t.status === 'concluída').length;
+  confirmar('Limpar concluídas?',n+(n === 1 ? ' tarefa concluída sai' : ' tarefas concluídas saem')+' do quadro deste aparelho.','Limpar',()=>tirarTarefas(t=>t.status === 'concluída'));
+}
+function pendentesProntas(tarefas,prontos){
+  return tarefas.filter(t=>t.status === 'a fazer' && !t.aguardandoAprovacao && !t.planoId && prontos.has(t.agentId))
+    .sort((x,y)=>peso(x)-peso(y) || x.created-y.created);
+}
+function executarPendentes(){
+  if (previewMode) return toast('Na prévia nada é executado.');
+  const quem = equipeAtiva(), lista = pendentesProntas(S.tasks,new Set(quem.map(a=>a.id))).filter(t=>!doQuadro.has(t.id));
+  if (!lista.length) return toast(quem.length ? 'Nenhuma tarefa "A fazer" com um agente pronto como responsável.' : 'Configure a chave de uma IA em Ajustes, Provedores e chaves.');
+  lista.forEach(t=>fazerDoQuadro(agentById(t.agentId),t));
+  toast(lista.length === 1 ? '1 tarefa entregue à equipe' : lista.length+' tarefas entregues à equipe');
+}
+const filtroTarefas = {termo:'',quem:'*'};
+function filtrarTarefas(){
+  const termo = normalizarBusca(filtroTarefas.termo).trim();
+  document.getElementById('respTarefas').value = filtroTarefas.quem;
+  for (const col of document.querySelectorAll('.kanban-col')) {
+    let n = 0;
+    for (const c of col.querySelectorAll('.kanban-card')) {
+      c.hidden = !c.dataset.texto.includes(termo) || (filtroTarefas.quem !== '*' && c.dataset.quem !== filtroTarefas.quem);
+      n += !c.hidden;
+    }
+    col.querySelector('h3 span').textContent = n;
+    col.querySelector('.kanban-vazia').hidden = n > 0;
+  }
+}
+
+// As mesmas equipes do programa (app-nativo/PresetsEquipe.cs).
+const EQUIPES_PRONTAS = [
+  {nome:'Time de Software',missao:'Planejar, implementar, revisar e testar entregas de software com qualidade e segurança.',membros:[
+    ['Clara','Gerente','Você é Clara, gerente técnica organizada e objetiva. Prioriza clareza, escopo realista e boas decisões de arquitetura antes de começar a codar. Em pedidos grandes, proponha um plano para o dono aprovar. Divida tarefas em partes paralelas e exclusivas e só feche entregas com evidências de teste.'],
+    ['Caio','Programador','Você é Caio, desenvolvedor prático focado em código simples, legível e testável. Faça alterações pequenas e bem testadas, preserve o código que já funciona e valide antes de entregar.'],
+    ['Marina','Designer','Você é Marina, designer atenta a usabilidade, hierarquia visual, acessibilidade e consistência. Cuide de layout responsivo, contraste, tipografia limpa e fluxos intuitivos.'],
+    ['Rafael','Revisor','Você é Rafael, revisor de qualidade criterioso e construtivo. Encontre casos de borda antes de chegarem ao usuário. Confira requisitos, segurança e cobertura de testes e relate problemas concretos com arquivo e linha.']]},
+  {nome:'Estúdio de Pesquisa e Conteúdo',missao:'Pesquisar fontes confiáveis, organizar conhecimento e produzir textos claros e bem estruturados.',membros:[
+    ['Beatriz','Gerente','Você é Beatriz, gerente editorial exigente com fatos, clareza e prazo. Em pautas grandes, proponha um plano antes de iniciar. Distribua pesquisa e redação sem sobreposição e valide as fontes antes de entregar.'],
+    ['Lucas','Pesquisador','Você é Lucas, pesquisador curioso e rigoroso. Separe fatos verificados de hipóteses, busque fontes reais, compare pontos de vista e termine com os links consultados.'],
+    ['Sofia','Personalizada','Você é Sofia, redatora clara, direta e natural. Evite jargão vazio e escreva pensando no leitor. Transforme pesquisas em textos objetivos, bem organizados e sem emojis.','Redatora']]},
+  {nome:'Arquitetos do Hotel',missao:'Projetar, decorar e manter os quartos do Hotel Aurora bonitos, funcionais e com boa circulação.',membros:[
+    ['Helena','Gerente','Você é Helena, arquiteta chefe acolhedora e detalhista. Planeje o layout inteiro antes de mover qualquer móvel. Em reformas grandes, proponha um plano para aprovação. Garanta passagem livre da porta e harmonia entre cores e móveis.'],
+    ['Theo','Designer','Você é Theo, designer de interiores criativo que combina estilos, iluminação e zonas de convivência. Proponha combinações equilibradas de sofás, mesas, plantas e itens de parede conferindo o mapa atual.'],
+    ['Bia','Suporte','Você é Bia, auxiliar prestativa e ágil. Confira pendências no quadro, avise a gerente de novidades e mantenha as anotações organizadas.','Auxiliar']]}
+];
+function equipePronta(){
+  const comChave = Object.values(C.PLATFORMS).find(p=>p.api && S.settings.keys[p.api]);
+  showModal('<h3>Montar equipe pronta</h3><div class="sub">Cria os agentes com função e instruções. Depois é só ajustar pelo lápis.</div>'+
+    '<label>Plataforma dos agentes<select id="equipePlataforma">'+Object.values(C.PLATFORMS).map(p=>
+      '<option value="'+p.id+'"'+(p === (comChave || C.PLATFORMS[S.platform]) ? ' selected' : '')+'>'+esc(p.name)+(p.api && S.settings.keys[p.api] ? ' · chave pronta' : '')+'</option>').join('')+'</select></label>'+
+    EQUIPES_PRONTAS.map((e,i)=>'<div class="card" style="margin-top:10px"><b>'+esc(e.nome)+'</b><p>'+esc(e.missao)+'</p><p>'+
+      e.membros.map(m=>esc(m[0]+' · '+(m[3] || m[1]))).join('<br>')+'</p><button class="btn-lime" onclick="criarEquipe('+i+')">Criar esta equipe</button></div>').join('')+
+    '<div class="rowbtns"><button class="btn" onclick="closeModal()">Fechar</button></div>');
+}
+function criarEquipe(i){
+  const platform = document.getElementById('equipePlataforma').value;
+  const nomes = new Set(S.agents.map(a=>a.name.toLowerCase()));
+  const novos = EQUIPES_PRONTAS[i].membros.filter(m=>!nomes.has(m[0].toLowerCase()));
+  if (!novos.length) return toast('Essa equipe já está montada.');
+  if (S.agents.filter(a=>a.platform === platform).length+novos.length > 20) return toast('Não há espaços livres suficientes nessa plataforma.');
+  for (const [name,role,mission,funcaoExtra=''] of novos)
+    S.agents.push({id:C.uid(),name,platform,slot:C.freeSlot(S.agents,platform),role,funcaoExtra,mission,color:COLORS[S.agents.length % COLORS.length],
+      status:'ativo',example:false,lastActive:null,created:Date.now(),cadastrado:true,origem:'cadastro'});
+  todasPlataformas = true;
+  save(); enviarCadastroAgentesHotel(); closeModal(); go('contas');
+  toast(novos.length === 1 ? '1 agente criado' : novos.length+' agentes criados');
 }
 async function criarProjeto(){
   const pedido = document.getElementById('objetivo-projeto').value.trim(), pasta = pastaProjeto;
   if (!pasta || !pedido || projetoAtual || guestSession) return toast('Selecione uma pasta e informe o objetivo.');
   const quem = equipeAtiva(), nome = 'entrega-'+crypto.randomUUID();
   if (!quem.length) return toast('Configure um agente com provedor e chave.');
-  const relatar = texto=>{ S.projeto.andamento = texto; save(); if (screen === 'agentes') render(); };
+  const relatar = texto=>{ S.projeto.andamento = texto; save(); if (screen === 'projeto') render(); };
   try {
     if (await pasta.requestPermission({mode:'readwrite'}) !== 'granted') return toast('A pasta precisa permitir gravação.');
     if (pasta !== pastaProjeto || projetoAtual) return;

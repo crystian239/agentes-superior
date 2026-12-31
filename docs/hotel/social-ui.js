@@ -148,8 +148,8 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
         const emblemasAtivos = new Set(estado.emblemas ?? []);
         const desbl = estado.emblemasDesbloqueados ?? ['AURORA'];
         const gradeEmb = novo('div', { className: 'emb-grade' }, ...desbl.map(cod => {
-            const def = EMBLEMAS.find(e => e.codigo === cod) ?? { codigo: cod, nome: cod, icone: '★', cor: '#2f7f86' };
-            const b = novo('button', { type: 'button', title: `${def.nome} (${emblemasAtivos.has(cod) ? 'ativo' : 'clique para equipar'})`, textContent: `${def.icone} ${cod}`, onclick: () => {
+            const def = EMBLEMAS.find(e => e.codigo === cod) ?? { codigo: cod, nome: cod, cor: '#2f7f86' };
+            const b = novo('button', { type: 'button', title: `${def.nome} (${emblemasAtivos.has(cod) ? 'ativo' : 'clique para equipar'})`, textContent: def.nome, onclick: () => {
                 if (emblemasAtivos.has(cod)) estado.emblemas = estado.emblemas.filter(x => x !== cod);
                 else if (estado.emblemas.length < 5) estado.emblemas.push(cod);
                 else return avisar('Você pode exibir até 5 emblemas.');
