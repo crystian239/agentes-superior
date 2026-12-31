@@ -1,0 +1,186 @@
+// Ponte com o site (docs/hotel/ponte-mobile.js): quem está no .exe e quem está no navegador se veem nas salas públicas.
+// Só abre conexões de saída, para o Realtime do Supabase, e não grava nada lá. Tudo que chega de lá é de gente sem conta.
+import { SALAS_PUBLICAS } from './app-nativo/regras/publicas.js';
+import { MAX_LADO } from './app-nativo/regras/motor/planta.js';
+
+const PUBLICAS = new Set(SALAS_PUBLICAS.map(s => s.id));
+const CAMPOS = ['x', 'y', 'z', 'dir', 'base', 'gesto', 'figura', 'lema', 'danca', 'noChao', 'dormindo', 'handitem', 'efeitoId', 'destino'];
+const MAX_REMOTOS = 30;   // por sala, abaixo das 50 vagas: ninguém do site tranca a porta para as contas daqui
+const MAX_PASSOS = 20;    // atualizações do boneco por segundo, por pessoa
+
+const inteiro = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+const casa = c => Array.isArray(c) && c.length === 2 && c.every(v => inteiro(v, MAX_LADO - 1));
+
+// Só passa o que o jogo entende, dentro dos limites; o resto da mensagem é ignorado.
+function lerAvatar(a) {
+    const r = {};
+    if (!a || typeof a !== 'object') return r;
+    if (casa([a.x, a.y])) [r.x, r.y] = [a.x, a.y];
+    if (casa(a.destino)) r.destino = [...a.destino];
+    if (Number.isFinite(a.z) && Math.abs(a.z) <= 100) r.z = a.z;
+    if (Number.isFinite(a.dir)) r.dir = ((Math.round(a.dir) % 8) + 8) % 8;
+    if (inteiro(a.danca, 4)) r.danca = a.danca;
+    for (const k of ['handitem', 'efeitoId']) if (inteiro(a[k], 9999)) r[k] = a[k];
+    for (const k of ['noChao', 'dormindo']) if (typeof a[k] === 'boolean') r[k] = a[k];
+    if (['std', 'wlk', 'sit', 'lay'].includes(a.base)) r.base = a.base;
+    if (a.gesto === null || typeof a.gesto === 'string' && /^\p{L}{1,24}$/u.test(a.gesto)) r.gesto = a.gesto;
+    if (typeof a.figura === 'string' && /^[\w.-]{1,200}$/.test(a.figura)) r.figura = a.figura;
+    if (typeof a.lema === 'string') r.lema = a.lema.replace(/\p{C}/gu, '').slice(0, 38);
+    return r;
+}
+const nomeDoSite = n => `${String(typeof n === 'string' ? n : '').normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/ +/g, ' ').trim().slice(0, 18) || 'Visitante'} (site)`;
+// Como a pessoa fica para quem chega depois: já no destino e sem repetir o gesto.
+const parado = ({ destino, gesto, ...a }) => destino ? { ...a, x: destino[0], y: destino[1] } : a;
+
+function ehPublica(chave) {
+    if (chave.startsWith('sb_publishable_')) return true;
+    try { return JSON.parse(Buffer.from(chave.split('.')[1], 'base64url')).role === 'anon'; } catch { return false; }
+}
+
+/** Cria a ponte se o .env pedir. "hotel" é o que o servidor empresta: conexoes, presentes, enviar, atualizarLista, falaValida e flood. */
+export function criarPonte(env, hotel, { espera = 1000, batida = 25_000 } = {}) {
+    if (env.PONTE_SITE !== '1') return null;
+    const { PONTE_URL = '', PONTE_CHAVE = '' } = env;
+    if (!/^https?:\/\//.test(PONTE_URL) || !URL.canParse(PONTE_URL) || !ehPublica(PONTE_CHAVE)) {
+        console.warn('Ponte com o site desligada: confira PONTE_URL e PONTE_CHAVE no .env (só a chave pública do Supabase).');
+        return null;
+    }
+    const endereco = `${PONTE_URL.replace(/^http/, 'ws').replace(/\/+$/, '')}/realtime/v1/websocket?apikey=${encodeURIComponent(PONTE_CHAVE)}&vsn=1.0.0`;
+    const marca = `exe-${crypto.randomUUID().slice(0, 8)}-`;   // começo dos ids daqui no site: é por ela que o eco é reconhecido
+    const elos = new Map();        // conexão local -> a ligação dela com o site
+    const fantasmas = new Map();   // sala -> Map(id no site -> conexão fantasma)
+    let ref = 0;
+
+    function mandar(elo, event, payload, topic = elo.topico) {
+        if (elo.ws?.readyState !== WebSocket.OPEN) return;
+        elo.ws.send(JSON.stringify({ topic, event, payload, ref: String(++ref) }));
+        return String(ref);
+    }
+    const difundir = (elo, event, payload) => { if (elo.dentro) mandar(elo, 'broadcast', { type: 'broadcast', event, payload }); };
+    const publico = a => Object.fromEntries(CAMPOS.filter(k => a[k] !== undefined).map(k => [k, a[k]]));
+
+    // ---------- Ligação de cada jogador local
+
+    function conectar(elo) {
+        const ws = elo.ws = new WebSocket(endereco);
+        elo.vivo = true;
+        ws.onopen = () => { elo.pedido = mandar(elo, 'phx_join', { config: { broadcast: { self: false }, presence: { key: elo.id } } }); };
+        ws.onmessage = ({ data }) => {
+            if (elo.ws !== ws) return;
+            elo.vivo = true;
+            // Uma exceção solta aqui derrubaria o hotel inteiro.
+            try { receber(elo, JSON.parse(data)); } catch (e) { console.warn(`Ponte com o site: ${e.message}`); }
+        };
+        ws.onclose = ws.onerror = () => cair(elo, ws);
+        elo.pulso = setInterval(() => {
+            if (!elo.vivo) return cair(elo, ws);   // sem resposta desde o último sinal: a conexão morreu calada
+            elo.vivo = false;
+            mandar(elo, 'heartbeat', {}, 'phoenix');
+        }, batida);
+    }
+    function largar(elo) {
+        const { ws } = elo;
+        clearInterval(elo.pulso); clearTimeout(elo.volta);
+        elo.ws = elo.presenca = null; elo.dentro = false;
+        ws?.close();
+    }
+    function cair(elo, ws) {
+        if (elo.ws !== ws) return;
+        largar(elo);
+        elo.volta = setTimeout(conectar, Math.min(60_000, espera * 2 ** elo.quedas++), elo);
+        sincronizar(elo.c.sala);
+    }
+
+    function receber(elo, m) {
+        if (m?.topic !== elo.topico) return;
+        const p = m.payload ?? {}, { sala } = elo.c;
+        if (m.event === 'phx_reply' && m.ref === elo.pedido) {
+            if (p.status !== 'ok') return cair(elo, elo.ws);
+            elo.quedas = 0; elo.dentro = true;
+            // Uma vez só: o site tira da sala quem republica a presença. Daí em diante, só "avatar".
+            mandar(elo, 'presence', { type: 'presence', event: 'track', payload: { nome: elo.c.nome, avatar: parado({ ...publico(elo.c.avatar), destino: elo.destino }), sala } });
+        } else if (m.event === 'phx_error' || m.event === 'phx_close') cair(elo, elo.ws);
+        else if (m.event === 'presence_state' || m.event === 'presence_diff') {
+            if (m.event === 'presence_state') elo.presenca = new Map();
+            const presenca = elo.presenca ??= new Map(), metas = lado => Object.entries(lado ?? {}).flatMap(([id, v]) => (v?.metas ?? []).map(meta => [id, meta]));
+            for (const [id, meta] of metas(m.event === 'presence_state' ? p : p.joins)) presenca.set(id, (presenca.get(id) ?? new Map()).set(meta.phx_ref, meta));
+            // Republicar a presença chega como entrada e saída juntas: só sai quem ficou sem nenhuma.
+            for (const [id, { phx_ref }] of metas(p.leaves)) if (presenca.get(id)?.delete(phx_ref) && !presenca.get(id).size) presenca.delete(id);
+            if (elo === ouvinte(sala)) sincronizar(sala);
+        } else if (m.event === 'broadcast' && elo === ouvinte(sala)) ouvir(sala, p.event, p.payload);
+    }
+
+    // ---------- Quem é do site
+
+    // Dois jogadores daqui na mesma sala recebem tudo em dobro: só um deles escuta.
+    const ouvinte = sala => [...elos.values()].find(e => e.c.sala === sala && e.presenca);
+
+    function sincronizar(sala) {
+        const presenca = ouvinte(sala)?.presenca ?? new Map(), daSala = fantasmas.get(sala) ?? new Map();
+        let sairam = 0, entraram = 0;
+        for (const [id, f] of daSala) if (!presenca.has(id)) { daSala.delete(id); hotel.conexoes.delete(f.chave); sairam++; }
+        for (const [id, metas] of presenca) {
+            if (daSala.size >= MAX_REMOTOS) break;
+            if (daSala.has(id) || id.startsWith(marca) || id.length > 64) continue;
+            const meta = [...metas.values()].at(-1);
+            const f = { res: { write() {} }, id: crypto.randomUUID(), chave: crypto.randomUUID(), sala, nome: nomeDoSite(meta.nome), contaId: null,
+                semCaixa: true, remoto: true, recentes: [], passos: [], avatar: parado(lerAvatar(meta.avatar)) };
+            daSala.set(id, f); hotel.conexoes.set(f.chave, f); entraram++;
+        }
+        fantasmas.set(sala, daSala);
+        if (sairam || entraram) hotel.atualizarLista(sala);
+        // Quem chegou leu a presença antiga: conta onde e como cada um daqui está agora.
+        if (entraram) for (const e of elos.values()) if (e.c.sala === sala) mostrar(e, { ...e.c.avatar, gesto: null, destino: e.destino });
+    }
+
+    function ouvir(sala, evento, d) {
+        const f = fantasmas.get(sala)?.get(d?.deId);
+        if (!f) return;
+        const todos = dados => { for (const p of hotel.presentes(sala)) hotel.enviar(p, dados); };
+        if (evento === 'avatar') {
+            const agora = Date.now();
+            f.passos = f.passos.filter(hora => agora - hora < 1000);
+            if (f.passos.length >= MAX_PASSOS) return;
+            f.passos.push(agora);
+            const novo = lerAvatar(d.avatar), nome = d.avatar?.nome === undefined ? f.nome : nomeDoSite(d.avatar.nome);
+            Object.assign(f.avatar, parado(novo));
+            todos({ avatar: { id: f.id, nome, ...novo } });
+            if (nome !== f.nome) { f.nome = nome; hotel.atualizarLista(sala); }
+        } else if (evento === 'fala') {
+            const { modo, texto, x, y } = d;
+            if (d.para != null || !['falar', 'gritar'].includes(modo) || !hotel.falaValida(texto) || hotel.flood(f, texto)) return;
+            todos({ modo, texto: texto.trim(), de: f.id, nome: f.nome, ...(casa([x, y]) && { x, y }) });
+        }
+    }
+
+    // ---------- O que o servidor avisa
+
+    const mostrar = (elo, avatar) => difundir(elo, 'avatar', { deId: elo.id, avatar: { id: elo.id, nome: elo.c.nome, ...publico(avatar) } });
+    return {
+        entrar(c) {
+            if (!PUBLICAS.has(c.sala)) return;
+            const elo = { c, id: marca + c.id, topico: `realtime:hotel-sala-${c.sala}`, quedas: 0 };
+            elos.set(c, elo);
+            conectar(elo);
+        },
+        sair(c) {
+            const elo = elos.get(c);
+            if (!elo) return;
+            elos.delete(c);
+            mandar(elo, 'phx_leave', {});
+            largar(elo);
+            sincronizar(c.sala);
+        },
+        andar(c, avatar) {
+            const elo = elos.get(c);
+            if (!elo) return;
+            elo.destino = avatar.destino;
+            mostrar(elo, avatar);
+        },
+        renomear(c) { if (elos.has(c)) mostrar(elos.get(c), {}); },
+        falar(c, { modo, texto, x, y }) {
+            const elo = elos.get(c);
+            if (elo) difundir(elo, 'fala', { deId: elo.id, nome: c.nome, modo, texto, x, y });
+        },
+    };
+}

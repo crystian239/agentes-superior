@@ -1,6 +1,8 @@
 // node teste.mjs
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -25,7 +27,7 @@ import { criarBot, proximaFalaBot, respostaGarcom, criarMascote, decaimentoPet, 
 import { nivelJogador, registrarProgresso, obterMissoes, resgatarMissao, entrarEquipePortao, iniciarPartida, pisarBanzai, explodirFreeze, encerrarPartida } from './docs/hotel/motor/jogos.js';
 import { respostaNova } from './muse.mjs';
 import { lerLinha, limparFala } from './agentes.mjs';
-import { atender, chat, wiredVar, salasEstado, salasAcesso, interacao, moderacao, mensagens, amizade, economia, eventosSala, conta, salasRede, presenca, trocaRede, definirBanco, agente, definirMotor, construcao, definirObra, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
+import { atender, chat, wiredVar, salasEstado, salasAcesso, interacao, moderacao, mensagens, amizade, economia, eventosSala, conta, salasRede, presenca, trocaRede, definirBanco, agente, definirMotor, ligarPonte, construcao, definirObra, lerMoveis, lerFigura, lerEfeito, arquivoLocal } from './servidor.mjs';
 import { abrirBanco } from './banco.mjs';
 
 // Pedidos ao servidor: quem é a pessoa vem só da sessão.
@@ -1055,5 +1057,206 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     const manifesto = '<manifest><library id="Fx"/><asset name="h_std_fx_0"><param key="offset" value="-13,34"/></asset></manifest>';
     const swf = Buffer.concat([Buffer.from('FWS\0\0\0\0\0'), Buffer.alloc(5), bloco(36, imagem), bloco(87, Buffer.concat([Buffer.alloc(6), Buffer.from(manifesto)])), bloco(76, Buffer.concat([u16(1, 1), Buffer.from('Fx_h_std_fx_0\0')]))]);
     assert.deepEqual(lerEfeito(swf), [{ w: 1, h: 1, rgba: Buffer.from([255, 0, 0, 128]).toString('base64'), x: 13, y: -34 }]);
+}
+// ---------- Ponte com o site, contra um Realtime falso nesta máquina
+{
+    // O mínimo do Realtime do Supabase: WebSocket, canais, presença (republicar chega como entrada e saída juntas) e broadcast.
+    const clientes = new Set(), pedidos = [];
+    let abertas = 0, recusar = false, ref = 0;
+    const falso = http.createServer().on('upgrade', (req, socket) => {
+        abertas++;
+        if (recusar) return socket.destroy();
+        socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${crypto.createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')}\r\n\r\n`);
+        const eu = { socket, canais: new Map(), mandar(m) {
+            const d = Buffer.from(JSON.stringify(m)), n = d.length < 126 ? Buffer.from([0x81, d.length]) : Buffer.from([0x81, 126, d.length >> 8, d.length & 255]);
+            if (socket.writable) socket.write(Buffer.concat([n, d]));
+        } };
+        clientes.add(eu);
+        const noCanal = topic => [...clientes].filter(c => c.canais.has(topic));
+        const publicar = (topic, canal, meta) => {
+            const antes = canal.meta, lado = m => m ? { [canal.key]: { metas: [m] } } : {};
+            canal.meta = meta && { ...meta, phx_ref: `r${++ref}` };
+            if (antes || meta) for (const c of noCanal(topic)) c.mandar({ topic, event: 'presence_diff', ref: null, payload: { joins: lado(canal.meta), leaves: lado(antes) } });
+        };
+        const sair = topic => { const canal = eu.canais.get(topic); eu.canais.delete(topic); if (canal) publicar(topic, canal, null); };
+        const receber = ({ topic, event, payload, ref: pedido }) => {
+            pedidos.push({ topic, event, payload });
+            const canal = eu.canais.get(topic);
+            if (event === 'phx_join') {
+                const metas = {};
+                for (const { key, meta } of noCanal(topic).map(c => c.canais.get(topic))) if (meta) metas[key] = { metas: [meta] };
+                eu.canais.set(topic, { key: payload.config.presence.key });
+                eu.mandar({ topic, event: 'phx_reply', ref: pedido, payload: { status: 'ok', response: {} } });
+                eu.mandar({ topic, event: 'presence_state', ref: null, payload: metas });
+            } else if (event === 'phx_leave') sair(topic);
+            else if (event === 'presence' && canal) publicar(topic, canal, payload.payload);
+            else if (event === 'broadcast' && canal) for (const c of noCanal(topic)) if (c !== eu) c.mandar({ topic, event, ref: null, payload });
+            else if (event === 'heartbeat' && !falso.mudo) eu.mandar({ topic, event: 'phx_reply', ref: pedido, payload: { status: 'ok', response: {} } });
+        };
+        let resto = Buffer.alloc(0);
+        socket.on('data', d => {
+            resto = Buffer.concat([resto, d]);
+            for (;;) {
+                if (resto.length < 6) return;
+                let n = resto[1] & 127, i = 2;
+                if (n === 126) { n = resto.readUInt16BE(2); i = 4; }
+                if (resto.length < i + 4 + n) return;
+                const mascara = resto.subarray(i, i + 4), dados = Buffer.from(resto.subarray(i + 4, i + 4 + n)).map((b, k) => b ^ mascara[k % 4]), tipo = resto[0] & 15;
+                resto = resto.subarray(i + 4 + n);
+                if (tipo === 8) return socket.end(Buffer.from([0x88, 0]));
+                if (tipo === 1) receber(JSON.parse(dados));
+            }
+        }).on('error', () => {}).on('close', () => { for (const t of [...eu.canais.keys()]) sair(t); clientes.delete(eu); });
+    });
+    await new Promise(ok => falso.listen(0, '127.0.0.1', ok));
+    const PONTE_URL = `http://127.0.0.1:${falso.address().port}`, PONTE_CHAVE = 'sb_publishable_teste', env = { PONTE_SITE: '1', PONTE_URL, PONTE_CHAVE };
+    const ate = async (cond, msg) => { for (let i = 0; i < 400; i++) { if (cond()) return; await new Promise(ok => setTimeout(ok, 5)); } assert.fail(`tempo esgotado: ${msg}`); };
+    const calma = () => new Promise(ok => setTimeout(ok, 60));
+
+    // Alguém no navegador, como em docs/hotel/ponte-mobile.js
+    async function noSite(id, nome, sala = 'pub-recepcao', avatar = { x: 3, y: 3, dir: 2, figura: 'hd-180-1', lema: 'oi' }) {
+        const ws = new WebSocket(`${PONTE_URL.replace('http', 'ws')}/realtime/v1/websocket`), topic = `realtime:hotel-sala-${sala}`, ouviu = [];
+        const mandar = (event, payload) => ws.send(JSON.stringify({ topic, event, payload, ref: '1' }));
+        const difundir = (event, payload) => mandar('broadcast', { type: 'broadcast', event, payload }), marcar = a => mandar('presence', { type: 'presence', event: 'track', payload: { nome, avatar: a, sala } });
+        ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.event === 'broadcast') ouviu.push({ evento: m.payload.event, ...m.payload.payload }); };
+        await new Promise(ok => { ws.onopen = ok; });
+        mandar('phx_join', { config: { broadcast: { self: false }, presence: { key: id } } });
+        marcar(avatar);
+        return { ouviu, difundir, marcar, andar: a => difundir('avatar', { deId: id, avatar: { id, nome, ...a } }),
+            falar: (texto, extra) => difundir('fala', { deId: id, nome, modo: 'falar', texto, x: 3, y: 3, ...extra }), sair: () => ws.close() };
+    }
+    const naSala = (sala = 'pub-recepcao') => [...clientes].flatMap(c => c.canais.get(`realtime:hotel-sala-${sala}`)?.meta?.nome ?? []).sort();
+    const ver = c => c.lista.findLast(m => m.pessoas)?.pessoas ?? [], doSite = c => ver(c).filter(p => p.nome.endsWith(' (site)')), falas = c => c.lista.filter(m => m.texto).map(m => `${m.nome}: ${m.texto}`);
+    const dizer = (c, corpo) => chamar(chat, pedido({ chave: c.chave, modo: 'falar', x: 1, y: 1, ...corpo }));
+    const mexer = (c, corpo) => chamar(presenca, pedido({ chave: c.chave, ...corpo }));
+    definirBanco(abrirBanco(':memory:'));
+    const [ana, bia] = await Promise.all(['ana', 'bia'].map(cadastrar)), rapida = { espera: 10, batida: 5000 };
+
+    // Desligada, sem configuração ou com chave secreta, não abre conexão nenhuma
+    {
+        const avisar = console.warn, jwt = role => `a.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.b`;
+        console.warn = () => {};
+        for (const e of [{}, { ...env, PONTE_SITE: '0' }, { PONTE_SITE: '1' }, { ...env, PONTE_CHAVE: 'sb_secret_x' }, { ...env, PONTE_CHAVE: jwt('service_role') }]) {
+            ligarPonte(e, rapida);
+            const a = await noChat(ana, 'pub-recepcao');
+            assert.equal((await dizer(a, { texto: 'só aqui' })).status, 204); a.sair();
+        }
+        console.warn = avisar;
+        await calma(); assert.equal(abertas, 0);
+    }
+    ligarPonte(env, rapida);
+
+    // Entrar: um vê o outro com nome e roupa. Quarto particular não vai para o site.
+    const particular = await noChat(ana, 'quarto-da-ana'); await calma(); assert.equal(abertas, 0); particular.sair();
+    const a = await noChat(ana, 'pub-recepcao', '&figura=hd-180-2&x=1&y=1&app=1');
+    await ate(() => naSala().join() === 'ana', 'ana aparece no site');
+    const cris = await noSite('h-cris', 'Cris');
+    await ate(() => doSite(a).length === 1, 'cris aparece no hotel');
+    const fantasma = doSite(a)[0];
+    assert.deepEqual([fantasma.nome, fantasma.contaId, fantasma.avatar], ['Cris (site)', null, { x: 3, y: 3, dir: 2, figura: 'hd-180-1', lema: 'oi' }]);
+    assert.notEqual(fantasma.id, 'h-cris', 'o id daqui não é escolhido por quem está no site');
+    await ate(() => cris.ouviu.some(m => m.avatar?.figura === 'hd-180-2'), 'quem chega recebe como a ana está agora');
+    assert(!JSON.stringify(pedidos).includes(ana.id), 'a conta não sai do hotel');
+
+    // Andar e dançar, nos dois sentidos. Republicar a presença não tira ninguém da sala.
+    await mexer(a, { x: 1, y: 1, danca: 3, destino: [4, 4], placa: 2 });
+    await ate(() => cris.ouviu.some(m => m.avatar?.destino), 'o site vê andar');
+    const passo = cris.ouviu.findLast(m => m.avatar?.destino);
+    assert.deepEqual([passo.avatar.id, passo.avatar.nome, passo.avatar.danca, passo.avatar.destino, 'placa' in passo.avatar], [passo.deId, 'ana', 3, [4, 4], false]);
+    a.lista.length = 0;
+    cris.andar({ x: 3, y: 3, danca: 2, dir: 4, noChao: true, destino: [5, 5] }); cris.marcar({ x: 3, y: 3, figura: 'hd-180-1' });
+    await ate(() => a.lista.some(m => m.avatar), 'o hotel vê andar'); await calma();
+    assert.deepEqual(a.lista, [{ avatar: { id: fantasma.id, nome: 'Cris (site)', x: 3, y: 3, destino: [5, 5], dir: 4, danca: 2, noChao: true } }]);
+    assert.equal(pedidos.filter(p => p.event === 'presence' && p.payload.payload.nome === 'ana').length, 1, 'a presença daqui é publicada uma vez só');
+
+    // Conversa, sem eco, com dois jogadores daqui na mesma sala
+    const b = await noChat(bia, 'pub-recepcao');
+    await ate(() => naSala().join() === 'Cris,ana,bia', 'cada um tem a própria presença');
+    assert.deepEqual(doSite(b).map(p => [p.avatar.x, p.avatar.y]), [[5, 5]], 'quem chega depois vê a pessoa onde ela parou');
+    assert.equal((await dizer(a, { texto: 'oi site' })).status, 204); assert.equal((await dizer(b, { texto: 'olá', modo: 'gritar' })).status, 204);
+    cris.falar(' oi hotel ');
+    await ate(() => falas(a).length === 3 && falas(b).length === 3 && cris.ouviu.filter(m => m.evento === 'fala').length === 2, 'as falas chegam'); await calma();
+    for (const c of [a, b]) { assert.deepEqual(falas(c), ['ana: oi site', 'bia: olá', 'Cris (site): oi hotel']); assert.equal(doSite(c).length, 1); assert.equal(ver(c).length, 3); }
+    assert.deepEqual(cris.ouviu.filter(m => m.evento === 'fala').map(m => [m.nome, m.modo, m.texto]), [['ana', 'falar', 'oi site'], ['bia', 'gritar', 'olá']]);
+
+    // Com quem está no site só dá para conversar, e ele não vira dono de nada
+    const recusas = [dizer(a, { modo: 'sussurrar', texto: 'psiu', para: fantasma.id }), chamar(interacao, pedido({ chave: a.chave, tipo: 'beijar', para: fantasma.id })),
+        chamar(trocaRede, pedido({ acao: 'iniciar', chave: a.chave, paraId: fantasma.id })), chamar(trocaRede, pedido({ acao: 'iniciar', chave: a.chave, paraNome: 'cris (site)' })),
+        chamar(amizade, pedido({ acao: 'pedir', para: 'Cris (site)' }, ana.token)), chamar(mensagens, pedido({ para: 'Cris (site)', texto: 'oi' }, ana.token)),
+        chamar(economia, pedido({ acao: 'presentear', para: 'Cris (site)', classe: 'sofa' }, ana.token))];
+    for (const r of await Promise.all(recusas)) { assert(r.status === 400 || r.status === 409); assert.match(r.body.erro, /está no site/); }
+    await calma(); assert(!JSON.stringify(cris.ouviu).includes('psiu'));
+
+    // O agente de IA não vai para o site, nem o que ele fala
+    process.env.AGENTES_DONO = 'ana';
+    definirMotor('claude', { pedir: async () => 'resposta do agente', async sair() {} });
+    await chamar(agente, pedido({ chave: a.chave, tipo: 'claude', texto: 'trabalhe' }, ana.token));
+    await ate(() => falas(a).includes('Claude: resposta do agente'), 'o agente responde aqui'); await calma();
+    assert(!/Claude|resposta do agente/.test(JSON.stringify(cris.ouviu)) && naSala().join() === 'Cris,ana,bia');
+    await chamar(agente, pedido({ chave: a.chave, tipo: 'claude', texto: 'sair' }, ana.token)); delete process.env.AGENTES_DONO;
+
+    // Mensagem inválida: nada chega torto, nem se passa por outra pessoa
+    a.lista.length = 0;
+    for (const [texto, extra] of [['x'.repeat(121)], ['quebra\nde linha'], [''], [7], [null], ['oi', { modo: 'sussurrar' }], ['oi', { modo: 'wired' }], ['oi', { para: 'x' }], ['oi', { deId: 'h-ninguem' }], ['oi', { deId: a.id }]]) cris.falar(texto, extra);
+    for (const lixo of [null, 7, 'x', [], {}, { deId: null }, { deId: { a: 1 } }]) for (const evento of ['fala', 'avatar', 'salaEvento', 'moderacao']) cris.difundir(evento, lixo);
+    cris.andar(null);
+    cris.andar({ id: a.id, x: 1e9, y: 'a', z: null, dir: 11, danca: 9, base: 'voar', gesto: 'a\nb', figura: 'x'.repeat(201), lema: 'l'.repeat(50), handitem: -1, efeitoId: 1.5, noChao: 1, destino: [1, 99], contaId: ana.id });
+    await ate(() => a.lista.some(m => m.avatar?.lema), 'o que é válido passa'); await calma();
+    assert.deepEqual(falas(a), []); assert(a.lista.every(m => m.avatar));
+    assert.deepEqual(a.lista.at(-1).avatar, { id: fantasma.id, nome: 'Cris (site)', dir: 3, lema: 'l'.repeat(38) });
+
+    // Excesso de mensagens, e o nome não imita conta daqui nem esconde letras
+    a.lista.length = 0;
+    for (let i = 0; i < 9; i++) cris.falar(`fala ${i}`);
+    for (let i = 0; i < 60; i++) cris.andar({ x: 1, y: i % 9 });
+    const falsa = await noSite('h-falsa', 'ana\u202E\n: '); await ate(() => doSite(a).length === 2, 'segunda pessoa do site'); await calma();
+    assert(falas(a).length > 0 && falas(a).length <= 5); assert(a.lista.filter(m => m.avatar).length <= 20);
+    assert.deepEqual(ver(a).map(p => p.nome).sort(), ['Cris (site)', 'ana', 'ana (site)', 'bia']);
+    falsa.sair(); await ate(() => doSite(a).length === 1, 'quem sai do site some daqui');
+
+    // Sala cheia de gente do site ainda tem vaga para as contas daqui
+    const multidao = await Promise.all(Array.from({ length: 35 }, (_, i) => noSite(`h-${i}`, `P${i}`)));
+    await ate(() => doSite(a).length === 30, 'limite por sala'); await calma(); assert.equal(doSite(a).length, 30);
+    assert.equal((await chamar(salasAcesso, pedido({ acao: 'entrar', sala: 'pub-recepcao' }, bia.token))).status, 200);
+    multidao.forEach(p => p.sair()); await ate(() => doSite(a).length === 1, 'a multidão saiu');
+
+    // Queda: o jogo daqui segue, os fantasmas somem e a volta refaz canal e presença
+    recusar = true; for (const c of clientes) c.socket.destroy();
+    await ate(() => doSite(a).length === 0, 'sem ligação, ninguém do site fica parado na sala');
+    b.lista.length = 0; await mexer(a, { x: 4, y: 4, destino: [6, 6] }); assert.equal((await dizer(a, { texto: 'sem site' })).status, 204);
+    assert.deepEqual(falas(b), ['ana: sem site']);
+    await calma(); recusar = false;
+    await ate(() => naSala().join() === 'ana,bia', 'volta sozinha');
+    const volta = pedidos.findLast(p => p.event === 'presence' && p.payload.payload.nome === 'ana').payload.payload;
+    assert.deepEqual([volta.avatar.x, volta.avatar.y, volta.sala], [6, 6, 'pub-recepcao']);
+    const cris2 = await noSite('h-cris', 'Cris'); await ate(() => doSite(a).length === 1 && doSite(b).length === 1, 'cris volta'); await calma();
+    assert(!JSON.stringify(cris2.ouviu).includes('sem site'), 'fala antiga não é reenviada');
+
+    // Trocar de nome aparece no site sem republicar a presença
+    await chamar(conta, pedido({ acao: 'salvar', estado: { nome: 'Bia Nova' } }, bia.token));
+    await ate(() => cris2.ouviu.some(m => m.avatar?.nome === 'Bia Nova'), 'nome novo no site');
+
+    // Quem escutava a sala sai: o outro assume sem perder nem repetir
+    const antes = doSite(b)[0].id; a.sair();
+    await ate(() => naSala().join() === 'Cris,bia', 'ana some do site');
+    cris2.falar('ainda aí?'); await ate(() => falas(b).includes('Cris (site): ainda aí?'), 'a bia passa a escutar'); assert.equal(doSite(b)[0].id, antes);
+
+    // Trocar de sala e sair
+    b.sair(); const cafe = await noChat(bia, 'pub-cafe');
+    await ate(() => naSala().join() === 'Cris' && naSala('pub-cafe').join() === 'Bia Nova', 'a bia mudou de sala');
+    assert.deepEqual(doSite(cafe), []); assert.equal((await chamar(salasEstado, consulta('/salas-estado'))).body.lotacao['pub-recepcao'], undefined, 'sem ninguém daqui, não sobra fantasma');
+    cafe.sair(); cris2.sair(); await ate(() => clientes.size === 0, 'todas as conexões fecham');
+
+    // Conexão que morre calada: sem resposta ao sinal, liga de novo
+    falso.mudo = true; ligarPonte(env, { espera: 10, batida: 40 }); const ligacoes = abertas, c = await noChat(ana, 'pub-arena');
+    await ate(() => abertas >= ligacoes + 2, 'percebe a conexão morta'); c.sair(); await ate(() => clientes.size === 0, 'fim');
+    ligarPonte({}); falso.close();
+
+    // O site manda a dança por número (0 a 4)
+    for (const pasta of ['docs', 'fonte-v4.00/assets']) {
+        const [trecho] = fs.readFileSync(path.join(import.meta.dirname, pasta, 'hotel/ponte-mobile.js'), 'utf8').match(/if \(Number\.isInteger\(corpo\.danca\)[^;]+;/);
+        const passa = danca => new Function('corpo', `const av = {}; ${trecho} return av.danca;`)({ danca });
+        assert.deepEqual([0, 4, 5, -1, 1.5, true, '2'].map(passa), [0, 4, undefined, undefined, undefined, undefined, undefined]);
+    }
 }
 console.log('ok');
