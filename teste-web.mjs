@@ -13,6 +13,7 @@ try {
  if(!file.startsWith(path.resolve('docs')+path.sep))return r.abort();
  return r.fulfill({path:file});
  });
+ const desenhos=[];page.on('request',r=>{if(r.url().includes('.nitro'))desenhos.push(r.url());});
  let realtime;const enviados=[];
  await page.routeWebSocket(/\/realtime\/v1\//,ws=>{realtime=ws;ws.onMessage(t=>enviados.push(JSON.parse(t)));});
  await page.goto('https://hotel.test/index.html',{waitUntil:'domcontentloaded'});
@@ -78,6 +79,10 @@ try {
  enviados.length=0;await realtime.close();
  await aguardar(()=>foi('phx_join','teste-b')&&foi('presence','teste-b'),'reconecta e volta a aparecer');
  assert.ok(!foi('phx_join','teste-a'),'não volta para a sala antiga');
+ // O CDN não deixa outros sites lerem os desenhos: eles precisam estar em docs/hotel/desenhos, com o nome que o jogo pede.
+ assert.ok(desenhos.length>0&&desenhos.every(u=>u.startsWith('https://hotel.test/hotel/desenhos/')),'desenhos vêm do próprio site');
+ const faltam=await frame.evaluate(async()=>{const r=[];for(const n of ['furni/sofa_silo','furni/exe_chair','roupas/hh_human_body','roupas/acc_chest_M_fish'])if(!(await fetch('/assets/'+n+'.nitro').catch(()=>({}))).ok)r.push(n);return r;});
+ assert.deepEqual(faltam,[],'desenhos existem no site');
  assert.deepEqual(erros,[]);
  console.log('Web: fila, reunião, liberdade, quadro, projeto, menções e salas online conferidos.');
 } finally { await browser.close(); }

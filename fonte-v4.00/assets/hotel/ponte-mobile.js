@@ -251,6 +251,18 @@
     }).catch(function () { return lerArquivoLocal(relativo); });
   }
 
+  // O CDN nao autoriza outros sites a ler os desenhos (CORS): no
+  // navegador eles vem de desenhos/, no proprio site. No aplicativo o
+  // Android busca do CDN. O nome e o mesmo do cache do servidor.mjs:
+  // com a revisao e as posicoes das maiusculas (o Windows nao separa).
+  var NO_APP = location.protocol === 'file:' || location.hostname === 'hotel.local';
+  function desenho(pasta, nome, rev, noCdn) {
+    if (NO_APP) return noCdn;
+    var caixa = Array.from(nome).map(function (c, i) {
+      return c !== c.toLowerCase() ? i.toString(36) : '';
+    }).filter(Boolean).join('-');
+    return 'desenhos/' + pasta + '/' + nome + '@' + rev + (caixa && '~' + caixa) + '.nitro';
+  }
   // Mapas de revisão, montados dos mesmos dados que o servidor gera.
   var mapas = null;
   function carregarMapas() {
@@ -263,12 +275,12 @@
         var furni = {}, icones = {}, roupas = {}, previas = {};
         moveis.forEach(function (m) {
           var base = m.classe.split('*')[0];
-          furni[base] = CDN + '/derived/furni/' + m.rev + '/' + base + '/' + base + '.nitro';
+          furni[base] = desenho('furni', base, m.rev, CDN + '/derived/furni/' + m.rev + '/' + base + '/' + base + '.nitro');
           var icone = m.classe.replace('*', '_') + '_icon.png';
           icones[icone] = CDN + '/images.habbo.com/dcr/hof_furni/' + m.rev + '/' + icone;
         });
         Object.keys(figura.revisoes).forEach(function (lib) {
-          roupas[lib] = CDN + '/derived/clothing/' + lib + '/' + figura.revisoes[lib] + '/' + lib + '.nitro';
+          roupas[lib] = desenho('roupas', lib, figura.revisoes[lib], CDN + '/derived/clothing/' + lib + '/' + figura.revisoes[lib] + '/' + lib + '.nitro');
         });
         Object.values(figura.tipos).forEach(function (t) {
           t.conjuntos.forEach(function (c) {
@@ -382,10 +394,10 @@
       set: function (valor) {
         var img = this;
         if (typeof valor === 'string' && valor.indexOf('/assets/') === 0) {
-          // Icone de botao nao precisa CORS (nao entra na foto da
+          // Icone e previa de roupa nao precisam CORS (nao entram na foto da
           // camera) e o CDN nao manda a permissao: pedir CORS aqui
           // derrubava o desenho e sobrava o texto de reserva.
-          if (valor.indexOf('/assets/icones/') !== 0) {
+          if (!/^\/assets\/(icones|previas)\//.test(valor)) {
             try { img.crossOrigin = 'anonymous'; } catch (e) {}
           }
           urlAsset(valor).then(function (destino) {
