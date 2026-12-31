@@ -197,6 +197,7 @@ public partial class Janela
                 moderacao.Children.Add(new TextBlock { Text = "Para expulsar, silenciar ou banir, clique na pessoa dentro do quarto.", TextWrapping = TextWrapping.Wrap, Foreground = CorHex("#37515a"), Margin = new(0, 12, 0, 0) });
             }
             _ = Listar();
+            _ = DesenharConvidados(Aba("Convidados"), id!);
         }
 
         // ---------- Salvar e excluir

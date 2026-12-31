@@ -142,6 +142,48 @@ sealed class Sala
         return s;
     }
 
+    /// <summary>Monta o quarto inicial pronto e decorado para envio em migrarEstadoLocal ao criar uma conta.</summary>
+    public static Dictionary<string, object?> MontarQuartoInicial(JsonElement modelo, Catalogo catalogo, Dictionary<string, Planta> plantas)
+    {
+        string plantaNome = modelo.Texto("planta") ?? "ampla";
+        var s = new Sala(plantas[plantaNome], catalogo);
+        var moveis = new List<Dictionary<string, object?>>();
+        foreach (var i in modelo.Lista("itens"))
+        {
+            string classe = i[0].GetString()!;
+            int x = i[1].GetInt32(), y = i[2].GetInt32(), dir = i.GetArrayLength() > 3 ? i[3].GetInt32() : 0;
+            if (catalogo.Ver(classe) is not Mobilia info || s.Encaixe(info, x, y, dir) is not double z) continue;
+            var movel = new Movel { Id = Guid.NewGuid().ToString(), Classe = classe, X = x, Y = y, Z = z, Dir = dir };
+            s.Moveis.Add(movel);
+            s.Mudou();
+            moveis.Add(new()
+            {
+                ["idMobi"] = movel.Id,
+                ["classe"] = movel.Classe,
+                ["x"] = movel.X,
+                ["y"] = movel.Y,
+                ["z"] = movel.Z,
+                ["dir"] = movel.Dir,
+                ["estado"] = 0,
+            });
+        }
+        return new()
+        {
+            ["id"] = Guid.NewGuid().ToString(),
+            ["nome"] = modelo.Texto("nome") ?? "Meu Quarto",
+            ["desc"] = modelo.Texto("desc") ?? "",
+            ["categoria"] = modelo.Texto("categoria") ?? "Casas",
+            ["etiquetas"] = modelo.Lista("etiquetas").Select(e => e.GetString() ?? "").Where(e => e.Length > 0).ToList(),
+            ["acesso"] = "aberta",
+            ["maxPessoas"] = modelo.Int("maxPessoas", 50),
+            ["planta"] = plantaNome,
+            ["piso"] = new { cor = modelo.Texto("piso") ?? "#b9a77c", xadrez = false },
+            ["parede"] = new { cor = modelo.Texto("parede") ?? "#efdbc3", trama = false, oculta = false },
+            ["atravessar"] = false,
+            ["moveis"] = moveis,
+        };
+    }
+
     /// <summary>Avise depois de pôr, tirar ou mover um móvel.</summary>
     public void Mudou() { deCima = null; Revisao++; }
     public int Revisao { get; private set; }

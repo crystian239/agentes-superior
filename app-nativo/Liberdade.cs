@@ -13,6 +13,17 @@ partial class Janela
     readonly HashSet<(string Sala, int Id)> jaTentadas = [];
     DateTime proximaAcaoLivre, proximaIdeia;
 
+    void AlternarLiberdade(string salaId)
+    {
+        if (!salasLivres.Remove(salaId))
+        {
+            salasLivres[salaId] = MaxIdeiasPorVez;
+            proximaAcaoLivre = proximaIdeia = DateTime.UtcNow;
+            Avisar("Liberdade ligada.");
+        }
+        DesenharPainelAgentes();
+    }
+
     Button BotaoLiberdade(string salaId)
     {
         bool livre = salasLivres.ContainsKey(salaId);
@@ -23,16 +34,7 @@ partial class Janela
             Margin = new(0, 0, 0, 4),
             ToolTip = "Os agentes criam e fazem tarefas sozinhos. Usa a cota deles.",
         };
-        botao.Click += (_, _) =>
-        {
-            if (!salasLivres.Remove(salaId))
-            {
-                salasLivres[salaId] = MaxIdeiasPorVez;
-                proximaAcaoLivre = proximaIdeia = DateTime.UtcNow;
-                Avisar("Liberdade ligada.");
-            }
-            DesenharPainelAgentes();
-        };
+        botao.Click += (_, _) => AlternarLiberdade(salaId);
         return botao;
     }
 

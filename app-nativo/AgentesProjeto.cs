@@ -71,6 +71,7 @@ partial class Janela
         var itens = new List<(string, string, Action)> { ("Abrir", "#b4e48b", () => Abrir(pasta)) };
         if (!OcupadoComAgentes)
         {
+            itens.Add(("Enviar para o GitHub", "#dff2f8", () => AbrirEnvioGitHub(pasta)));
             itens.Add(("Trocar", "#e9e6dc", () => EscolherPasta(salaId)));
             itens.Add(("Desvincular", "#ffd2d2", () =>
             {

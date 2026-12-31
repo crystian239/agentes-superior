@@ -190,7 +190,7 @@ public partial class Janela
     {
         var (codigo, r) = await rede.Pedir("/amizade", new { acao, para = nome });
         if (codigo is not (200 or 204)) Avisar(codigo == 0 ? "O hotel não respondeu." : r.Texto("erro") ?? "Não deu certo.");
-        else if (aviso is not null) Avisar(aviso);
+        else { if (acao is "pedir" or "aceitar") Avancar("sociavel"); if (aviso is not null) Avisar(aviso); }
         await AtualizarAmigos();
     }
 

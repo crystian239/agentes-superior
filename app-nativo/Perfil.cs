@@ -146,6 +146,7 @@ public partial class Janela
         else if (enviados.Any(p => MesmoNome(p, nome))) LinhaBalao("Pedido enviado", null);
         else LinhaBalao("Adicionar amigo", () => _ = Amizade("pedir", nome, $"Pedido enviado para {nome}."));
         LinhaBalao("Sussurrar", () => NoChat($":sussurrar {nome} "));
+        if (vendo?.Sessao is string sessao) LinhaBalao("Trocar móveis", () => _ = IniciarTroca(sessao));
         if (dono) LinhaBalao("Moderar", () => AbrirPagina("Moderar"), fecha: false, icone: "Direita");
     }
 

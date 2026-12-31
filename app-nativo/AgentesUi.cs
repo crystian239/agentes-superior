@@ -328,12 +328,6 @@ public partial class Janela
             string detalheConsumo = lim > 0 ? $"{tokHoje:N0} / {lim:N0} tokens (teto Liberdade)" : $"{tokHoje:N0} tokens, {controladorConsumo.ChamadasHoje()} chamada(s)";
             ListaIAs.Children.Add(Cartao("Consumo hoje", lim > 0 && tokHoje >= lim ? "#ffd2d2" : "#e9e6dc", lim > 0 ? "Teto" : "", detalheConsumo, () => AbrirDialogoConsumo(sala.Id)));
         }
-        if (!OcupadoComAgentes && decisaoAtiva is null)
-        {
-            var presetBtn = new Button { Content = "Montar equipe pronta", Background = CorHex("#dff2f8"), Margin = new(0, 0, 0, 8), ToolTip = "Cria gerente e especialistas pré-configurados em 1 clique." };
-            presetBtn.Click += (_, _) => AbrirDialogoPresetEquipe(sala);
-            ListaIAs.Children.Add(presetBtn);
-        }
         if (EmConversa || decisaoAtiva is not null)
         {
             var parar = new Button { Content = "Parar agentes", Background = CorHex("#ffefac"), Margin = new(0, 0, 0, 8) };
@@ -342,21 +336,20 @@ public partial class Janela
         }
         if (agentes.Count == 0)
         {
+            if (!OcupadoComAgentes && decisaoAtiva is null)
+            {
+                var presetBtn = new Button { Content = "Montar equipe pronta", Background = CorHex("#dff2f8"), Margin = new(0, 0, 0, 8), ToolTip = "Cria gerente e especialistas pré-configurados em 1 clique." };
+                presetBtn.Click += (_, _) => AbrirDialogoPresetEquipe(sala);
+                ListaIAs.Children.Add(presetBtn);
+            }
             ListaIAs.Children.Add(new TextBlock { Text = "Nenhum agente neste quarto.", Foreground = CorHex("#56666c"), Margin = new(4) });
             return;
         }
 
-        if (agentes.Count > 0)
-        {
-            ListaIAs.Children.Add(BotaoLiberdade(sala.Id));
-            ListaIAs.Children.Add(BotaoMissaoSala(sala.Id));
-        }
-        if (agentes.Count >= 1 && !OcupadoComAgentes && decisaoAtiva is null)
-        {
-            var reuniao = new Button { Content = "Times de IA e reunião", Background = CorHex("#b4e48b"), Margin = new(0, 0, 0, 8) };
-            reuniao.Click += (_, _) => AbrirDialogoReuniao();
-            ListaIAs.Children.Add(reuniao);
-        }
+        bool livre = salasLivres.ContainsKey(sala.Id);
+        bool temMissao = (quadroKanban?.Carregar(sala.Id).MissaoSala ?? "").Length > 0;
+        string detalheEquipe = $"{(livre ? "Liberdade ligada" : "Liberdade desligada")}{(temMissao ? ", missão definida" : "")}";
+        ListaIAs.Children.Add(Cartao("Equipe e reunião", livre ? "#e1f7cd" : temMissao ? "#dff2f8" : "#e9e6dc", livre ? "Livre" : "", detalheEquipe, () => AbrirOpcoesEquipe(sala)));
 
         foreach (var ag in agentes)
         {
@@ -375,6 +368,21 @@ public partial class Janela
             var alvo = ag;
             ListaIAs.Children.Add(Cartao(ag.Nome, cor, selo, $"@{ag.Apelido}, {LemaDoAgente(ag)}", () => AbrirOpcoesAgente(alvo)));
         }
+    }
+
+    void AbrirOpcoesEquipe(Sala sala)
+    {
+        bool livre = salasLivres.ContainsKey(sala.Id);
+        string missao = quadroKanban?.Carregar(sala.Id).MissaoSala ?? "";
+        var itens = new List<(string, string, Action)>();
+        if (!OcupadoComAgentes && decisaoAtiva is null)
+            itens.Add(("Times de IA e reunião", "#b4e48b", () => AbrirDialogoReuniao()));
+        itens.Add((livre ? "Liberdade: ligada (desligar)" : "Liberdade: desligada (ligar)", livre ? "#e1f7cd" : "#e9e6dc", () => AlternarLiberdade(sala.Id)));
+        itens.Add((missao.Length == 0 ? "Definir missão da sala" : "Editar missão da sala", missao.Length == 0 ? "#e9e6dc" : "#dff2f8", () => AbrirDialogoMissaoSala(sala.Id)));
+        if (!OcupadoComAgentes && decisaoAtiva is null)
+            itens.Add(("Montar equipe pronta", "#dff2f8", () => AbrirDialogoPresetEquipe(sala)));
+        string resumo = missao.Length == 0 ? "Gerencie equipe, reunião, modo livre e missão da sala." : $"Missão atual: {missao}";
+        Opcoes("Equipe e reunião", resumo, [.. itens]);
     }
 
     string DetalheAgente(AgenteSala ag)

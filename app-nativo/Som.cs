@@ -25,7 +25,7 @@ static class Som
     static readonly Dictionary<string, string> Arquivos = new()
     {
         ["mensagem"] = "sound_console_new_message", ["enviada"] = "sound_console_message_sent", ["convite"] = "sound_guide_received_invitation",
-        ["campainha"] = "sound_guide_help_requested", ["respeito"] = "sound_respect_received", ["moeda"] = "sound_catalogue_duckets",
+        ["campainha"] = "sound_guide_help_requested", ["respeito"] = "sound_respect_received", ["moeda"] = "sound_catalogue_duckets", ["foto"] = "sound_camera_shutter",
     };
 
     static readonly Dictionary<string, MediaPlayer> tocadores = [];

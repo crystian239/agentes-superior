@@ -133,7 +133,7 @@ sealed class Rede(string endereco, string arquivoSessao)
             try
             {
                 var b = eu();
-                using var r = await http.GetAsync($"/chat?app=1&sala={Uri.EscapeDataString(sala)}&figura={Uri.EscapeDataString(b.Figura)}&lema={Uri.EscapeDataString(b.Lema)}&x={b.Casa.X}&y={b.Casa.Y}&dir={b.Dir}",
+                using var r = await http.GetAsync($"/chat?app=1&troca=1&sala={Uri.EscapeDataString(sala)}&figura={Uri.EscapeDataString(b.Figura)}&lema={Uri.EscapeDataString(b.Lema)}&x={b.Casa.X}&y={b.Casa.Y}&dir={b.Dir}",
                     HttpCompletionOption.ResponseHeadersRead, fim);
                 r.EnsureSuccessStatusCode();
                 using var leitor = new StreamReader(await r.Content.ReadAsStreamAsync(fim));
@@ -142,7 +142,7 @@ sealed class Rede(string endereco, string arquivoSessao)
                     if (!linha.StartsWith("data: ")) continue;
                     var m = JsonDocument.Parse(linha[6..]).RootElement;
                     if (m.Texto("chave") is string chave) (Chave, Id) = (chave, m.Texto("id"));
-                    else if (!fim.IsCancellationRequested) Chegou?.Invoke(m);
+                    if (!fim.IsCancellationRequested) Chegou?.Invoke(m);
                 }
             }
             catch (Exception e) when (e is HttpRequestException or IOException or JsonException or OperationCanceledException) { }

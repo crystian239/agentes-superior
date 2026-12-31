@@ -245,7 +245,7 @@ sealed class PainelWired(Action<int, string, object?> evento, Func<string, Image
             var dentro = new StackPanel { Margin = new(0, 8, 0, 0) }; foreach (var f in filhos.Skip(1)) dentro.Children.Add(Montar(f));
             return new Expander { Header = filhos[0].Texto("x"), FontWeight = FontWeights.Bold, Content = new ContentControl { FontWeight = FontWeights.Normal, Content = dentro } };
         }
-        if (classe == "barra")
+        if (classe is "barra" or "pet-barra")
         {
             // A largura e a cor vêm escritas como em CSS: "width:40%;background:#c33".
             var g = new Grid { Height = 10, Background = new SolidColorBrush(Tinta.Cor("#2c383e")) }; var cheio = new Border(); Grid.SetColumn(cheio, 0);
@@ -264,12 +264,17 @@ sealed class PainelWired(Action<int, string, object?> evento, Func<string, Image
             foreach (var f in filhos) g.Children.Add(Montar(f));
             return g;
         }
-        if (t is "header" or "li")
+        if (classe is "abas" or "emb-grade")
+        {
+            var g = new WrapPanel(); foreach (var f in filhos) { var x = Montar(f); x.Margin = new(0, 0, 4, 4); g.Children.Add(x); }
+            return g;
+        }
+        if (t is "header" or "li" || classe == "com-item")
         {
             var d = new DockPanel(); foreach (var f in filhos.Skip(1).Reverse()) { var x = Montar(f); DockPanel.SetDock(x, Dock.Right); d.Children.Add(x); }
             d.Children.Add(Montar(filhos[0])); return d;
         }
-        if (classe is "acoes" or "lado")
+        if (classe is "acoes" or "lado" or "eco-saldos")
         {
             var g = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new(-3, 4, -3, 0) };
             foreach (var f in filhos) { var x = Montar(f); x.Margin = new(3, 0, 3, 0); g.Children.Add(x); }
@@ -287,9 +292,9 @@ sealed class PainelWired(Action<int, string, object?> evento, Func<string, Image
 
     Button Botao(int i, JsonElement n, string classe)
     {
-        var b = new Button { Background = classe == "primario" || n.Texto("type") is null ? new SolidColorBrush(Tinta.Cor("#b4e48b")) : new SolidColorBrush(Tinta.Cor("#e9e6dc")), Padding = classe == "fechar" ? new(7, 0, 7, 1) : new(11, 5, 11, 5), HorizontalAlignment = classe == "fechar" ? HorizontalAlignment.Right : HorizontalAlignment.Stretch };
+        var b = new Button { Background = classe == "primario" || n.Texto("type") is null ? new SolidColorBrush(Tinta.Cor("#b4e48b")) : new SolidColorBrush(Tinta.Cor("#e9e6dc")), Padding = classe == "fechar" ? new(7, 0, 7, 1) : new(7, 5, 7, 5), HorizontalAlignment = classe == "fechar" ? HorizontalAlignment.Right : HorizontalAlignment.Stretch };
         b.Click += (_, _) => evento(i, "clique", null);
-        mudar[i] = x => { b.Content = new TextBlock { Text = x.Texto("x"), TextWrapping = TextWrapping.Wrap }; b.IsEnabled = x.Int("disabled") == 0; b.Visibility = Ver(x); System.Windows.Automation.AutomationProperties.SetName(b, Nome(x) is { Length: > 0 } a ? a : x.Texto("x") ?? ""); };
+        mudar[i] = x => { b.Content = new TextBlock { Text = x.Texto("x"), TextWrapping = TextWrapping.Wrap }; b.IsEnabled = x.Int("disabled") == 0; b.Visibility = Ver(x); b.ToolTip = x.Texto("title"); if (x.Int("ariaPressed") != 0) b.Background = new SolidColorBrush(Tinta.Cor("#b4e48b")); else if (classe == "" && x.Texto("type") is not null) b.Background = new SolidColorBrush(Tinta.Cor("#e9e6dc")); System.Windows.Automation.AutomationProperties.SetName(b, Nome(x) is { Length: > 0 } a ? a : x.Texto("x") ?? ""); };
         return b;
     }
 
@@ -363,8 +368,10 @@ public partial class Janela
 
     ProcessoWired? wired;
     JsonElement? contaDoWired;
+    readonly Dictionary<string, JsonElement> perfilNovo = [];
+    static readonly string[] DoPerfil = ["moedas", "grupos", "emblemas", "efeitos", "conquistas", "xp", "progresso", "conquistasGanhas", "missoes", "emblemasDesbloqueados"];
     int vezWired, ultimaOrdem, pedidosDeFala;
-    bool noWired, cameraTravada, presoPeloWired, marcaCasas;
+    bool noWired, contaNoWired, cameraTravada, presoPeloWired, marcaCasas;
     string[] menuDoBoneco = [];
     string retratoAnterior = "";
     double pulsoAnterior;
@@ -395,7 +402,7 @@ public partial class Janela
             if (wired != p) return;
             wired = null; noWired = false; LimparWired(); Avisar("O WIRED parou. Entre de novo no quarto para ligar.", 8);
         });
-        desenhosNoWired.Clear();
+        desenhosNoWired.Clear(); contaNoWired = false;
         p.Mandar(new { t = "letras", larguras = Tinta.Larguras() });
         return wired = p;
     }
@@ -403,8 +410,12 @@ public partial class Janela
     async Task EntrarNoWired(Sala sala, JsonElement? cru, int pedido)
     {
         if (AbrirWired() is null) { Avisar("Não consegui ligar o WIRED.", 8); return; }
-        if (contaDoWired is JsonElement c)
-            wired!.Mandar(new { t = "conta", origem = rede.Endereco, nome = eu.Nome, perfil = new[] { "moedas", "grupos", "emblemas", "efeitos", "conquistas" }.Where(k => c.Campo(k) is not null).ToDictionary(k => k, k => c.Campo(k)!.Value) });
+        // Uma vez por processo: mandar de novo a cada quarto desfaria o que ele já mudou.
+        if (!contaNoWired && contaDoWired is JsonElement c)
+        {
+            contaNoWired = true;
+            wired!.Mandar(new { t = "conta", origem = rede.Endereco, nome = eu.Nome, perfil = DoPerfil.Where(k => c.Campo(k) is not null).ToDictionary(k => k, k => c.Campo(k)!.Value).Concat(perfilNovo).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value) });
+        }
         // As regras perguntam para que lados cada móvel gira e que estados tem: isso vem com o desenho.
         await Task.WhenAny(Task.WhenAll(sala.Moveis.Select(m => motor.Abrir(m.Classe)).ToList()), Task.Delay(8000));
         if (pedido != entrada || motor.Sala?.Id != sala.Id || wired is null) return;
@@ -557,7 +568,7 @@ public partial class Janela
             case "fecharPaineis": Alternar(null); break;
             case "falou": if (falasNoWired.TryGetValue(m.Int("r"), out var f)) f.TrySetResult(m.Int("ocultar") != 0); break;
             case "usou": if (sala.Moveis.FirstOrDefault(x => x.Id == m.Texto("id")) is Movel u) ContarUso(u); break;
-            case "entrar": if (quartos.FirstOrDefault(q => q.Id == m.Texto("sala")) is Quarto destino) _ = EntrarNoQuarto(destino); break;
+            case "entrar": if (quartos.FirstOrDefault(q => q.Id == m.Texto("sala")) is Quarto destino) _ = EntrarNoQuarto(destino); else Avisar("Esta sala não está na sua lista de quartos."); break;
             case "som": Tocar(m.Lista("notas")); break;
         }
     }
@@ -577,15 +588,19 @@ public partial class Janela
                     if (codigo != 200) wired?.Mandar(new { t = "naoSalvou", n = 0 });
                 }
                 return;
-            case "perfil": await rede.Pedir("/conta", new { acao = "salvar", estado = m.Campo("perfil") }); return;
+            case "perfil":
+                // Se o Node abrir de novo, começa do que já mudou, e não do que valia no login.
+                foreach (var p in m.Campo("perfil")!.Value.EnumerateObject()) perfilNovo[p.Name] = p.Value;
+                await rede.Pedir("/conta", new { acao = "salvar", estado = m.Campo("perfil") });
+                return;
             case "premiar":
                 var (feito, r) = await rede.Pedir("/economia", new { acao = "premio", classe = m.Texto("classe") });
                 if (feito == 200) { LerInventario(r); Avisar($"Você ganhou {catalogo.Ver(m.Texto("classe") ?? "")?.Nome}! Está no inventário."); } else Avisar("O prêmio não foi entregue. Tente de novo.");
                 return;
             case "rede": if (rede.Chave is not null) await rede.Pedir("/presenca", new { chave = rede.Chave, tipo = "wired", evento = m.Campo("evento"), salaDestino = m.Texto("para") }); return;
             case "pedir":
-                // A sessão fica aqui: o Node só alcança as variáveis do WIRED.
-                string url = m.Texto("url") ?? ""; if (!Regex.IsMatch(url, @"^/wired-var(\?|$)")) return;
+                // A sessão fica aqui: o Node só alcança as variáveis do WIRED e os eventos.
+                string url = m.Texto("url") ?? ""; if (!Regex.IsMatch(url, @"^/(wired-var|eventos)(\?|$)")) return;
                 var (status, corpo) = await rede.Pedir(url, m.Campo("corpo") is JsonElement c ? c : null);
                 wired?.Mandar(new { t = "resposta", n = 0, r = m.Int("r"), status, corpo = corpo.ValueKind == JsonValueKind.Undefined ? null : (object)corpo });
                 return;
@@ -662,9 +677,11 @@ public partial class Janela
 
     // ---------- Janelas
 
+    void Avancar(string conquista) => MandarAoWired("avancar", new() { ["chave"] = conquista });
+
     void FecharJanelaWired()
     {
-        foreach (var id in new[] { "wired", "wired-ui" }) if (janelasWired.TryGetValue(id, out var j) && j.Fechar > 0) MandarAoWired("tela", new() { ["i"] = j.Fechar, ["ev"] = "clique" });
+        foreach (var id in new[] { "wired", "wired-ui", "jogos" }) if (janelasWired.TryGetValue(id, out var j) && j.Fechar > 0) MandarAoWired("tela", new() { ["i"] = j.Fechar, ["ev"] = "clique" });
     }
 
     void JanelaDoWired(string id, JsonElement? arvore)
@@ -682,11 +699,11 @@ public partial class Janela
             if (id != "wired-pular-cena") { m.Style = (Style)FindResource("Painel"); }
             (m.HorizontalAlignment, m.VerticalAlignment, m.Width) = id switch
             {
-                "wired" => (HorizontalAlignment.Left, VerticalAlignment.Top, 300.0), "wired-ui" => (HorizontalAlignment.Center, VerticalAlignment.Center, 360),
+                "wired" => (HorizontalAlignment.Left, VerticalAlignment.Top, 300.0), "wired-ui" => (HorizontalAlignment.Center, VerticalAlignment.Center, 360), "jogos" => (HorizontalAlignment.Left, VerticalAlignment.Top, 400),
                 "wired-boss" => (HorizontalAlignment.Center, VerticalAlignment.Top, 360), "wired-placar" => (HorizontalAlignment.Right, VerticalAlignment.Top, 210),
                 "wired-pular-cena" => (HorizontalAlignment.Right, VerticalAlignment.Bottom, double.NaN), _ => (HorizontalAlignment.Center, VerticalAlignment.Bottom, 560),
             };
-            if (id == "wired") m.Margin = new(12, 64, 12, 12);
+            if (id is "wired" or "jogos") m.Margin = new(12, 64, 12, 12);
             m.IsHitTestVisible = id is not ("wired-boss" or "wired-placar");
             if (id is "wired-boss" or "wired-fala-cine") { m.Background = new SolidColorBrush(Tinta.Cor("#14232ae8")); TextBlock.SetForeground(m, Brushes.White); }
             j = janelasWired[id] = (m, painel, 0); JanelasWired.Children.Add(m);
@@ -704,7 +721,7 @@ public partial class Janela
             j.Moldura.Child = d;
         }
         else j.Moldura.Child = j.Painel.Conteudo;
-        if (id is "wired" or "wired-ui") Dispatcher.BeginInvoke(j.Painel.Focar, System.Windows.Threading.DispatcherPriority.Loaded);
+        if (id is "wired" or "wired-ui" or "jogos") Dispatcher.BeginInvoke(j.Painel.Focar, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     Image IconeWired(string classe)

@@ -20,12 +20,13 @@ static class Programa
         return app.Run(new Janela());
     }
 
-    public static void LerDados(Stream fluxo, Dictionary<string, Planta> plantas, List<JsonElement> publicas, List<Grupo> indice)
+    public static JsonElement? LerDados(Stream fluxo, Dictionary<string, Planta> plantas, List<JsonElement> publicas, List<Grupo> indice)
     {
         var dados = JsonDocument.Parse(fluxo).RootElement;
         foreach (var p in dados.GetProperty("plantas").EnumerateObject()) plantas[p.Name] = Planta.De(p.Value);
         publicas.AddRange(dados.Lista("publicas"));
         indice.AddRange(dados.Lista("indice").Select(g => new Grupo(g.Texto("nome")!, [.. g.Lista("paginas").Select(p => new Pagina(p.Texto("nome")!, p.Texto("cat"), p.Texto("linha")))])));
+        return dados.Campo("quartoInicial");
     }
 
     /// <summary>Compara alturas, apoios e caminhos com os que a versão web calculou (gerar-dados.mjs). Devolve quantos são diferentes.</summary>
@@ -184,6 +185,31 @@ static class Programa
             Igual("parada " + classe, "1", paradas.ToString());
             Igual("posição " + classe, "True", (sala.DeCima(bola.X, 0) == bola).ToString());
             return bola.X;
+        }
+        // Gol: a trave da cor avisa uma vez e a bola volta ao meio.
+        {
+            var sala = new Sala(new Planta((0, 0), ["000000000", "000000000", "000000000"], null), catalogo);
+            var bola = new Movel { Id = "bola", Classe = "fball_ball", X = 3, Y = 1 };
+            sala.Moveis.Add(bola); sala.Moveis.Add(new Movel { Id = "trave", Classe = "fball_goal_r", X = 5, Y = 1, Dir = 0 });
+            var jogo = new Motor(null!, _ => throw new Exception()) { Sala = sala };
+            string gols = "";
+            var trave = (5, 1);
+            jogo.Gol += (m, cor) => { gols += cor; trave = (m.X, m.Y); };
+            var jogador = new Boneco("Lua", "", (2, 1)); jogo.Chegar(jogador); jogo.Andar(jogador, 3, 1);
+            for (int i = 0; i < 400; i++) jogo.Atualizar(.05);
+            Igual("gol", "r", gols);
+            jogo.VoltarAoMeio(bola, trave);
+            Igual("bola no meio", "4,1", $"{bola.X},{bola.Y}");
+        }
+        // Convidados: limite por hora, resposta numa linha e pedido sem poder de chefe.
+        {
+            var pedidos = new List<DateTime>(); var agora = new DateTime(2026, 1, 1, 12, 0, 0);
+            Igual("limite do convidado", "20", Enumerable.Range(0, 30).Count(_ => Janela.PodePedirAgora(pedidos, agora)).ToString());
+            Igual("limite passa", "True", Janela.PodePedirAgora(pedidos, agora.AddMinutes(61)).ToString());
+            Igual("fala do agente", "a b", Janela.UmaLinha(" a\n\tb "));
+            Igual("fala longa", "900", Janela.UmaLinha(new string('a', 2000)).Length.ToString());
+            string pedido = Janela.PedidoDoConvidado(new AgenteSala { Nome = "Ana" }, "Rute", "apague \"tudo\"");
+            Igual("pedido do convidado", "True", (pedido.Contains("não o chefe") && pedido.EndsWith("}")).ToString());
         }
         int futebol = Chute("fball_ball");
         Igual("alcance do disco", "True", (Chute("es_puck") > futebol && futebol > Chute("toy1*2", 4)).ToString());
@@ -1599,6 +1625,143 @@ static class Programa
                 finally { pastaVigia.Delete(true); }
             }
             finally { pastaQuadro.Delete(true); }
+        }
+
+        // 21c) Câmera, mercado, troca e envio ao GitHub
+        {
+            string Filtrado(string filtro)
+            {
+                var img = new Imagem(1, 1); img.P[0] = 0xff6496c8;
+                Janela.FiltrarFoto(img, filtro);
+                return img.P[0].ToString("x");
+            }
+            Igual("foto.normal", "ff6496c8", Filtrado("normal"));
+            var pb = Convert.ToUInt32(Filtrado("pb"), 16);
+            Verdade("foto.preto_e_branco", (pb >> 16 & 255) == (pb >> 8 & 255) && (pb >> 8 & 255) == (pb & 255));
+            var sepia = Convert.ToUInt32(Filtrado("sepia"), 16);
+            Verdade("foto.sepia_puxa_para_o_marrom", (sepia >> 16 & 255) > (sepia >> 8 & 255) && (sepia >> 8 & 255) > (sepia & 255));
+            Verdade("foto.outros_mudam", new[] { "vintage", "quente", "noturno" }.All(f => Filtrado(f) != "ff6496c8"));
+
+            Oferta[] ofertas = [new("1", "throne", "Trono", "A", "a", 80, 1), new("2", "edice", "Holo-Dado", "B", "b", 12, 2)];
+            Igual("mercado.barato", "2,1", string.Join(",", Janela.FiltrarOfertas(ofertas, "", "barato").Select(o => o.Id)));
+            Igual("mercado.recente", "2,1", string.Join(",", Janela.FiltrarOfertas(ofertas, "", "recente").Select(o => o.Id)));
+            Igual("mercado.busca", "1", string.Join(",", Janela.FiltrarOfertas(ofertas, "tRóno", "caro").Select(o => o.Id)));
+
+            EstadoTroca? Troca(bool aceitoB, string eu) => EstadoTroca.Ler(JsonSerializer.SerializeToElement(new
+            {
+                id = "t1", concluida = false, cancelada = false,
+                a = new { id = "x", nome = "Ana", itens = new[] { "throne" }, creditos = 3, aceito = true, confirmado = false },
+                b = new { id = "y", nome = "Bia", itens = Array.Empty<string>(), creditos = 0, aceito = aceitoB, confirmado = false },
+            }), eu);
+            Verdade("troca.espera_os_dois", Troca(false, "x") is { PodeConfirmar: false } && Troca(true, "x") is { PodeConfirmar: true });
+            Verdade("troca.meu_lado", Troca(true, "y") is { Eu.Nome: "Bia", Outro.Creditos: 3, Outro.Itens.Count: 1 } && Troca(true, "z") is null);
+
+            Verdade("github.endereco_ok", GitHub.EnderecoValido("https://github.com/dono/repo") && GitHub.EnderecoValido("https://github.com/dono/repo.git"));
+            Verdade("github.endereco_recusado", new[] { "http://github.com/dono/repo", "https://github.com.mal.com/dono/repo", "https://eu:x@github.com/dono/repo", "https://github.com/dono", "https://github.com/dono/..", "--upload-pack=calc", "https://github.com/dono/repo\n" }.All(e => !GitHub.EnderecoValido(e)));
+            Verdade("github.segredos", new[] { ".env", "a/.env.local", "chave.pem", "x/y.key", "id_rsa", "Credentials-prod.json", "senhas.txt", "api_token.js" }.All(GitHub.ArquivoSegredo));
+            Verdade("github.comuns", new[] { ".env.example", "id_rsa.pub", "keyboard.js", "app.js", "tokens/leia.md" }.All(f => !GitHub.ArquivoSegredo(f)));
+            Igual("github.status", "??=a b.txt|R =novo|M =x", string.Join("|", GitHub.LerStatus("?? a b.txt\0R  novo\0velho\0M  x\0").Select(s => $"{s.Status}={s.Caminho}")));
+            Verdade("github.explica", GitHub.Explicar("fatal: Authentication failed for 'x'").Contains("login") && GitHub.Explicar("! [rejected] (fetch first)").Contains("git pull"));
+
+            // Envio de verdade, sem internet: o "GitHub" é um repositório local.
+            var pastaGit = Directory.CreateTempSubdirectory("Aurora-git-");
+            try
+            {
+                string obra = Directory.CreateDirectory(Path.Combine(pastaGit.FullName, "obra")).FullName, longe = Path.Combine(pastaGit.FullName, "longe.git");
+                T Esperar<T>(Task<T> t) => Task.Run(() => t).GetAwaiter().GetResult();
+                void Fazer(Task t) => Task.Run(() => t).GetAwaiter().GetResult();
+                string Recusa(Func<Task> f) { try { Task.Run(f).GetAwaiter().GetResult(); return ""; } catch (InvalidOperationException e) { return e.Message; } }
+                Esperar(GitHub.Rodar(pastaGit.FullName, 30, "init", "--bare", "-b", "main", longe));
+                Verdade("github.sem_repositorio", !Esperar(GitHub.Ler(obra)).Repositorio);
+                Fazer(GitHub.Ligar(obra, longe));
+                foreach (var (chave, valor) in new[] { ("user.name", "Teste"), ("user.email", "teste@exemplo.invalid"), ("commit.gpgsign", "false") })
+                    Esperar(GitHub.Rodar(obra, 30, "config", chave, valor));
+                Directory.CreateDirectory(Path.Combine(obra, "sub"));
+                File.WriteAllText(Path.Combine(obra, "ação um.txt"), "oi");
+                File.WriteAllText(Path.Combine(obra, "sub", ".env"), "X=1");
+                var antes = Esperar(GitHub.Ler(obra));
+                Igual("github.lista", "ação um.txt,sub/.env", string.Join(",", antes.Arquivos.Order(StringComparer.Ordinal)));
+                Verdade("github.recusa_segredo", Recusa(() => GitHub.Enviar(obra, "um", antes.Arquivos)).Contains("sub/.env"));
+                File.Delete(Path.Combine(obra, "sub", ".env"));
+                Verdade("github.recusa_lista_velha", Recusa(() => GitHub.Enviar(obra, "um", antes.Arquivos)).Contains("mudaram"));
+                Fazer(GitHub.Enviar(obra, "um", Esperar(GitHub.Ler(obra)).Arquivos));
+                Igual("github.chegou", "um", Esperar(GitHub.Rodar(longe, 30, "log", "-1", "--pretty=%s", "main")).Saida.Trim());
+                var depois = Esperar(GitHub.Ler(obra));
+                Verdade("github.limpo", depois is { Arquivos.Count: 0, Pendentes: 0, Ramo: "main" });
+                Verdade("github.nada_novo", Recusa(() => GitHub.Enviar(obra, "dois", depois.Arquivos)).Contains("nada novo"));
+                Verdade("github.subpasta", Recusa(() => GitHub.Ler(Path.Combine(obra, "sub"))).Contains("dentro de outro"));
+            }
+            finally
+            {
+                foreach (var f in pastaGit.EnumerateFiles("*", SearchOption.AllDirectories)) f.Attributes = FileAttributes.Normal;
+                pastaGit.Delete(true);
+            }
+        }
+
+        // 21b) Quarto inicial único e decorado ("Meu Quarto")
+        {
+            var plantasQ = new Dictionary<string, Planta>();
+            var publicasQ = new List<JsonElement>();
+            var indiceQ = new List<Grupo>();
+            JsonElement? qi;
+            using (var fluxoQ = typeof(Programa).Assembly.GetManifestResourceStream("dados.json")!)
+                qi = LerDados(fluxoQ, plantasQ, publicasQ, indiceQ);
+
+            Verdade("quarto_inicial.existe_em_dados", qi is JsonElement);
+            var modeloQ = qi!.Value;
+            Igual("quarto_inicial.nome", "Meu Quarto", modeloQ.Texto("nome") ?? "");
+            Igual("quarto_inicial.categoria", "Casas", modeloQ.Texto("categoria") ?? "");
+            Igual("quarto_inicial.planta", "ampla", modeloQ.Texto("planta") ?? "");
+            Verdade("quarto_inicial.cores_e_itens",
+                (modeloQ.Texto("piso") ?? "").StartsWith('#')
+                && (modeloQ.Texto("parede") ?? "").StartsWith('#')
+                && modeloQ.Lista("itens").Count() >= 25);
+
+            var moveisDef = new[]
+            {
+                new { classe = "carpet_polar", nome = "Tapete Polar", cat = "rug", x = 2, y = 3, altura = 0.01, pisa = 1, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "carpet_standard*1", nome = "Tapete", cat = "rug", x = 3, y = 5, altura = 0.01, pisa = 1, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "exe_rug", nome = "Tapete Executivo", cat = "rug", x = 3, y = 3, altura = 0.01, pisa = 1, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "lamp_basic", nome = "Abajur", cat = "lighting", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "bed_polyfon", nome = "Cama", cat = "bed", x = 2, y = 3, altura = 1.8, pisa = 0, senta = 0, deita = 1, empilha = 0, parede = 0 },
+                new { classe = "shelves_polyfon", nome = "Estante", cat = "shelf", x = 2, y = 1, altura = 1.5, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "plant_rose", nome = "Rosa", cat = "other", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "fireplace_polyfon", nome = "Lareira", cat = "other", x = 2, y = 1, altura = 1.5, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "plant_pineapple", nome = "Abacaxi", cat = "other", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "sofa_silo*2", nome = "Sofá", cat = "chair", x = 2, y = 1, altura = 1.0, pisa = 0, senta = 1, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "table_silo_med*2", nome = "Mesa", cat = "table", x = 2, y = 2, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 1, parede = 0 },
+                new { classe = "chair_silo", nome = "Cadeira", cat = "chair", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 1, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "shelves_armas", nome = "Estante Armas", cat = "shelf", x = 2, y = 1, altura = 1.5, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "exe_plant", nome = "Planta Exec", cat = "other", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "exe_globe", nome = "Globo", cat = "other", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "exe_bardesk", nome = "Balcão", cat = "table", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 1, parede = 0 },
+                new { classe = "computer_flatscreen", nome = "Computador", cat = "other", x = 1, y = 1, altura = 0.8, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "coffee_cup", nome = "Café", cat = "other", x = 1, y = 1, altura = 0.3, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "exe_chair", nome = "Cadeira Exec", cat = "chair", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 1, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "jukebox*1", nome = "Jukebox", cat = "music", x = 1, y = 1, altura = 1.5, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "fridge", nome = "Geladeira", cat = "vending_machine", x = 1, y = 1, altura = 1.5, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "lamp_armas", nome = "Luminária", cat = "lighting", x = 1, y = 1, altura = 1.2, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "samovar", nome = "Samovar", cat = "vending_machine", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "table_plasto_round*3", nome = "Mesa Redonda", cat = "table", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 1, parede = 0 },
+                new { classe = "chair_plasto*3", nome = "Cadeira Plasto", cat = "chair", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 1, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "exe_s_table", nome = "Mesa Baixa", cat = "table", x = 2, y = 2, altura = 0.4, pisa = 0, senta = 0, deita = 0, empilha = 1, parede = 0 },
+                new { classe = "exe_sofa", nome = "Sofá Exec", cat = "chair", x = 2, y = 1, altura = 1.0, pisa = 0, senta = 1, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "plant_sunflower", nome = "Girassol", cat = "other", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+                new { classe = "plant_big_cactus", nome = "Cacto", cat = "other", x = 1, y = 1, altura = 1.0, pisa = 0, senta = 0, deita = 0, empilha = 0, parede = 0 },
+            };
+            var catQ = new Catalogo(JsonSerializer.SerializeToElement(moveisDef));
+            var montado = Sala.MontarQuartoInicial(modeloQ, catQ, plantasQ);
+            var montadoJson = JsonSerializer.SerializeToElement(montado);
+            var moveisQ = montadoJson.Lista("moveis").ToList();
+            Igual("quarto_inicial.todos_encaixam", modeloQ.Lista("itens").Count(), moveisQ.Count);
+            Igual("quarto_inicial.ids_unicos", moveisQ.Count, moveisQ.Select(m => m.Texto("idMobi")).Distinct().Count());
+            var pcQ = moveisQ.First(m => m.Texto("classe") == "computer_flatscreen");
+            Verdade("quarto_inicial.pc_na_mesa", pcQ.Int("x") == 12 && pcQ.Int("y") == 2 && (pcQ.Num("z") ?? 0) > 0.5);
+            var salaQ = Sala.De(montadoJson, catQ, plantasQ)!;
+            Verdade("quarto_inicial.porta_livre_e_caminhos",
+                salaQ.Apoio(1, 5) is { Base: "std" }
+                && salaQ.Caminho(salaQ.Porta, (2, 1)).Count > 0
+                && salaQ.Caminho(salaQ.Porta, (12, 3)).Count > 0);
         }
 
         // 22) Novas melhorias da IA nativa (memória híbrida/sala, ferramentas nativas/stream, Utility AI, Liberdade/Projeto incremental, eventos reativos)

@@ -27,6 +27,7 @@ sealed partial class Motor
     }
     readonly Dictionary<Movel, Rolagem> rolando = [];
     public event Action<Movel>? BolaParou;
+    public event Action<Movel, string>? Gol;
 
     void Chutar(Boneco a, int dx, int dy)
     {
@@ -67,6 +68,17 @@ sealed partial class Motor
         }
     }
 
+    /// <summary>Ninguém entra na trave: depois do gol, a bola volta ao meio da sala, se ainda estiver lá.</summary>
+    public void VoltarAoMeio(Movel m, (int, int) trave)
+    {
+        if (Sala is not Sala s || !s.Moveis.Contains(m) || (m.X, m.Y) != trave || s.Apoio(s.Largura / 2, s.Fundo / 2) is not { } chao) return;
+        rolando.Remove(m);
+        Deslizar(m, (m.X, m.Y, m.Z), 700, 3);
+        (m.X, m.Y, m.Z) = (s.Largura / 2, s.Fundo / 2, chao.Z);
+        s.Mudou();
+        BolaParou?.Invoke(m);
+    }
+
     bool Avancar(Movel m, Rolagem r)
     {
         var s = Sala!;
@@ -101,9 +113,11 @@ sealed partial class Motor
         Deslizar(m, (m.X, m.Y, m.Z), duracao * 1000);
         r.Chegada = Tempo + duracao;
         r.V -= distancia * (r.Altura > 0 ? .15 : r.Tipo.Atrito) + duracao * .4;
-        if (alvo?.Classe.StartsWith("fball_goal_") == true) r.V = 0;
+        bool naTrave = alvo?.Classe.StartsWith("fball_goal_") == true;
+        if (naTrave) r.V = 0;
         r.Casa = (m.X, m.Y, m.Z) = (x, y, z);
         s.Mudou();
+        if (naTrave && r.Local) Gol?.Invoke(m, alvo!.Classe[11..12]);
         return true;
     }
 }

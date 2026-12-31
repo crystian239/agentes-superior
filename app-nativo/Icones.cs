@@ -13,7 +13,7 @@ static class IconeBarra
     static readonly Dictionary<string, string> Arquivos = new()
     {
         ["Quartos"] = "quartos", ["Catálogo"] = "catalogo", ["Inventário"] = "inventario", ["Conversa"] = "conversa",
-        ["Ações"] = "acoes", ["Rádio"] = "radio", ["Agentes"] = "agentes", ["Sair"] = "sair",
+        ["Ações"] = "acoes", ["Rádio"] = "radio", ["Agentes"] = "agentes", ["Jogos"] = "jogos", ["Sair"] = "sair",
         ["Amigos"] = "amigos", ["Procurar"] = "procurar", ["Mensagens"] = "mensagens", ["Conversar"] = "recado", ["Seguir"] = "seguir",
         ["Aceitar"] = "aceitar", ["Recusar"] = "recusar", ["Remover"] = "recusar", ["Adicionar"] = "adicionar",
     };

@@ -45,6 +45,7 @@ public partial class Janela
 
     void LigarLoja()
     {
+        BotaoMercado.Click += (_, _) => AbrirMercado();
         AbrirCatalogo.Click += async (_, _) => await AbrirLoja(true);
         AbrirInventario.Click += async (_, _) => await AbrirLoja(false);
         // Janela baixa: as fichas de seção rolam em vez de empurrar as páginas para fora.
@@ -188,7 +189,7 @@ public partial class Janela
         Carteira(r);
         if (codigo != 200) { Avisar(r.Texto("erro") ?? "A compra não foi confirmada. Veja o inventário antes de tentar de novo."); return; }
         LerInventario(r);
-        Som.Tocar("moeda");
+        Som.Tocar("moeda"); Avancar("colecionador");
         Avisar($"{n}× {m.Nome} no inventário.");
     }
 
@@ -222,7 +223,8 @@ public partial class Janela
         var i = motor.Sala!.Info(m); NomeFicha.Text = i.Nome;
         bool ehQuadro = RepositorioQuadro.EhQuadro(i);
         DescFicha.Text = ehQuadro ? DescricaoQuadro(motor.Sala, m) : i.Desc;
-        GirarMovel.Visibility = MoverMovel.Visibility = GuardarMovel.Visibility = dono ? Visibility.Visible : Visibility.Collapsed;
+        GirarMovel.Visibility = MoverMovel.Visibility = PodeArrumar ? Visibility.Visible : Visibility.Collapsed;
+        GuardarMovel.Visibility = dono ? Visibility.Visible : Visibility.Collapsed;
         GirarMovel.IsEnabled = m.Lado is null;
         UsarMovel.Content = ehQuadro ? "Abrir quadro" : ConfiguraWired.IsMatch(m.Classe) ? "Configurar" : m.Classe.StartsWith("highscore_") ? "Ver recordes" : m.Classe == "wf_colorwheel" ? "Girar roda" : "Usar";
     }
@@ -246,7 +248,7 @@ public partial class Janela
     Movel? Mexivel()
     {
         if (motor.Selecionado is not Movel m || ocupado) return null;
-        if (!dono) { Avisar("Apenas o dono pode editar esta sala."); return null; }
+        if (!PodeArrumar) { Avisar("Apenas o dono pode editar esta sala."); return null; }
         if (motor.Sala!.TemEmCima(m)) { Avisar("Tire primeiro o que está em cima."); return null; }
         return m;
     }
@@ -293,7 +295,7 @@ public partial class Janela
         if (await Mudar(new() { ["op"] = "colocar", ["inventario"] = true, ["movel"] = lugar }) is not JsonElement r || r.Campo("movel") is not JsonElement posto) return;
         // A sala pode ter sido recarregada enquanto o servidor respondia.
         var novo = Movel.De(posto); if (!motor.Sala!.Moveis.Any(o => o.Id == novo.Id)) motor.Sala.Moveis.Add(novo);
-        motor.Assentar();
+        motor.Assentar(); Avancar("arquiteto");
         DesenharPainelAgentes();
         // Como no Habbo: segue com o próximo igual e, quando acaba, volta ao inventário.
         if (motor.Colocando == g && !inventario.Any(i => i.Info == g.Info)) { motor.Colocando = null; await AbrirLoja(false); }
@@ -309,6 +311,7 @@ public partial class Janela
     async Task Guardar()
     {
         if (Mexivel() is not Movel m) return;
+        if (!dono) { Avisar("Apenas o dono pode guardar os móveis."); return; }
         Selecionar(null);
         if (await Mudar(new() { ["op"] = "guardar", ["inventario"] = true, ["movelId"] = m.Id }) is null) return;
         motor.Sala!.Moveis.RemoveAll(o => o.Id == m.Id); motor.Assentar();

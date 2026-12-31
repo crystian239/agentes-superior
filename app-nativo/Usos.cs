@@ -100,7 +100,7 @@ public partial class Janela
             var (codigo, _) = await rede.Pedir("/conta", new { acao = "salvar", estado = new { figura = visual } });
             salvar.IsEnabled = true;
             if (codigo != 200) { Dialogo.Show(dlg, "O visual não foi salvo. Tente de novo.", "Seu visual"); return; }
-            eu.Figura = visual; rede.EnviarBoneco(eu); CabecaEmAcoes(); DesenharPerfil(); dlg.Close();
+            eu.Figura = visual; rede.EnviarBoneco(eu); CabecaEmAcoes(); DesenharPerfil(); Avancar("estiloso"); dlg.Close();
         };
         dlg.ShowDialog();
     }
