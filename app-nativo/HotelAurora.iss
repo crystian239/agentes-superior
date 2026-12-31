@@ -9,7 +9,7 @@
 [Setup]
 AppId={{8F54A8A4-6E8B-4A6A-9E32-2B1B7C5D9A10}
 AppName={#AppName}
-AppVersion=1.1.0
+AppVersion=1.1.1
 AppPublisher=Hotel Aurora
 DefaultDirName={localappdata}\Programs\HotelAurora
 DefaultGroupName={#AppName}

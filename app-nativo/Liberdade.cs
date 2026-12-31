@@ -10,8 +10,26 @@ partial class Janela
     static readonly TimeSpan EntreIdeias = TimeSpan.FromMinutes(10), EntreTarefas = TimeSpan.FromSeconds(20);
 
     readonly Dictionary<string, int> salasLivres = [];   // sala -> quantas tarefas ainda podem criar
+    readonly Dictionary<string, int> temaLivreIdx = [];  // sala -> próximo tema de iniciativa
     readonly HashSet<(string Sala, int Id)> jaTentadas = [];
     DateTime proximaAcaoLivre, proximaIdeia;
+
+    static readonly string[] TemasLiberdade =
+    [
+        "Melhoria no projeto ou código: revisar arquivos, encontrar um bug ou dívida técnica pequena e corrigir.",
+        "Nova ideia útil: propor e implementar uma melhoria pequena e concreta para o projeto ou para o quarto.",
+        "Qualidade e testes: verificar o que falta testar, validar bordas ou reforçar verificações existentes.",
+        "Documentação e memória: atualizar notas técnicas, decisões da equipe, guia de uso ou checklist.",
+        "Ambiente e ergonomia do quarto: melhorar fluxo até o quadro, mesa e porta, ou aprimorar áreas de descanso e lazer.",
+        "Automação e interações: criar ou melhorar regras WIRED, sinais, organização de móveis ou rotinas úteis da equipe.",
+    ];
+
+    string ProximoTemaLiberdade(string salaId)
+    {
+        int i = temaLivreIdx.GetValueOrDefault(salaId);
+        temaLivreIdx[salaId] = (i + 1) % TemasLiberdade.Length;
+        return TemasLiberdade[i];
+    }
 
     void AlternarLiberdade(string salaId)
     {
@@ -157,11 +175,14 @@ partial class Janela
                 int limite = Math.Min(2, restantes);
                 string missao = dadosQuadro.MissaoSala;
                 var memSala = memoriaAgentes.LinhasMemoriaSala(sala.Id);
-                string contextoExtra = (missao.Length > 0 ? $" Missão da sala: {missao}." : "")
+                string tema = ProximoTemaLiberdade(sala.Id);
+                string pasta = memoriaAgentes.PastaVinculada(eu.Nome, sala.Id) is { Length: > 0 } p ? $" Pasta do projeto vinculada: {p}." : "";
+                string contextoExtra = $" Foco desta rodada: {tema}{pasta}"
+                    + (missao.Length > 0 ? $" Missão da sala: {missao}." : "")
                     + (memSala.Count > 0 ? $" Decisões da equipe: {string.Join("; ", memSala.Take(5))}." : "");
                 // Em dois ou mais, decidem numa reunião; sozinho, pensa e anota.
                 int criadas = agentes.Count > 1
-                    ? await ReuniaoAsync(sala, $"vocês estão livres para decidir o que é melhor fazer neste quarto.{contextoExtra} Móveis: {MoveisDaSala(sala)}.", null, [.. agentes], limite)
+                    ? await ReuniaoAsync(sala, $"vocês têm autonomia para agir agora e melhorar o trabalho da equipe ou o quarto.{contextoExtra} Móveis no quarto: {MoveisDaSala(sala)}.", null, [.. agentes], limite)
                     : await TerIdeiasAsync(sala, agentes, limite, contextoExtra);
                 if (salasLivres.ContainsKey(sala.Id)) salasLivres[sala.Id] -= Math.Max(1, criadas);
             }
@@ -179,7 +200,7 @@ partial class Janela
     static string PedidoDeTarefas(int limite, IReadOnlyList<AgenteSala> equipe) => $"""
         Exceção ao não mexer: crie no máximo {limite} tarefa(s) nova(s), concretas e úteis, num bloco [QUADRO] com criar_tarefa (titulo, descricao, prioridade, responsavel).
         Em responsavel, o apelido de quem deve fazer: {string.Join(", ", equipe.Select(a => string.IsNullOrWhiteSpace(a.Cargo) ? a.Apelido : $"{a.Apelido} ({a.Cargo.Trim()})"))}.
-        Não repita nada que já esteja no quadro, inclusive o que já foi concluído, e não faça o trabalho agora. Se nada valer a pena, não crie nada.
+        Não repita nada que já esteja no quadro, inclusive o que já foi concluído, e não faça o trabalho agora. Escolha pelo menos 1 ação concreta, pequena e útil que realmente agregue valor (evite responder que "não surgiu tarefa nova").
         """;
 
     // Só entra tarefa nova no quadro, e já marcada como vista: quem executa é a Liberdade, não o vigia.

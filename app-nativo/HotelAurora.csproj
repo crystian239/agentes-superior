@@ -11,7 +11,7 @@
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>
     <RootNamespace>HotelAurora</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <ApplicationIcon>icones\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
