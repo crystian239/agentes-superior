@@ -15,6 +15,7 @@ import { Recusa, construir, ehCor, lerPlanta, recusar, trocarPlanta, vazio } fro
 import { acharPar } from './app-nativo/regras/motor/teleporte.js';
 import { arrumarCatalogo } from './app-nativo/regras/motor/loja.js';
 import { lerNitro } from './app-nativo/regras/motor/nitro.js';
+import { criarPonte } from './ponte.mjs';
 
 let db = abrirBanco(':memory:');
 export function definirBanco(novo) {
@@ -332,6 +333,22 @@ function barreira(sala, contaId) {
     return acesso === 'aberta' || acesso !== 'invisivel' && liberados.has(`${sala}:${contaId}`) ? null : acesso;
 }
 
+const falaValida = texto => typeof texto === 'string' && !!texto.trim() && texto.length <= 120 && !/\p{Cc}/u.test(texto);
+// Passou do limite de mensagens da sala? Se não, a fala já fica contada.
+function flood(c, texto) {
+    const agora = Date.now(), lim = limiteFlood(db.obterSala(c.sala)?.dados.chatCfg?.protecao), t = texto.trim().toLowerCase();
+    c.recentes = c.recentes.filter(m => agora - m.hora < lim.janelaMs);
+    if (c.recentes.length >= lim.maxMensagens || c.recentes.filter(m => m.texto === t).length >= lim.maxRepetidas) return true;
+    c.recentes.push({ texto: t, hora: agora });
+    return false;
+}
+
+// Quem está no site entra na sala como conexão sem conta (ponte.mjs): dá para ver e conversar, e nada mais.
+let ponte = null;
+export const ligarPonte = (env, opcoes) => { ponte = criarPonte(env, { conexoes, presentes, enviar, atualizarLista, falaValida, flood }, opcoes); };
+const SO_CONVERSA = { erro: 'Essa pessoa está no site: por enquanto só dá para falar ou gritar na sala.' };
+const doSite = (...quem) => [...conexoes.values()].some(c => c.remoto && quem.some(q => q === c.id || normalizarNome(q) === normalizarNome(c.nome)));
+
 export async function chat(req, res) {
     const fim = status => res.writeHead(status).end();
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return fim(403);
@@ -360,8 +377,9 @@ export async function chat(req, res) {
             semCaixa: p.get('app') === '1' };
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
         conexoes.set(chave, c);
-        res.on('close', () => { conexoes.delete(chave); atualizarLista(sala); });
+        res.on('close', () => { conexoes.delete(chave); ponte?.sair(c); atualizarLista(sala); });
         enviar(c, { chave, id });
+        ponte?.entrar(c);
         return atualizarLista(sala);
     }
     if (req.method !== 'POST') return fim(405);
@@ -378,15 +396,14 @@ export async function chat(req, res) {
     const { chave, modo, texto, para, x, y } = corpo ?? {}, c = conexoes.get(chave);
     if (!c) return fim(401);
     if (estaSilenciado(obterModSala(c.sala), c.contaId)) return fim(403);
-    if (!['falar', 'gritar', 'sussurrar'].includes(modo) || typeof texto !== 'string' || !texto.trim() || texto.length > 120 || /\p{Cc}/u.test(texto)) return fim(400);
+    if (!['falar', 'gritar', 'sussurrar'].includes(modo) || !falaValida(texto)) return fim(400);
     const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
     if (modo === 'sussurrar' ? !alvo || alvo === c : para != null) return fim(409);
-    const agora = Date.now(), lim = limiteFlood(db.obterSala(c.sala)?.dados.chatCfg?.protecao);
-    c.recentes = c.recentes.filter(m => agora - m.hora < lim.janelaMs);
-    if (c.recentes.length >= lim.maxMensagens || c.recentes.filter(m => m.texto === texto.trim().toLowerCase()).length >= lim.maxRepetidas) return fim(429);
-    c.recentes.push({ texto: texto.trim().toLowerCase(), hora: agora });
+    if (alvo?.remoto) return jsonResp(res, 400, SO_CONVERSA);   // 409 apareceria como "o destinatário saiu da sala"
+    if (flood(c, texto)) return fim(429);
     const pos = typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? { x, y } : {};
     for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome, ...pos });
+    if (!alvo) ponte?.falar(c, { modo, texto: texto.trim(), ...pos });
     return fim(204);
 }
 
@@ -575,6 +592,7 @@ export async function interacao(req, res) {
     if (!['respeitar', 'passar_item', 'acenar', 'beijar'].includes(tipo)) return jsonResp(res, 400);
     const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
     if (!alvo || alvo === c) return jsonResp(res, 409);
+    if (alvo.remoto) return jsonResp(res, 409, SO_CONVERSA);
     const payload = { interacao: { tipo, deId: c.id, deNome: c.nome, paraId: alvo.id, paraNome: alvo.nome, ...(item != null && { item: Number(item) || 0 }) } };
     for (const a of sala) enviar(a, payload);
     return jsonResp(res, 204);
@@ -647,6 +665,7 @@ export async function mensagens(req, res) {
     if (!corpo) return;
     const { para, texto } = corpo;
     if (!para || typeof texto !== 'string' || !texto.trim() || texto.length > 200) return jsonResp(res, 400);
+    if (doSite(para)) return jsonResp(res, 409, SO_CONVERSA);
     const alvo = idPeloNome(para), destino = alvo && db.perfilDe(alvo);
     if (!destino) return jsonResp(res, 404, { erro: 'Não há ninguém com esse nome no hotel.' });
     const dm = { de: dela.nome, para: destino.nome, texto: texto.trim(), hora: Date.now() };
@@ -683,6 +702,7 @@ export async function amizade(req, res) {
     let { acao } = corpo;
     const { para } = corpo;
     if (!['pedir', 'aceitar', 'recusar', 'remover', 'lido'].includes(acao) || !para) return jsonResp(res, 400);
+    if (doSite(para)) return jsonResp(res, 409, SO_CONVERSA);
     const alvo = idPeloNome(para), outro = alvo && db.perfilDe(alvo);
     if (!outro) return jsonResp(res, 404, { erro: 'Não há ninguém com esse nome no hotel.' });
     if (alvo === dela.id) return jsonResp(res, 400);
@@ -809,6 +829,7 @@ export async function economia(req, res) {
     if (acao === 'presentear') {
         const { para, classe, mensagem = '' } = corpo;
         if (!para || !classe) return jsonResp(res, 400);
+        if (doSite(para)) return jsonResp(res, 409, SO_CONVERSA);
         // Só uma aba recebe: cada aba que recebe guarda o móvel no inventário.
         const id = idPeloNome(para), aba = [...conexoes.values()].find(x => x.contaId === id && !x.semCaixa);
         if (!aba) return jsonResp(res, 404, { erro: `${para} não está no hotel agora.` });
@@ -873,6 +894,7 @@ export async function conta(req, res) {
         if (r.nome !== dela.nome) for (const c of conexoes.values()) if (c.contaId === dela.id) {
             c.nome = r.nome;
             for (const outro of presentes(c.sala)) if (outro !== c) enviar(outro, { avatar: { id: c.id, nome: c.nome } });
+            ponte?.renomear(c);
             atualizarLista(c.sala);
         }
         return jsonResp(res, 200, { ok: true, nome: r.nome });
@@ -1111,6 +1133,7 @@ export async function presenca(req, res) {
         payload.avatar.destino = [corpo.destino[0], corpo.destino[1]];
     }
     for (const outro of presentes(c.sala)) if (outro !== c) enviar(outro, payload);
+    ponte?.andar(c, payload.avatar);
     return jsonResp(res, 204);
 }
 
@@ -1135,6 +1158,7 @@ export async function trocaRede(req, res) {
     if (!c) return jsonResp(res, 401);
     const { acao } = corpo;
     if (acao === 'iniciar') {
+        if (doSite(corpo.paraId, corpo.paraNome)) return jsonResp(res, 409, SO_CONVERSA);
         const alvo = [...conexoes.values()].find(x => x.contaId && !x.semCaixa && x.contaId !== c.contaId && (x.id === corpo.paraId || (corpo.paraNome && normalizarNome(x.nome) === normalizarNome(corpo.paraNome))));
         if (!alvo) return jsonResp(res, 404, { erro: 'Usuário não encontrado online.' });
         const t = {
@@ -1267,6 +1291,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     await atualizarDados();
     if (process.argv.includes('--baixar-tudo')) await baixarTudo();
     else {
+        ligarPonte(process.env);
         const porta = +process.env.PORT || 3000, host = process.env.HOST || '127.0.0.1';
         // Aberto pelo HotelAurora.exe: quando a janela fecha, o servidor sai junto (e os agentes com ele).
         if (process.env.HOTEL_JANELA) process.stdin.on('error', () => process.exit()).on('close', () => process.exit()).resume();

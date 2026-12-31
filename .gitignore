@@ -6,6 +6,7 @@ node_modules/
 *.log
 *.exe
 app-nativo/bin/
+app-nativo/dist/
 app-nativo/obj/
 *_wpftmp.csproj
 app-nativo/dados.json
