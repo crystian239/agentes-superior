@@ -13,6 +13,8 @@ try {
  if(!file.startsWith(path.resolve('docs')+path.sep))return r.abort();
  return r.fulfill({path:file});
  });
+ let realtime;const enviados=[];
+ await page.routeWebSocket(/\/realtime\/v1\//,ws=>{realtime=ws;ws.onMessage(t=>enviados.push(JSON.parse(t)));});
  await page.goto('https://hotel.test/index.html',{waitUntil:'domcontentloaded'});
  await page.evaluate(()=>go('escritorio'));
  await page.frameLocator('#hotelFrame').locator('#quadro').waitFor({state:'visible',timeout:10000});
@@ -57,6 +59,25 @@ try {
    check(new Set(S.tasks.slice(-3).map(t=>t.agentId)).size===3,'agentes');
    go('chat');dispatchMission('@Bia Oi');check(S.tasks.length===antes+4 && S.tasks.at(-1).agentId===b.id,'mencao');
  });
+ // Salas online do Hotel: presença, troca de sala e volta depois de uma queda, com o Realtime imitado aqui.
+ const frame=page.frames().find(f=>f.url().includes('/hotel/')), sala=n=>`realtime:hotel-sala-${n}`;
+ const aguardar=async(cond,msg)=>{for(let i=0;i<120&&!await cond();i++)await new Promise(r=>setTimeout(r,50));assert.ok(await cond(),msg);};
+ const nomes=()=>frame.evaluate(()=>window.pessoasTeste.map(p=>p.nome));
+ const entrar=n=>frame.evaluate(n=>{window.pessoasTeste=[];new EventSource('/chat?sala='+n+'&x=1&y=1').onmessage=e=>{const m=JSON.parse(e.data);if(m.pessoas)window.pessoasTeste=m.pessoas;};},n);
+ const foi=(evento,n)=>enviados.some(m=>m.event===evento&&m.topic===sala(n));
+ const meta=(ref,x)=>({metas:[{phx_ref:ref,nome:'Bia',avatar:{x,y:1}}]});
+ await aguardar(()=>!!realtime,'o hotel conecta sozinho');
+ await entrar('teste-a');await aguardar(()=>foi('presence','teste-a'),'publica a presença');
+ const paraA=(event,payload)=>realtime.send(JSON.stringify({topic:sala('teste-a'),event,payload}));
+ paraA('presence_state',{bia:meta('r1',1)});await aguardar(async()=>(await nomes()).includes('Bia'),'vê quem está na sala');
+ paraA('presence_diff',{joins:{bia:meta('r2',2)},leaves:{bia:meta('r1',1)}});await aguardar(()=>frame.evaluate(()=>window.pessoasTeste.some(p=>p.avatar.x===2)),'quem anda continua na sala');
+ paraA('presence_diff',{joins:{},leaves:{bia:meta('r2',2)}});await aguardar(async()=>!(await nomes()).includes('Bia'),'quem sai some');
+ paraA('presence_diff',{joins:{bia:meta('r3',1)},leaves:{}});await aguardar(async()=>(await nomes()).includes('Bia'),'quem volta aparece');
+ await entrar('teste-b');await aguardar(()=>foi('phx_leave','teste-a')&&foi('presence','teste-b'),'sai da sala antiga');
+ assert.ok(!(await nomes()).includes('Bia'),'ninguém da sala antiga vem junto');
+ enviados.length=0;await realtime.close();
+ await aguardar(()=>foi('phx_join','teste-b')&&foi('presence','teste-b'),'reconecta e volta a aparecer');
+ assert.ok(!foi('phx_join','teste-a'),'não volta para a sala antiga');
  assert.deepEqual(erros,[]);
- console.log('Web: fila, reunião, liberdade, quadro, projeto e menções conferidos.');
+ console.log('Web: fila, reunião, liberdade, quadro, projeto, menções e salas online conferidos.');
 } finally { await browser.close(); }
