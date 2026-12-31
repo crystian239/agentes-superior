@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -56,17 +57,17 @@ sealed class TelaAtualizacao : Window
         raiz.Children.Add(cabecalho);
 
         // Notas da versão
-        string textoNotas = !string.IsNullOrWhiteSpace(release.NotasCompletas) ? release.NotasCompletas
+        string textoNotas = LimparMarkdown(!string.IsNullOrWhiteSpace(release.NotasCompletas) ? release.NotasCompletas
             : !string.IsNullOrWhiteSpace(release.Notas) ? release.Notas
-            : "Sem notas adicionais para esta versão.";
+            : "Sem notas adicionais para esta versão.");
         var caixaNotas = new TextBox
         {
             Text = textoNotas,
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new(8),
-            FontFamily = new FontFamily("Consolas, Segoe UI"),
+            Padding = new(10),
+            FontFamily = new FontFamily("Verdana, Segoe UI"),
             FontSize = 11.5,
             Margin = new(0, 0, 0, 12),
         };
@@ -188,6 +189,17 @@ sealed class TelaAtualizacao : Window
                 btnCancelar.Content = "Agora não";
             }
         }
+    }
+
+    static string LimparMarkdown(string texto)
+    {
+        string limpo = texto.Replace("\r\n", "\n");
+        limpo = Regex.Replace(limpo, @"^#{1,6}\s*", "", RegexOptions.Multiline);
+        limpo = Regex.Replace(limpo, @"\*\*(.+?)\*\*", "$1");
+        limpo = Regex.Replace(limpo, @"\*(.+?)\*", "$1");
+        limpo = limpo.Replace("`", "");
+        limpo = Regex.Replace(limpo, @"^[-*]\s+", "• ", RegexOptions.Multiline);
+        return limpo.Trim();
     }
 
     static string FormatarBytes(long bytes)
