@@ -49,6 +49,9 @@ Source: "..\ponte.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\muse.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\navegador.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\node_modules\playwright-core\*"; DestDir: "{app}\node_modules\playwright-core"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\node_modules\node-datachannel\*"; DestDir: "{app}\node_modules\node-datachannel"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\node_modules\@node-datachannel\*"; DestDir: "{app}\node_modules\@node-datachannel"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\node_modules\detect-libc\*"; DestDir: "{app}\node_modules\detect-libc"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "regras\*"; DestDir: "{app}\app-nativo\regras"; Flags: ignoreversion recursesubdirs createallsubdirs
