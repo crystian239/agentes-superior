@@ -6,7 +6,7 @@ import path from 'node:path';
 import { PLANTAS, Sala } from './regras/motor/sala.js';
 import { ajustarAltura, exportarPlanta, importarPlanta, pintarCasa, redimensionarMapa } from './regras/motor/planta.js';
 import { entradaDe } from './regras/motor/teleporte.js';
-import { SALAS_PUBLICAS } from './regras/publicas.js';
+import { QUARTO_INICIAL, SALAS_PUBLICAS } from './regras/publicas.js';
 import { quadroGiro } from './regras/motor/motor.js';
 import { arrumarCatalogo, ehVendido, montarIndice } from './regras/motor/loja.js';
 
@@ -18,7 +18,7 @@ const catalogo = arrumarCatalogo(moveis);
 const indice = montarIndice(moveis.filter(ehVendido)).map(([nome, paginas]) => ({ nome, paginas: paginas.filter(p => p.cat != null || p.linha != null) }));
 
 fs.writeFileSync(path.join(import.meta.dirname, 'dados.json'), JSON.stringify({
-    plantas: PLANTAS, publicas: SALAS_PUBLICAS, indice: indice.map(g => ({ ...g, paginas: g.paginas.map(({ nome, cat, linha }) => ({ nome, cat, linha })) })),
+    plantas: PLANTAS, publicas: SALAS_PUBLICAS, quartoInicial: QUARTO_INICIAL, indice: indice.map(g => ({ ...g, paginas: g.paginas.map(({ nome, cat, linha }) => ({ nome, cat, linha })) })),
 }));
 if (process.argv[2]) {
     const casos = SALAS_PUBLICAS.map(p => {

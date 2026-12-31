@@ -16,6 +16,9 @@ const { Motor, Avatar, noMundo, desenharEfeitoAvatar, desenharItemMao, desenharM
 const { Sala } = await import('./regras/motor/sala.js');
 const { GESTOS, ehWired } = await import('./regras/motor/wired.js');
 const { arrumarCatalogo } = await import('./regras/motor/loja.js');
+const { ligarJogos } = await import('./regras/jogos-ui.js');
+const { SALAS_PUBLICAS } = await import('./regras/publicas.js');
+const { CONQUISTAS } = await import('./regras/motor/jogos.js');
 const { ligarWired, ehRelogio } = await import('./regras/wired.js');
 const { ehDado, ehMaquinaOuComida, infoItemMao, itemDeMobi } = await import('./regras/motor/itens-mao.js');
 
@@ -42,7 +45,7 @@ const buscar = globalThis.fetch;
 globalThis.fetch = (url, opcoes = {}) => {
     url = String(url);
     if (!url.startsWith('/')) return buscarFora(url, opcoes);
-    if (!/^\/wired-var(\?|$)/.test(url)) return Promise.reject(new Error(`Fora do WIRED: ${url}`));
+    if (!/^\/(wired-var|eventos)(\?|$)/.test(url)) return Promise.reject(new Error(`Fora do WIRED: ${url}`));
     return new Promise((ok, falha) => {
         const r = ++pedidos;
         pendentes.set(r, (status, corpo) => { pendentes.delete(r); if (status) ok(resposta(status, corpo)); else falha(new Error('Sem conexão')); });
@@ -102,8 +105,9 @@ const idDe = q => q instanceof Avatar ? q.id : q.idMobi;
 
 const estado = { nome: '', salas: [], grupos: [], emblemas: [], efeitos: [], moedas: {}, conquistas: {} };
 const CAMPOS = ['estado', 'x', 'y', 'z', 'dir', 'wired', 'idWired', 'vars', 'tempo', 'duracao', 'bau', 'uiCfg', 'contractCfg', 'rotulo', 'rotuloFixo', 'recordes', 'premiado'];
-const DA_SALA = ['varsHabbo', 'varsSala', 'bots', 'mascotes'], DO_PERFIL = ['grupos', 'emblemas', 'efeitos', 'conquistas'];
-let gravado = new Map(), perfilGravado = '';
+const DA_SALA = ['varsHabbo', 'varsSala', 'bots', 'mascotes'], DO_PERFIL = ['grupos', 'emblemas', 'efeitos', 'conquistas', 'xp', 'progresso', 'conquistasGanhas', 'missoes', 'emblemasDesbloqueados'];
+let gravado = new Map(), perfilGravado = {};
+const retratoPerfil = () => Object.fromEntries(DO_PERFIL.map(k => [k, texto(estado[k])]));
 const texto = v => v === undefined ? undefined : JSON.stringify(v);
 // O que o servidor já tem. As caixas WIRED guardam no estado só a piscada, que não vai para lá.
 function lembrar(dados) {
@@ -131,8 +135,9 @@ function gravar() {
     const moveis = dados.moveis.filter(m => !m.temporario && m.idMobi).map(m => ({ id: m.idMobi, campos: diferenca(m, m.lado ? CAMPOS.filter(c => !/^([xyz]|dir)$/.test(c)) : CAMPOS, m.idMobi) })).filter(m => Object.keys(m.campos).length);
     const doQuarto = diferenca(dados, DA_SALA, '');
     if (moveis.length || Object.keys(doQuarto).length) mandar({ t: 'salvar', sala: dados.id, moveis, dados: doQuarto });
-    const perfil = JSON.stringify(DO_PERFIL.map(k => estado[k]));
-    if (perfil !== perfilGravado) { perfilGravado = perfil; mandar({ t: 'perfil', perfil: Object.fromEntries(DO_PERFIL.map(k => [k, estado[k]])) }); }
+    // Só o que mudou: o resto pode ter mudado no site enquanto isso.
+    const perfil = retratoPerfil(), mudou = DO_PERFIL.filter(k => perfil[k] !== perfilGravado[k]);
+    if (mudou.length) { perfilGravado = perfil; mandar({ t: 'perfil', perfil: Object.fromEntries(mudou.map(k => [k, estado[k]])) }); }
 }
 
 let viajando = false, viagem = 0;
@@ -147,6 +152,13 @@ const wired = ligarWired({
     onSyncRede: (evento, para) => mandar({ t: 'rede', evento, para }),
 });
 paineis.wired.querySelector('.fechar').onclick = wired.fechar;
+
+// A mesma janela de Jogos do site.
+const jogos = ligarJogos({
+    motor, eu, estado, novo, avisar, salvar, salasPublicas: SALAS_PUBLICAS,
+    getSalaAtual: () => motor.sala?.dados, entrarSala: s => { paineis.jogos.hidden = true; mandar({ t: 'entrar', sala: s.id }); },
+});
+paineis.jogos.querySelector('.fechar').onclick = () => { paineis.jogos.hidden = true; };
 
 const vizinhas = m => [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => [m.x + x, m.y + y]);
 const naSala = (m, sala) => motor.sala === sala && sala.dados.moveis.includes(m);
@@ -184,7 +196,7 @@ async function chegarPerto(m) {
 }
 
 // A mesma ordem de usar() em docs/hotel/app.js. "proprio" é o móvel de que o app cuida: aqui só avisa o WIRED.
-async function usar(m, tag, proprio, soNaWeb) {
+async function usar(m, tag, proprio) {
     if (motor.marcados) return;
     const usado = () => wired.disparar({ tipo: 'usado', mobi: m });
     if (ehWired(m)) return wired.configurar(m);
@@ -203,8 +215,8 @@ async function usar(m, tag, proprio, soNaWeb) {
         return usado();
     }
     if (proprio) return usado();
+    if (jogos.aoUsarJogo(m)) return usado();
     const info = motor.sala.info(m);
-    if (soNaWeb) { avisar(`${info.nome} ainda só funciona na versão web.`); return usado(); }
     if (ehDado(info)) {
         if (!await chegarPerto(m)) return;
         m.estado = 1 + Math.floor(Math.random() * 6); m.desde = motor.tempo;
@@ -363,11 +375,11 @@ const limparTela = () => { tela0 = {}; motor.eventos = {}; };
 const SEM_SALA = ['retrato', 'conta', 'letras', 'sair', 'entrar', 'resposta', 'naoSalvou'];
 const chegou = {
     retrato() {},
-    conta(m) { origem = m.origem; estado.nome = m.nome; eu.nome = m.nome; for (const k of [...DO_PERFIL, 'moedas']) if (m.perfil[k]) estado[k] = m.perfil[k]; perfilGravado = JSON.stringify(DO_PERFIL.map(k => estado[k])); },
+    conta(m) { origem = m.origem; estado.nome = m.nome; eu.nome = m.nome; for (const k of [...DO_PERFIL, 'moedas']) if (m.perfil[k]) estado[k] = m.perfil[k]; perfilGravado = retratoPerfil(); },
     letras(m) { letras.push(...m.larguras); },
     sair() {
         if (!motor.sala) return;
-        viagem++; viajando = false;
+        viagem++; viajando = false; paineis.jogos.hidden = true;
         wired.fechar(); wired.saindo(); gravar(); wired.fechar();
         mostrar();
         motor.sala = null; motor.avatares = [eu]; eu.congelado = null; eu.efeitoId = 0; vistos.clear();
@@ -389,6 +401,7 @@ const chegou = {
         lerRetrato(retrato);
         for (const x of dados.moveis) vistos.set(x.idMobi, [x.x, x.y, x.z, x.dir, x.estado, undefined, aparenciaDe(x)]);
         wired.entrou();
+        jogos.avancar('explorador');
     },
     // O quarto mudou inteiro. Os móveis que já estavam aqui continuam os mesmos objetos: o WIRED guarda o tempo de cada um.
     reformar(m) {
@@ -402,13 +415,16 @@ const chegou = {
         // O app trocou todos os móveis dele: manda de novo a aparência e o estado de cada um.
         for (const x of dados.moveis) vistos.set(x.idMobi, [null, null, null, null, null, x.desde, aparenciaDe(x)]);
     },
-    passo(m) { const a = boneco(m.id); if (a) wired.passoAvatar(m.de, m.para, a); },
+    passo(m) { const a = boneco(m.id); if (a) wired.passoAvatar(m.de, m.para, a); if (a === eu) jogos.aoPisarJogo(motor.sala.apoio(...m.para)?.movel); },
     clique(m) { wired.disparar({ tipo: 'clique', mobi: movel(m.id), avatar: boneco(m.quem), casa: m.casa ?? null }); },
     marcar(m) { const a = movel(m.id); if (a) motor.eventos.marcar?.(a); },
     casa(m) { motor.eventos.marcarCasa?.(m.casa); },
-    usar(m) { const a = movel(m.id); if (a) return usar(a, m.tag, m.proprio, m.soNaWeb); },
+    usar(m) { const a = movel(m.id); if (a) return usar(a, m.tag, m.proprio); },
+    jogos() { paineis.jogos.hidden = !paineis.jogos.hidden; if (!paineis.jogos.hidden) jogos.abrir(); },
+    gol(m) { const bola = movel(m.id); if (bola) for (const p of jogos.aoGol(m.cor, bola)) mandar({ t: 'usou', id: p.idMobi, estado: p.estado }); },
+    avancar(m) { if (CONQUISTAS.some(c => c.chave === m.chave)) jogos.avancar(m.chave); },
     menu(m) { const item = wired.itensMenuContexto(m.onde)[m.k]; if (item) wired.clicarMenuContexto(item, movel(m.id)); },
-    fala(m) { const r = !!(motor.sala && wired.disparar({ tipo: 'fala', fala: m.fala }).ocultar); mandar({ t: 'falou', r: m.r, ocultar: r }); },
+    fala(m) { jogos.avancar('comunicador'); const r = !!(motor.sala && wired.disparar({ tipo: 'fala', fala: m.fala }).ocultar); mandar({ t: 'falou', r: m.r, ocultar: r }); },
     acao(m) { wired.disparar({ tipo: 'acao', acao: GESTOS.indexOf(m.acao), danca: m.danca }); },
     rede(m) { wired.receberSyncRede(m.m); },
     tela(m) { eventoDaTela(m); },

@@ -19,6 +19,9 @@ export class No {
         else this.valor = v == null ? '' : String(v);
     }
     get classList() { return { toggle: (c, sim) => { this.className = [...this.className.split(' ').filter(x => x && x !== c), ...(sim ? [c] : [])].join(' '); } }; }
+    setAttribute(nome, v) { if (nome === 'aria-pressed') this.ariaPressed = !!v; }
+    // Só ".classe alvo", como pedem as abas dos jogos.
+    querySelectorAll(s) { const [dentro, alvo] = s.split(' '); return [...this.querySelector(dentro)?.todos() ?? []].filter(n => n.tag === alvo); }
     focus() {}
     addEventListener() {}
     getBoundingClientRect() { return { left: 0, top: 0, width: 1, height: 1 }; }
@@ -33,10 +36,14 @@ export const paineis = {
     wired: novo('section', { hidden: true }, novo('header', {}, novo('h2', { textContent: 'Mobis Wired' }), fechar()), novo('form')),
     'wired-boss': novo('div', { hidden: true }), 'wired-placar': novo('aside', { hidden: true }),
     'wired-pular-cena': novo('button', { hidden: true, type: 'button', textContent: 'Pular cena' }), 'wired-fala-cine': novo('div', { hidden: true }),
+    jogos: novo('section', { hidden: true }, novo('header', {}, novo('h2', { textContent: 'Jogos e progressão' }), fechar()),
+        novo('nav', { className: 'abas' }, ...[['partidas', 'Partidas'], ['eventos', 'Eventos'], ['conquistas', 'Conquistas'], ['missoes', 'Missões'], ['emblemas', 'Emblemas']]
+            .map(([aba, textContent]) => novo('button', { type: 'button', dataset: { aba }, textContent }))),
+        novo('div', { className: 'jogos-corpo' })),
     'wired-ui': novo('section', { hidden: true }, novo('header', {}, novo('h2'), fechar()), novo('div', { className: 'corpo' })),
 };
 
-const PROPS = ['type', 'name', 'checked', 'className', 'placeholder', 'maxLength', 'min', 'max', 'step', 'ariaLabel', 'disabled', 'rows', 'classe', 'hidden'];
+const PROPS = ['type', 'name', 'checked', 'className', 'placeholder', 'maxLength', 'min', 'max', 'step', 'ariaLabel', 'disabled', 'rows', 'classe', 'hidden', 'title', 'ariaPressed'];
 export function arvore(n) {
     if (n.tag === '#') return { i: n.i, t: '#', x: n.textContent };
     const r = { i: n.i, t: n.tag };
@@ -54,6 +61,7 @@ export function erroNoFormulario(form) {
     for (const e of form.todos()) {
         if (e.tag !== 'input' || e.hidden) continue;
         const nome = (e.ariaLabel ?? e.pai?.filhos.find(f => f.tag === 'legend')?.textContent ?? 'Campo').replace(/:$/, ''), v = e.value.trim();
+        if (e.required && v === '') return `${e.ariaLabel ?? e.placeholder ?? nome}: preencha este campo.`;
         if (e.type === 'color' && !/^#[0-9a-f]{6}$/i.test(v)) return `${nome}: use uma cor como #ffaa00.`;
         if (e.type === 'datetime-local' && v && !(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v) && !Number.isNaN(Date.parse(v)))) return `${nome}: data ou hora inválida.`;
         if (e.type !== 'number' || v === '' && !e.required) continue;
