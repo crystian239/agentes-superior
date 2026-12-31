@@ -112,7 +112,7 @@ function planoHtml(){
   return '<div class="card plano"><b>'+(revisar ? 'Plano para aprovar: ' : 'Plano em andamento: ')+esc(p.titulo)+'</b><p>'+
     (revisar ? (p.estado === 'ajuste' ? 'Ajuste pedido a ' : 'De ')+esc(agentById(p.gerente)?.name || 'gerente')+', com '+etapasDo(p).length+(etapasDo(p).length === 1 ? ' etapa' : ' etapas')
       : feitas+' de '+etapasDo(p).length+' etapas prontas'+(rodando ? '' : '. Parado'+(p.aviso ? ': '+esc(p.aviso) : '')))+'</p><div class="actions">'+
-    (revisar ? '<button class="btn-lime" onclick="revisarPlano(\''+p.id+'\')">Revisar plano</button>'
+    (revisar ? '<button class="btn-lime" onclick="executarPlano(\''+p.id+'\')">Aprovar plano</button><button class="btn" onclick="revisarPlano(\''+p.id+'\')">Revisar plano</button>'
       : (rodando ? '' : '<button class="btn-lime" onclick="executarPlano(\''+p.id+'\')">Continuar</button><button class="btn" onclick="encerrarPlano(\''+p.id+'\')">Encerrar plano</button>')+
         '<button class="btn" onclick="revisarPlano(\''+p.id+'\')">Ver etapas</button>')+'</div></div>';
 }

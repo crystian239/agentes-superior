@@ -460,6 +460,24 @@ public partial class Janela
         string prog = total > 0 ? $" ({concluidas}/{total} etapas)" : "";
         string detalhe = $"@{plano.GerenteApelido} — {plano.Titulo}{prog}";
         ListaIAs.Children.Add(Cartao("Plano do gerente", cor, selo, detalhe, () => AbrirRevisaoPlano(plano)));
+        if (aguardando)
+        {
+            var btnAprovarRapido = new Button
+            {
+                Content = "Aprovar plano",
+                Background = CorHex("#b4e48b"),
+                FontWeight = FontWeights.Bold,
+                Margin = new(0, -4, 0, 8),
+                ToolTip = "Aprova e inicia a execução do plano imediatamente.",
+            };
+            btnAprovarRapido.Click += (_, _) =>
+            {
+                bool criarKanban = quadroKanban is not null && plano.Etapas.Count > 0 &&
+                    (SalaTemQuadro(motor?.Sala) || quadroKanban.TemConteudo(plano.SalaId));
+                _ = AprovarEExecutarPlanoAsync(plano, null, null, criarKanban);
+            };
+            ListaIAs.Children.Add(btnAprovarRapido);
+        }
     }
 
     void AbrirRevisaoPlano(PlanoPendente plano)
