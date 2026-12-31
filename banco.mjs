@@ -427,7 +427,7 @@ export function abrirBanco(caminho = ':memory:') {
             if (i >= 0 && payload.lugar) Object.assign(moveis[i], payload.lugar);
         } else if (op === 'girar') {
             const i = acharMovel(moveis, payload);
-            if (i >= 0) Object.assign(moveis[i], { ...(payload.dir != null && { dir: payload.dir }), ...(payload.z != null && { z: payload.z }) });
+            if (i >= 0 && (payload.dir != null || payload.z != null)) Object.assign(moveis[i], { movidoPor: 'jogador ' + reg.donoNome, ...(payload.dir != null && { dir: payload.dir }), ...(payload.z != null && { z: payload.z }) });
         } else if (op === 'guardar') {
             const i = acharMovel(moveis, payload);
             if (i >= 0) moveis.splice(i, 1);

@@ -1026,6 +1026,14 @@ export async function salasRede(req, res) {
         const reg = db.obterSala(c.sala);
         if (reg && OPS_DONO_SALA.has(op) && c.contaId !== reg.donoId) return jsonResp(res, 403, { erro: 'Apenas o dono pode editar esta sala.' });
         let feito = null;
+        if (reg && op === 'colocar' && corpo.movel && typeof corpo.movel === 'object') {
+            corpo.movel.colocadoPor = 'jogador ' + reg.donoNome;
+            delete corpo.movel.movidoPor;
+        }
+        if (reg && op === 'mover' && corpo.lugar && typeof corpo.lugar === 'object') {
+            delete corpo.lugar.colocadoPor;
+            corpo.lugar.movidoPor = 'jogador ' + reg.donoNome;
+        }
         if (corpo.inventario === true) {
             if (!reg || !['colocar', 'guardar', 'recolher_tudo'].includes(op)) return jsonResp(res, 400);
             feito = db.moverComInventario(c.contaId, c.sala, op, corpo);
@@ -1064,10 +1072,11 @@ export async function construcao(req, res) {
     if (!dela) return;
     const corpo = await lerJson(req, res, 500_000);
     if (!corpo) return;
-    const { sala, resposta, aosPoucos, obra: andamento } = corpo;
+    const { sala, resposta, aosPoucos, obra: andamento, agente } = corpo;
+    if (agente != null && (typeof agente !== 'string' || !/^[a-zA-Z0-9_-]{1,23}$/.test(agente))) return jsonResp(res, 400);
     if (typeof sala !== 'string' || resposta != null && typeof resposta !== 'string' || andamento && ![andamento.acoes, andamento.linhas, andamento.apelidos].every(Array.isArray)) return jsonResp(res, 400);
     const ocupada = (x, y) => presentes(sala).some(c => c.avatar?.x === x && c.avatar?.y === y);
-    const { eventos = [], reforma, inventario, ...r } = await construir({ db, catalogo: obra.catalogo, desenho: obra.desenho, ocupada }, dela, sala, resposta, { aosPoucos, obra: andamento });
+    const { eventos = [], reforma, inventario, ...r } = await construir({ db, catalogo: obra.catalogo, desenho: obra.desenho, ocupada }, dela, sala, resposta, { aosPoucos, obra: andamento, agente });
     if (reforma || eventos.length) {
         const { senha, ...semSenha } = db.obterSala(sala).dados, { id, nome, desc, planta, piso, parede, moveis } = semSenha;
         for (const salaEvento of reforma ? [{ op: 'atualizada', reforma: true, sala: semSenha }] : eventos) for (const c of presentes(sala)) enviar(c, { salaEvento });

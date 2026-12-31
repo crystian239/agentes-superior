@@ -18,17 +18,17 @@ partial class Janela
             return r;
         }
         // A sala é a do agente, mesmo que você já tenha ido para outra.
-        var r = await Pedir(new { sala = ag.SalaId, resposta = bloco, aosPoucos = true });
+        var r = await Pedir(new { sala = ag.SalaId, agente = ag.Apelido, resposta = bloco, aosPoucos = true });
         while (r.Campo("obra") is JsonElement obra)
         {
             if (r.Campo("ir") is JsonElement ir) await IrAteAsync(ag, ir, ct);
             ct.ThrowIfCancellationRequested();
-            r = await Pedir(new { sala = ag.SalaId, obra, aosPoucos = true });
+            r = await Pedir(new { sala = ag.SalaId, agente = ag.Apelido, obra, aosPoucos = true });
         }
         string campo = bloco is null ? "contexto" : "retorno";
         string? texto = r.Texto(campo);
-        string paredes = bloco is null ? ResumoParedesLocal(ag.SalaId) : "";
-        bool temFoto = texto is not null && await FotografarAsync(ag, ct);
+        bool temFoto = texto is not null && ag.PastaSessao is null && await FotografarAsync(ag, ct);
+        string paredes = ResumoParedesLocal(ag.SalaId);
         if (texto is null || paredes.Length == 0 && !temFoto) return r;
         var extra = new System.Text.StringBuilder(texto);
         if (paredes.Length > 0) extra.Append('\n').Append(paredes);

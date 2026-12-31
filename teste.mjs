@@ -870,6 +870,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         assert(sAlice.lista.some(e => e.salaEvento?.op === 'usar' && e.salaEvento?.estado === 1));
         const apos = await chamar(salasRede, consulta('/salas?id=sala-alice', rAlice.body.token));
         assert.equal(apos.body.sala.moveis.find(m => m.idMobi === 'm-luz').estado, 1);
+        assert.equal(apos.body.sala.moveis.find(m => m.idMobi === 'm-new').colocadoPor, 'jogador ' + apos.body.sala.donoNome);
 
         // Sync WIRED em rede
         assert.equal((await chamar(presenca, pedido({ chave: sAlice.chave, tipo: 'wired', evento: { tipo: 'rede_msg', canal: 'c1', mensagem: 'vai' } }, rAlice.body.token))).status, 204);
@@ -900,7 +901,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             await salaDe(rAlice.body, 'obra', { senha: 'segredo', piso: { cor: '#111111' }, parede: { cor: '#222222' } });
             const vendo = await noChat(rBob.body, 'obra'), token = rAlice.body.token;
             const daSala = async () => (await chamar(salasRede, consulta('/salas?id=obra', token))).body.sala, daConta = async () => (await chamar(conta, consulta('/conta', token))).body.estado;
-            const mandar = async (acoes, t = token) => (await chamar(construcao, pedido({ sala: 'obra', ...(acoes && { resposta: typeof acoes === 'string' ? acoes : `Vou lá.\n[QUARTO]${JSON.stringify(acoes)}[/QUARTO]` }) }, t))).body;
+            const mandar = async (acoes, t = token) => (await chamar(construcao, pedido({ sala: 'obra', agente: 'carla', ...(acoes && { resposta: typeof acoes === 'string' ? acoes : `Vou lá.\n[QUARTO]${JSON.stringify(acoes)}[/QUARTO]` }) }, t))).body;
             assert.equal((await chamar(construcao, pedido({ sala: 'obra' }))).status, 401);
             assert.match((await mandar()).contexto, /Quarto "obra"[\s\S]*y=3 {3}P( {2}0){7}/);
             const deFora = await mandar([{ op: 'sala', nome: 'invadida' }], rBob.body.token);
@@ -917,8 +918,14 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
             assert.match(r.retorno, /já está "Sofá Vermelho"[\s\S]*é a porta[\s\S]*fora do piso[\s\S]*diamantes ilimitados/);
             assert.deepEqual((await daSala()).moveis.map(m => [m.classe, m.x ?? m.pos, m.y ?? m.linha, m.dir]), [['sofa', 4, 2, 2], ['quadro', 4, 0, 4]]);
             assert.equal((await daConta()).moedas.creditos, antes.moedas.creditos);
+            assert.match((await mandar()).contexto, /Sofá Vermelho[^\n]*colocou: agente carla; última movimentação: agente carla/);
+            assert.match(r.retorno, /quadro[^\n]*colocou: agente carla/);
+            assert.equal((await chamar(construcao, pedido({ sala: 'obra', agente: 'nome invalido' }, token))).status, 400);
             const aviso = vendo.lista.at(-1).salaEvento;
             assert.deepEqual([aviso.op, aviso.lugar.x, aviso.lugar.y], ['mover', 4, 2], 'quem está na sala vê cada mudança');
+            const mudar = [{ op: 'mover', id: (await daSala()).moveis[0].idMobi.slice(0, 8), x: 2, y: 1, dir: 4 }];
+            await chamar(construcao, pedido({ sala: 'obra', agente: 'luis', resposta: `[QUARTO]${JSON.stringify(mudar)}[/QUARTO]` }, token));
+            assert.match((await mandar()).contexto, /Sofá Vermelho[^\n]*colocou: agente carla; última movimentação: agente luis/);
             assert.match(r.retorno, /ocupa x 2 a 3, y 1, olha para \+y[\s\S]*Maiores áreas livres: x /);
 
             // Guardado volta ao inventário e é usado antes de comprar outro; teleporte vem em par

@@ -121,14 +121,14 @@ function descreverSala(dados, catalogo) {
     const mapa = sala.piso.map((linha, y) => `y=${String(y).padEnd(2)}${linha.map((_, x) => letra(x, y).padStart(3)).join('')}`), areas = areasLivres(sala), avisos = avisosDe(sala, l);
     sala.liberarIndice();
     const wiredDe = m => m.wired ? ` wired=${JSON.stringify({ ...m.wired, ids: undefined, ids2: undefined, fotos: undefined })} alvos=${JSON.stringify(l.filter(a => a.idWired && m.wired.ids?.includes(a.idWired)).map(a => curto(a.idMobi)))}` : '';
-    const linhas = l.slice(0, MAX_LISTA).map(m => `${letras.get(m)} ${curto(m.idMobi)} ${m.classe} "${catalogo.get(m.classe).nome}" ${m.lado ? `parede ${m.lado} casa ${Math.round(m.pos)}` : `em ${m.x},${m.y} dir ${m.dir}, ${casasDe(sala, m)}, z ${+m.z.toFixed(2)}`} estado ${m.estado ?? 0}${wiredDe(m)}`);
+    const linhas = l.slice(0, MAX_LISTA).map(m => `${letras.get(m)} ${curto(m.idMobi)} ${m.classe} "${catalogo.get(m.classe).nome}" ${m.lado ? `parede ${m.lado} casa ${Math.round(m.pos)}` : `em ${m.x},${m.y} dir ${m.dir}, ${casasDe(sala, m)}, z ${+m.z.toFixed(2)}`} estado ${m.estado ?? 0}${wiredDe(m)} | colocou: ${m.colocadoPor ?? "sem registro"}${m.movidoPor ? `; última movimentação: ${m.movidoPor}` : ""}`);
     return [
         `Quarto "${dados.nome}"${dados.desc ? ` (${dados.desc})` : ''}. Piso ${dados.piso?.cor}${dados.piso?.xadrez ? ' xadrez' : ''}, parede ${dados.parede?.cor}${dados.parede?.trama ? ' com trama' : ''}.`,
         'Mapa visto de cima (x = vazio, P = porta, letra = móvel da lista que está por cima, número = altura do piso livre):',
         `    ${sala.piso[0].map((_, x) => String(x).padStart(3)).join('')}`, ...mapa,
         `Maiores áreas livres: ${areas.join('; ') || 'nenhuma'}.`,
         `Avisos: ${avisos.join('; ') || 'nenhum'}.`,
-        `Móveis (${l.length}): letra id classe "nome" lugar`, ...linhas,
+        `Móveis (${l.length}): letra id classe "nome" lugar. Para saber quem colocou, use o registro do móvel. Não deduza pelo chat nem por quem moveu.`, ...linhas,
         // shortcut: quarto com mais de 200 móveis mostra só os primeiros; criar uma ação de listar por área se fizer falta.
         ...(l.length > MAX_LISTA ? [`… e mais ${l.length - MAX_LISTA} que não aparecem aqui.`] : []),
         'Créditos, duckets e diamantes ilimitados para todos. Não peça reposição de saldo.',
@@ -268,7 +268,8 @@ export function trocarPlanta(dados, planta, catalogo, ocupada = () => false) {
 // Sem resposta, devolve { contexto } para abrir a conversa. Com ela, devolve { fala } e, se o agente ainda espera algo, { retorno }.
 // Com aosPoucos, para antes de cada ação que mexe em um lugar e devolve { obra, ir }: o app leva o boneco até lá e chama de novo com a obra.
 // desenho(classe) dá { dirs, estados } ou null, e ocupada(x, y) diz se há alguém na casa.
-export async function construir({ db, catalogo, desenho, ocupada = () => false }, conta, salaId, resposta, { aosPoucos = false, obra } = {}) {
+export async function construir({ db, catalogo, desenho, ocupada = () => false }, conta, salaId, resposta, { aosPoucos = false, obra, agente } = {}) {
+    const autor = agente ? 'agente ' + agente : 'agente não identificado';
     const donoDaqui = () => db.obterSala(salaId)?.donoId === conta.id;
     if (!donoDaqui()) return { contexto: 'Você não pode mudar os móveis nem as configurações deste quarto: ele não é um quarto da pessoa que fala com você. Se ela pedir para construir, diga que precisa cadastrar você em um quarto dela.', fala: semBloco(resposta ?? '') };
     const ler = () => { const { dados } = db.obterSala(salaId); dados.moveis ??= []; return dados; };
@@ -321,7 +322,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
             const dados = ler(), sala = new Sala(dados, catalogo);
             const des = desenhos.get(a.classe) ?? recusar('este móvel não tem desenho disponível; escolha outro');
             const lugar = info.parede ? { ...lugarNaParede(sala, a), ordem: Math.max(0, ...dados.moveis.map(m => m.ordem ?? 0)) + 1 } : lugarNoChao(sala, info, a, des, ocupada);
-            const movel = { classe: info.classe, estado: estadoCerto(info.classe, a.estado ?? 0), ...lugar }, por = () => db.moverComInventario(conta.id, salaId, 'colocar', { movel });
+            const movel = { classe: info.classe, estado: estadoCerto(info.classe, a.estado ?? 0), ...lugar, colocadoPor: autor }, por = () => db.moverComInventario(conta.id, salaId, 'colocar', { movel });
             let r = por();
             if (!r) { comprar(info); r = por(); }
             mexer(r, { op: 'colocar', movel: r.movel });
@@ -334,7 +335,7 @@ export async function construir({ db, catalogo, desenho, ocupada = () => false }
             // O que vai junto não conta como obstáculo.
             const cima = lugar => m.lado ? [] : levarJunto(sala, m, lugar) ?? recusar('tire primeiro o que está em cima');
             const lugar = m.lado ? lugarNaParede(sala, a, m) : lugarNoChao(sala, info, a, desenhos.get(m.classe) ?? { dirs: [m.dir] }, ocupada, m, [m, ...cima(m).map(j => j.o)]), junto = cima(lugar);
-            for (const [movelId, l] of [[m.idMobi, lugar], ...junto.map(j => [j.o.idMobi, j.lugar])]) mexer(db.aplicarOperacaoSala(salaId, 'mover', { movelId, lugar: l }), { op: 'mover', movelId, lugar: l });
+            for (const [movelId, l] of [[m.idMobi, lugar], ...junto.map(j => [j.o.idMobi, j.lugar])]) mexer(db.aplicarOperacaoSala(salaId, 'mover', { movelId, lugar: { ...l, movidoPor: autor } }), { op: 'mover', movelId, lugar: l });
             return `"${info.nome}" mudou de lugar${m.lado ? '' : `, ${casasDe(sala, { ...m, ...lugar })}`}${junto.length ? `, com o que estava em cima: ${junto.map(j => `"${sala.info(j.o).nome}"`).join(', ')}` : ''}`;
         },
         async estado(a) {
