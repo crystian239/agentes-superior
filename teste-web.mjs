@@ -1,0 +1,62 @@
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+const browser=await chromium.launch({channel:'msedge',headless:true});
+try {
+ const page=await browser.newPage();
+ const erros=[];
+ page.on('pageerror',e=>erros.push(e.message));
+ await page.route('**/*', r=>{
+ const u=new URL(r.request().url());
+ if(u.host!=='hotel.test')return r.abort();
+ const file=path.resolve('docs','.'+u.pathname);
+ if(!file.startsWith(path.resolve('docs')+path.sep))return r.abort();
+ return r.fulfill({path:file});
+ });
+ await page.goto('https://hotel.test/index.html',{waitUntil:'domcontentloaded'});
+ await page.evaluate(()=>go('escritorio'));
+ await page.frameLocator('#hotelFrame').locator('#quadro').waitFor({state:'visible',timeout:10000});
+ await page.evaluate(async()=>{
+   const check=(ok,msg)=>{ if(!ok) throw Error(msg); };
+   const esperar=async cond=>{
+     for (let i=0; i<100 && !cond(); i++) await new Promise(r=>setTimeout(r,10));
+     check(cond(),'Tempo esgotado');
+   };
+   S.agents=['Ana','Bia','Caio'].map((name,i)=>({name,id:'p'+i,role:'gerente',status:'ativo',cadastrado:true,provedor:'openai',fila:[],platform:'chatgpt'}));
+   S.settings.keys.openai='mock'; syncNow=()=>{}; publishPresence=()=>{};
+   let chamadas=[];callApi=async(a,t,p)=>{chamadas.push(a.name);return 'Ideia real de '+a.name};
+   const [a,b,c]=S.agents; ocupadoAgente[a.id]=true;
+   const turno=emGrupo([a,b],'teste',async p=>{chamadas.push('grupo');});
+   enfileirarParaAgente(b,{texto:'esperar'}); enfileirarParaAgente(c,{texto:'livre'});
+   await esperar(()=>!ocupadoAgente[c.id]);
+   check(chamadas.join()==='Caio','ordem '+chamadas);
+   ocupadoAgente[a.id]=false;despachar();await turno;await esperar(()=>!ocupadoAgente[b.id] && !b.fila.length);
+   check(chamadas.join()==='Caio,grupo,Bia','ordem '+chamadas);
+   const falas=[];await reuniaoAoVivo('pauta',[a.id,b.id],(id,texto)=>falas.push(texto));
+   check(falas.length===5,'falas');await esperar(()=>!ativos.size);
+   const q=quartoAberto();check(q?.id,'sala');
+   alternarQuarto(q.id);callApi=async(a,t,p)=>p.includes('Proponha até')?'[{"titulo":"teste1"},{"titulo":"teste1"}]':'ideia';
+   await pulsoQuarto();check(saldoQuarto(q.id)===9,'saldo '+saldoQuarto(q.id));await esperar(()=>!ativos.size);
+   const t=S.tasks.find(t=>t.quartoLivre===q.id);check(t,'criação');livres.get(q.id).executar=0;
+   await pulsoQuarto();check(t.status==='revisão','execução '+JSON.stringify(t));alternarQuarto(q.id);
+   go('tarefas'); editarCartao(t.id);const form=document.querySelector('#cartao');form.elements.notas.value='ação';form.elements.prazo.value='2001-01-01';form.requestSubmit();
+   check(document.body.innerText.includes('Em atraso'),'kanban');
+   go('agentes');const input=document.querySelector('#objetivo-projeto');input.value='teste';
+   const escritos=[];pastaProjeto={requestPermission:async()=>'granted',getDirectoryHandle:async()=>pastaProjeto,getFileHandle:async nome=>({createWritable:async()=>({write:async codigo=>escritos.push(nome),close:async()=>{}})})};
+   let n=0;callApi=async(a,t,p)=>p.startsWith('Planeje')?'[{"arquivo":"index.html"},{"arquivo":"app.js"}]':p.startsWith('Revise')?'APROVADO':p.includes('conteúdo de index.html')?++n===1?'<script src="ausente.js"></script>':'<h1>Oi</h1>':'const a=1;';
+   await criarProjeto();check(escritos.length===4,'rodadas '+escritos+' '+S.projeto.andamento);
+   let fim;
+   document.querySelector('#objetivo-projeto').value='cancelar';
+   callApi=()=>new Promise(resolve=>{fim=resolve});
+   const proj=criarProjeto();await esperar(()=>!!fim);check(projetoAtual,'faltou projeto');
+   interromper(projetoAtual);fim('[{"arquivo":"index.html"}]');await proj;
+   check(escritos.length===4 && !projetoAtual && !ativos.size,'cancelamento');
+   callApi=async()=> 'ok';
+   const antes=S.tasks.length; mencionarHotel('@todos testar',q.id,'Eu');
+   check(S.tasks.length===antes+3,'todos '+S.tasks.length);
+   check(new Set(S.tasks.slice(-3).map(t=>t.agentId)).size===3,'agentes');
+   go('chat');dispatchMission('@Bia Oi');check(S.tasks.length===antes+4 && S.tasks.at(-1).agentId===b.id,'mencao');
+ });
+ assert.deepEqual(erros,[]);
+ console.log('Web: fila, reunião, liberdade, quadro, projeto e menções conferidos.');
+} finally { await browser.close(); }

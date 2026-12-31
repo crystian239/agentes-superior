@@ -370,3 +370,25 @@ body:has(#vista-hotel:not([hidden])) #titulo > :not(#logo) { display: none; }
 }
 /* Sem espaço para o botão: no teclado do celular, Enter envia. */
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 760px) { #fala button[type=submit] { display: none; } }
+
+#atalhos-equipe {
+  position: fixed; bottom: calc(var(--rodape) + 5px); right: 6px;
+  display: flex; gap: 4px; max-width: calc(100% - 12px); overflow-x: auto;
+  padding: 4px; background: #22343c; border: 2px solid var(--linha); border-radius: 8px;
+  color: var(--tinta); font: 12px "Segoe UI", sans-serif;
+}
+#atalhos-equipe button { padding: 4px 8px; white-space: nowrap; }
+#vagas { display: flex; gap: 4px; align-items: center; }
+#vagas button { padding: 3px; font: bold 12px "Segoe UI", sans-serif; }
+#vagas .vaga {
+  display: flex; align-items: center; width: 108px; height: 40px;
+  color: white; background: #5b7a24; border: 2px solid black; border-radius: 6px;
+  box-shadow: inset 0 5px #7d9e3a; justify-content: center;
+}
+#vagas .vaga:hover { background: #6c9130; }
+#vagas .vaga:focus-visible { border-color: var(--mostarda); }
+.vaga span { overflow: hidden; text-overflow: ellipsis; }
+.vaga canvas { max-width: 32px; max-height: 36px; image-rendering: pixelated; }
+body.sem-conta #atalhos-equipe, body:has(.painel:not([hidden])) #atalhos-equipe { display: none; }
+#comunidade { background: var(--chapa); font-family: "Segoe UI", sans-serif; border-radius: 8px; }
+#comunidade > header { background: #22343c; }

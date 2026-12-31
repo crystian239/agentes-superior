@@ -193,6 +193,9 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
                 } }),
             ),
         ));
+        const agentes = window.equipeHotel().map(a => novo('div', { className:'com-item' },
+            novo('strong', {}, '@'+a.nome+' · '+a.funcao),
+            novo('button', { type:'button', onclick:()=>parent.abrirMensageiro(a.id) }, 'DM')));
         const lista = (estado.amigos ?? []).map(a => novo('div', { className: 'com-item' },
             novo('div', {}, novo('strong', { textContent: `${estado.relacoes?.[a.nome] ? estado.relacoes[a.nome] + ' ' : ''}${a.nome}` }), novo('small', { textContent: a.lema || 'Amigo' })),
             novo('div', { className: 'acoes' },
@@ -204,8 +207,9 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
         comCorpo.replaceChildren(
             addForm,
             ...(pedidos.length ? [novo('h3', { textContent: 'Pedidos pendentes' }), ...pedidos] : []),
-            novo('h3', { textContent: `Amigos (${(estado.amigos ?? []).length})` }),
-            ...(lista.length ? lista : [novo('p', { className: 'vazio-txt', textContent: 'Nenhum amigo ainda.' })]),
+            novo('h3', { textContent: `Amigos (${lista.length + agentes.length})` }),
+            ...lista.filter((_,i)=>window.amigoOnline(estado.amigos[i].nome)), ...agentes,
+            ...lista.filter((_,i)=>!window.amigoOnline(estado.amigos[i].nome)), ...(!lista.length && !agentes.length ? [novo('p', { className: 'vazio-txt', textContent: 'Nenhum amigo ainda.' })] : []),
         );
     }
 

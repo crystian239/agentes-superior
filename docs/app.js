@@ -554,7 +554,8 @@ function viewChat(){
   h += '<div class="composer">'+
     '<label class="send" style="display:flex;align-items:center;justify-content:center;cursor:pointer" title="Enviar foto, vídeo ou arquivo">📎'+
     '<input type="file" style="display:none" onchange="enviarAnexo(this)"></label>'+
-    '<input id="chatInput" placeholder="Escreva como dono... (missão para a equipe)" '+
+    '<datalist id="destinos-chat"><option value="@todos ">'+agentesCadastrados().map(a=>'<option value="@'+esc(a.name)+' ">').join('')+'</datalist>'+
+    '<input id="chatInput" list="destinos-chat" placeholder="Escreva como dono... (missão para a equipe)" '+
     'onkeydown="if(event.key===\'Enter\')sendMission()">'+
     '<button class="send" onclick="sendMission()">➤</button></div>';
   return h;
@@ -1033,7 +1034,7 @@ function receberReuniaoQuartoHotel(d){
         agentId:t.agentId, agentName:t.agentName, status:'a fazer',
         mission:t.titulo, created:Date.now(), updatedAt:Date.now() });
     });
-    if (ata.decisoes.length) { r.decisoes = ata.decisoes; r.ata = ata.ata; }
+    r.decisoes = ata.decisoes; r.ata = ata.ata || conv.ataTexto;
   }
   registrarDiario('', 'Hotel Aurora',
     'Reunião registrada na Sala: ' + conv.titulo, 'hotel');
@@ -2161,7 +2162,7 @@ function viewTarefas(){
       '<h3>'+esc(col.titulo)+' <span>'+col.tarefas.length+'</span></h3>';
     if (!col.tarefas.length)
       h += '<p class="kanban-vazia">Nada aqui</p>';
-    col.tarefas.slice().reverse().forEach(function(t){
+    col.tarefas.slice().reverse().sort((a,b)=>peso(a)-peso(b)).forEach(function(t){
       var a = agentById(t.agentId);
       var viz = C.kanbanVizinhas(t.status);
       h += '<article class="kanban-card" draggable="true" '+
@@ -2172,6 +2173,7 @@ function viewTarefas(){
         (a ? '@'+esc(a.name)+' · '+esc(C.roleLabel(a.role))
            : (t.agentName ? '@'+esc(t.agentName) : 'sem agente'))+
         '</span>'+
+        resumoCartao(t)+
         (t.hotelPedidoId ? '<span class="chip">🏨 Hotel Aurora</span>' : '')+
         (t.aguardandoAprovacao ? '<span class="chip on">⏳ aguardando aprovação ('+
           (t.origemLiberdade==='ia'?'proposta da IA':'proposta local sem IA')+')</span>' : '')+
@@ -2533,6 +2535,7 @@ function copiarConviteReuniao(id){
 function viewAgentes(){
   sincronizarDiarioDaSala();
   var h = header();
+  h += filaHtml();
   h += '<div class="sec"><h2>🤖 Painel dos agentes</h2><span>liberdade · fila · projeto · diário</span></div>';
   h += '<p class="note"><b>Liberdade</b> ligada: o agente cria até <b>10 tarefas ' +
     'próprias</b> a partir da missão ou do objetivo que você escrever. Com chave do ' +
@@ -2624,6 +2627,8 @@ function projetoHtml(){
     'usa como contexto nas respostas. Ele <b>não acessa seu computador sozinho</b> e ' +
     'não roda programa nenhum: para Claude Code, Codex, Antigravity, Ollama ou ' +
     'LM Studio, ele monta o <b>texto pronto</b> para você colar lá.</p>';
+  if (temPasta) h += '<label>Entrega web em pasta nova<input id="objetivo-projeto" maxlength="1000" placeholder="O que a equipe deve criar?"></label>'+
+    '<button class="btn" onclick="criarProjeto()">Dividir arquivos, testar e revisar</button><p class="note">Até três versões. Testes estáticos de HTML, referências e JSON. Os agentes recebem o código da entrega. Revise antes de abrir.</p><p>'+esc(pr.andamento || '')+'</p>';
   h += '<label>Nome do projeto vinculado</label>'+
     '<input id="proj_nome" value="'+esc(pr.nome || '')+'" placeholder="Ex.: Agentes Superior">'+
     '<div class="actions"><button class="btn" style="flex:1" onclick="salvarNomeProjeto()">Salvar nome do projeto</button></div>';
@@ -2674,6 +2679,7 @@ function guardarArquivosEscolhidos(lista){
   var aceitos = lista.filter(function(arq){
     return C.arquivoTextoSeguro(arq.nome, arq.tamanho); }).slice(0, 30);
   var recusados = lista.length - aceitos.length;
+  pastaProjeto = null;
   S.projeto.arquivos = aceitos.map(function(arq){
     return { nome:String(arq.nome).slice(0, 160), tamanho:arq.tamanho || 0,
       trecho:String(arq.trecho || '').slice(0, 8000), quando:Date.now() };
@@ -2715,6 +2721,7 @@ function escolherPastaProjeto(){
     return;
   }
   window.showDirectoryPicker().then(function(pasta){
+    if (projetoAtual) return;
     S.projeto.nome = pasta.name;
     var lidos = [];
     function varrer(handle, prefixo, profundidade){
@@ -2748,6 +2755,7 @@ function escolherPastaProjeto(){
     }
     return varrer(pasta, '', 0).then(function(){
       guardarArquivosEscolhidos(lidos);
+      pastaProjeto = pasta;
     });
   }).catch(function(e){
     if (e && e.name !== 'AbortError')
@@ -2765,6 +2773,8 @@ function alternarContextoProjeto(){
                                : '📁 Projeto fora do contexto por enquanto');
 }
 function desvincularProjeto(){
+  if (projetoAtual) interromper(projetoAtual);
+  pastaProjeto = null;
   S.projeto = { nome:'', arquivos:[], usarContexto:true, vinculadoEm:null };
   registrarDiario('', 'Dono', 'Projeto desvinculado.', 'projeto');
   save(); render(); syncNow(false); toast('Projeto desvinculado');
@@ -3333,14 +3343,18 @@ function sendMission(){
   if (window.officeReuniao) setTimeout(window.officeReuniao, 600);
   var inp = document.getElementById('chatInput');
   var m = inp.value.trim(); if(!m) return;
+  if (m.startsWith('@') && !/^@todos\b/i.test(m) && !C.agentePorMencao(m,C.activeAgents(agentesCadastrados()))) return toast('Agente não encontrado.');
   inp.value=''; dispatchMission(m);
 }
 function dispatchMission(mission){
   if (githubAutomacaoDaConversa(mission)) return;
   if (githubPedidoDaConversa(mission)) return;
-  var act = C.activeAgents(S.agents);
+  const cadastrados = C.activeAgents(agentesCadastrados());
+  const alvo = mission.startsWith('@') && C.agentePorMencao(mission,cadastrados);
+  const act = /^@todos\b/i.test(mission) ? cadastrados : alvo ? [alvo.agente] : C.activeAgents(S.agents);
+  if (mission.startsWith('@') && !act.length) return toast('Nenhum agente ativo.');
   S.messages.push({ id:C.uid(), from:'owner', text:mission, time:Date.now() });
-  var subs = C.subtasksForMission(mission, S.agents);
+  var subs = C.subtasksForMission(mission, act);
   S.tasks = S.tasks.concat(subs);
   var semPonte = act.filter(function(a){ return a.id !== C.GEMINI_BRIDGE.id && a.id !== C.FLOW_BRIDGE.id; });
   var withApi = semPonte.filter(function(a){ return apiFor(a); });
@@ -3424,24 +3438,13 @@ function enfileirarParaAgente(a, item){
   C.normalizarAgenteV398(a);
   var r = C.filaEnfileirar(a.fila, item);
   a.fila = r.fila;
-  var comecou = !ocupadoAgente[a.id] &&
-    C.filaProxima(a.fila, a.filaPausada) &&
-    C.filaProxima(a.fila, a.filaPausada).id === r.item.id;
+  despachar();
+  var comecou = !a.fila.includes(r.item);
   if (!comecou)
     C.registrarPasso(a, 'na fila, posição ' + r.posicao + ': ' + item.texto);
   save();
-  processarFilaAgente(a);
   return { posicao:r.posicao, comecou:!!comecou, item:r.item };
 }
-function processarFilaAgente(a){
-  if (!a || ocupadoAgente[a.id]) return;
-  C.normalizarAgenteV398(a);
-  var item = C.filaProxima(a.fila, a.filaPausada);
-  if (!item) return;
-  a.fila = C.filaRemover(a.fila, item.id);
-  executarItemFila(a, item);
-}
-
 // v3.99: protocolo [QUARTO] do @Bakeend. O agente com provedor
 // recebe o contexto do quarto, responde com bloco JSON, o hotel
 // executa andando ate cada movel e devolve o resultado; repete
@@ -3476,13 +3479,17 @@ function contextoQuartoSePreciso(a, item){
 function trabalharComQuarto(a, item, etapa, promptExtra){
   var prompt = promptExtra ||
     (item.promptPronto ? item.promptPronto : null);
-  return callApi(a, item.texto, prompt).then(function(text){
+  if (item.turno) conferirTurno(item.turno);
+  return callApi(a, item.texto, prompt, {semContexto:!!(item.hotel || item.turno?.livre)}).then(function(text){
+    if (item.turno) conferirTurno(item.turno);
     if (!C.temBlocoQuarto(text)) return C.limparFalaAgente(text);
     C.registrarPasso(a, 'bloco [QUARTO] etapa ' + etapa +
       ': hotel executando no quarto');
     save(); render();
     return pedirAoHotel('hotel-quarto-executar',
       { texto:text, agente:a.name }, 180000).then(function(d){
+      if (item.turno) conferirTurno(item.turno);
+      if (item.turno?.livre && (!d || d.ok === false)) throw new Error(d?.resultado || 'O quarto não respondeu.');
       if (!d) return C.limparFalaAgente(C.falaSemBlocoQuarto(text)) +
         '\n⚠️ O hotel não respondeu para executar o bloco [QUARTO] ' +
         '(abra o Escritório e tente de novo). Nada foi feito no quarto.';
@@ -3516,6 +3523,7 @@ function executarItemFila(a, item){
     nivelDoAgente(a, prov) + ')');
   save(); render();
   publishPresence(a.id, 'respondendo', 'escrevendo a resposta');
+  item.turno = { sala:item.sala, get cancelado(){ return geracaoAgente[a.id] !== minhaGeracao; } };
   contextoQuartoSePreciso(a, item).then(function(contexto){
     var itemCtx = contexto ? Object.assign({}, item, {
       promptPronto:(item.promptPronto || item.texto) + '\n\n' + contexto
@@ -3545,13 +3553,19 @@ function executarItemFila(a, item){
     delete S.localActivity[a.id];
     publishPresence(a.id, 'ativo', 'livre');
     save(); render(); syncNow(false);
-    processarFilaAgente(a);
+    despachar();
   });
 }
 // Parar o trabalho atual SEM pausar a fila: a resposta que voltar
 // depois e descartada aqui (a chamada ja enviada pode terminar no
 // servico, mas nao entra na Sala). O proximo da fila comeca.
 function pararAgente(id, silencioso){
+  const turno = [...ativos].find(p => p.quem.some(a=>a.id === id));
+  if (turno) {
+    if (turno.sala) livres.delete(turno.sala);
+    interromper(turno);
+    return;
+  }
   var a = agenteCadastradoPorId(id); if (!a) return;
   if (!ocupadoAgente[id]) {
     if (!silencioso) toast(a.name + ' não está trabalhando agora');
@@ -3569,21 +3583,22 @@ function pararAgente(id, silencioso){
     (tinhaLiberdade ? ' Liberdade desligada.' : ''), 'dono');
   save(); render(); syncNow(false);
   if (!silencioso) toast('⏹ ' + a.name + ' parado. A fila dele continua.');
-  processarFilaAgente(a);
+  despachar();
 }
 function mandarAgoraFila(agentId, itemId){
   var a = agenteCadastradoPorId(agentId); if (!a) return;
   a.fila = C.filaPromover(a.fila, itemId);
   C.registrarPasso(a, 'dono mandou forçar/mandar agora um item da fila');
   save();
-  if (ocupadoAgente[agentId]) pararAgente(agentId, true);
-  else processarFilaAgente(a);
+  if (projetoAtual) interromper(projetoAtual);
+  if (ocupadoAgente[agentId] && a.fila.some(i=>i.id===itemId)) pararAgente(agentId, true);
+  else despachar();
   render();
   toast('⚡ Mandado agora para @' + a.name);
 }
 function removerItemFila(agentId, itemId){
   var a = agenteCadastradoPorId(agentId); if (!a) return;
-  a.fila = C.filaRemover(a.fila, itemId);
+  a.fila = C.filaRemover(a.fila, itemId); despachar();
   save(); render(); toast('Item tirado da fila de @' + a.name);
 }
 function alternarPausaFila(agentId){
@@ -3595,7 +3610,7 @@ function alternarPausaFila(agentId){
   save(); render();
   toast(a.filaPausada ? '⏸ Fila de @' + a.name + ' pausada'
                       : '▶ Fila de @' + a.name + ' retomada');
-  if (!a.filaPausada) processarFilaAgente(a);
+  if (!a.filaPausada) despachar();
 }
 function alternarLiberdade(agentId){
   var a = agenteCadastradoPorId(agentId); if (!a) return;
@@ -3701,6 +3716,7 @@ function lastMission(){
 function setTaskStatus(id, st){
   var t = S.tasks.find(function(x){return x.id===id;});
   if (t && t.status !== st) {
+    registrar(t,t.status+' → '+C.kanbanColunaDe(st));
     t.status = C.kanbanColunaDe(st); t.updatedAt = Date.now();
     responderPedidoHotel(t);
   }
@@ -4681,9 +4697,6 @@ function chamarGemini(key, modelSalvo, system, user, nivel){
   });
 }
 function runApiAgents(list, mission){
-  // v3.98: cada agente tem a fila dele. Ocupado nao recebe chamada
-  // paralela: a missao espera na ordem, e o dono pode mandar
-  // agora/forcar, parar (sem pausar a fila) ou pausar/retomar.
   (list || []).forEach(function(a){
     var r = enfileirarParaAgente(a, { texto:mission, tipo:'missao' });
     if (!r.comecou)
@@ -7019,9 +7032,7 @@ save(); render();
 // v3.98: fila que ficou esperando antes de fechar o aplicativo
 // continua ao abrir (so agente com chave e fila nao pausada).
 if (!previewMode) setTimeout(function(){
-  S.agents.forEach(function(a){
-    if (a.fila && a.fila.length && apiFor(a)) processarFilaAgente(a);
-  });
+  despachar();
 }, 1200);
 // v3.87: pre-carrega o joguinho escondido, com o aplicativo ja aberto
 // e ocioso, para o clique em Escritorio abrir direto no jogo.

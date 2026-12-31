@@ -324,6 +324,12 @@
   <button type="button" data-painel="conta" data-icone="chave">Conta</button>
 </section>
 
+<aside id="atalhos-equipe" hidden>
+  <button id="livre" type="button" title="Até 10 ideias ou rodadas sem ideia. Usa a cota dos provedores.">Liberdade</button>
+  <button id="debater" type="button">Reunião</button>
+  <button id="quadro" type="button">Kanban</button>
+  <button id="fila-global" type="button">Fila</button>
+</aside>
 <footer>
   <nav aria-label="Hotel">
   <button id="btn-eu" type="button" data-painel="menu-eu" title="Você" aria-label="Você"></button>
@@ -338,10 +344,11 @@
       <option value="falar">Falar</option><option value="gritar">Gritar</option><option value="sussurrar">Sussurrar</option>
     </select>
     <select id="destino" aria-label="Destinatário do sussurro" hidden></select>
-    <input maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off">
+    <datalist id="mencoes"></datalist><input list="mencoes" maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off">
     <button type="submit">Enviar</button>
     <button type="button" data-painel="historico" data-icone="balao" title="Histórico e comandos" aria-label="Histórico e comandos"></button>
   </form>
+  <div id="vagas" aria-label="Amigos disponíveis"></div>
   <nav aria-label="Pessoas">
   <button id="btn-amigos" type="button" data-painel="comunidade" title="Amigos e mensagens" aria-label="Amigos e mensagens"></button>
   <button type="button" data-painel="notificacoes" data-icone="sino" title="Notificações" aria-label="Notificações"><b id="notif-qtd"></b></button>

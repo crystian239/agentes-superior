@@ -1499,7 +1499,7 @@
         para: corpo.para, x: corpo.x, y: corpo.y };
       // v3.97: @nome na fala chama o agente da equipe (tarefa na
       // Sala). A fala continua aparecendo na sala, como sempre.
-      if (/^@\S+/.test(fala.texto.trim()))
+      if (fala.modo !== 'sussurrar' && /^@\S+/.test(fala.texto.trim()) && !/^@todos\b/i.test(fala.texto.trim()))
         enviarPedidoAgente('@' + fala.texto.trim().slice(1)
           .split(/\s+/)[0], fala.texto.trim(),
           [fala.x, fala.y]);
@@ -1588,6 +1588,10 @@
         difundir(topicoSala, 'troca-acao', dados);
       }
       return respostaJson({ ok: true });
+    }
+    if (rota === '/amizade' && metodo === 'GET') {
+      const nomes = Object.values(canais[topicoGeral]?.presenca || {}).map(p=>p.nome);
+      return respostaJson({amigos:nomes.map(nome=>({nome,online:true}))});
     }
     if (rota === '/amizade' && metodo === 'POST') {
       difundir(topicoGeral, 'amizade',
@@ -2967,12 +2971,6 @@
   setTimeout(rotinaLivreAgentes, 25000);
 
   // ---- Reuniao no quarto
-  function opiniaoAgente(ag, pauta) {
-    var p = pauta || 'o próximo passo';
-    return 'Sobre "' + p + '": da minha parte como ' +
-      ag.funcao.toLowerCase() + ', eu faço o que cabe à minha função, ' +
-      'aviso se travar e só considero pronto depois de conferir.';
-  }
   function reuniaoQuarto(pauta) {
     pauta = String(pauta || '').trim() || 'o próximo passo da equipe';
     var m = motorQuarto();
@@ -3025,52 +3023,11 @@
         : Promise.resolve(false);
     });
     Promise.all(idas).then(function () {
-      var opinioes = [];
-      var fila = Promise.resolve();
-      presentes.forEach(function (ag) {
-        fila = fila.then(function () {
-          var texto = opiniaoAgente(ag, pauta);
-          opinioes.push({ agente: ag.nome, funcao: ag.funcao,
-            texto: texto });
-          falaAgente(ag, texto);
-          return new Promise(function (r) { setTimeout(r, 1500); });
-        });
-      });
-      // Segunda rodada: cada um responde aos colegas (original).
-      presentes.forEach(function (ag) {
-        fila = fila.then(function () {
-          var texto = 'Concordo com o essencial. Da minha parte (' +
-            ag.funcao.toLowerCase() + '), começo já e aviso se travar.';
-          opinioes.push({ agente: ag.nome, funcao: ag.funcao,
-            texto: texto });
-          falaAgente(ag, texto);
-          return new Promise(function (r) { setTimeout(r, 1500); });
-        });
-      });
-      return fila.then(function () {
-        var responsavel = presentes.find(function (a) {
-          return /gerente/i.test(a.funcao); }) || presentes[0];
-        var conclusao = 'Conclusão da reunião sobre "' + pauta +
-          '": cada um cuida da sua parte (' +
-          presentes.map(function (a) { return a.nome; }).join(', ') +
-          '), ' + responsavel.nome + ' acompanha e só anuncia depois ' +
-          'de feito e testado.';
-        falaAgente(responsavel, conclusao);
-        registrarAcaoAgente('reuniao', 'Reunião sobre "' + pauta +
-          '" com ' + presentes.length + ' agentes cadastrados',
-          responsavel);
-        try {
-          if (window.parent && window.parent !== window)
-            window.parent.postMessage({ tipo: 'hotel-reuniao-quarto',
-              pauta: pauta, opinioes: opinioes, conclusao: conclusao,
-              participantes: presentes.map(function (a) { return a.nome; }),
-              sala: salaAtual || '', em: Date.now() }, '*');
-        } catch (e) {}
-        anunciarQuarto('Reunião concluída e registrada. ' +
-          'A conclusão foi enviada para o aplicativo.');
-        reuniaoRodando = false;
-      });
-    }).catch(function () { reuniaoRodando = false; });
+      return parent.reuniaoAoVivo(pauta, presentes.map(a => a.id), (id,texto) =>
+        falaAgente(presentes.find(a => a.id === id),texto));
+    }).then(() => anunciarQuarto('Reunião registrada na Sala.'))
+      .catch(e => anunciarQuarto(e.message))
+      .finally(() => { reuniaoRodando = false; });
   }
 
   // ---- Outro cliente aplicou: replica sem eco nem anuncio local

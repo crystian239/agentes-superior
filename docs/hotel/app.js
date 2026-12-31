@@ -264,6 +264,7 @@ function entrar(i, chegada) {
     // As salas iniciais compartilham o chat inclusive em navegadores com salvamentos antigos.
     dados.id ??= { ampla: 'Lobby Aurora', palco: 'Palco do Sol', pequena: 'Quarto Tranquilo' }[dados.planta] === dados.nome ? dados.planta : crypto.randomUUID();
     chat.entrar(dados);
+    if (integrado) { atualizarEquipe(); atualizarOnline(); parent.despachar(); }
     mostrarTitulo(); if (!dados.publica) salvar();
     wired.entrou();
     jogos.avancar('explorador', 1);
@@ -592,7 +593,7 @@ function abrirPainel(id) {
             camera: () => camera.abrir(),
             conta: () => conta.abrir(),
             notificacoes: () => social.abrirNotificacoes(),
-            comunidade: () => social.abrirComunidade(),
+            comunidade: () => social.abrirComunidade('amigos'),
             economia: () => economia.abrir(),
             companheiros: () => companheiros.abrir(),
             jogos: () => jogos.abrir(),
@@ -1349,4 +1350,83 @@ function agir(gesto, n) {
 }
 $('#centralizar').onclick = enquadrar;
 
+const integrado = parent !== window && (() => {
+    try { return parent.document.getElementById('hotelFrame')?.contentWindow === window && !!parent.contatosHotel; }
+    catch { return false; }
+})();
+window.equipeHotel = () => integrado ? parent.contatosHotel() : [];
+if (integrado) {
+    $('#quadro').onclick = () => parent.go('tarefas');
+    $('#fila-global').onclick = () => parent.go('agentes');
+    $('#livre').onclick = () => {
+        const id = salaAtualObj.id;
+        if (parent.saldoQuarto(id) == null && !confirm('Usar a cota dos agentes para criar e executar até 10 ideias neste quarto?')) return;
+        parent.alternarQuarto(id);
+        atualizarEquipe();
+        if (parent.saldoQuarto(id) == null && (!parent.equipeAtiva().length || parent.equipeAtiva().some(a=>a.filaPausada))) avisar('Configure um provedor com chave e retome as filas pausadas.');
+    };
+    $('#debater').onclick = async () => {
+        const pauta = prompt('Qual é a pauta da reunião?')?.trim();
+        if (!pauta) return;
+        if (window.agentesQuarto) return window.agentesQuarto.reuniao(pauta);
+        const lista = window.equipeHotel();
+        try {
+            await parent.reuniaoAoVivo(pauta,lista.map(a=>a.id),(id,texto)=>
+                chat.balao({modo:'wired',texto:lista.find(a=>a.id===id).nome+' · '+texto}));
+        } catch(e) { avisar(e.message); }
+    };
+    if (!window.agentesQuarto) addEventListener('message', async ev => {
+        if (ev.source !== parent || ev.origin !== location.origin || !salaAtualObj) return;
+        const {tipo,id,texto} = ev.data || {};
+        if (!['hotel-quarto-contexto','hotel-quarto-executar'].includes(tipo)) return;
+        const contexto = tipo === 'hotel-quarto-contexto';
+        const r = await pedir('/construir',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({sala:salaAtualObj.id,resposta:contexto ? undefined : texto})})
+            .then(r=>r.ok ? r.json() : null).catch(()=>null);
+        parent.postMessage({id,ok:!!r,tipo:contexto?'hotel-quarto-contexto-resposta':'hotel-quarto-resultado',
+            contexto:r?.contexto, fala:r?.fala, resultado:r?.retorno || (!r ? 'Falha ao acessar o quarto.' : '')},location.origin);
+    });
+    setInterval(atualizarEquipe,2000);
+}
+let ultimaBarra, primeiraVaga = 0, online = new Set();
+async function atualizarOnline(){
+    if (!integrado || !conta.contaAtual) return;
+    const dados = await pedir('/amizade').then(r=>r.ok ? r.json() : null).catch(()=>null);
+    if (dados?.amigos) online = new Set(dados.amigos.filter(a=>a.online).map(a=>a.nome));
+    atualizarEquipe();
+}
+window.amigoOnline = nome => online.has(nome) || motor.avatares.some(v=>v.nome === nome);
+setInterval(atualizarOnline,20000);
+addEventListener('resize',()=>{ if (integrado) atualizarEquipe(); });
+function atualizarEquipe(){
+    if (!salaAtualObj) return;
+    $('#atalhos-equipe').hidden = !!parent.guestSession;
+    const saldo = parent.saldoQuarto(salaAtualObj.id);
+    $('#livre').textContent = saldo == null ? 'Liberdade' : 'Parar · saldo '+saldo;
+    $('#livre').disabled = !ehDonoSala();
+    const amigos = (estado.amigos || []).filter(a=>window.amigoOnline(a.nome));
+    const pessoas = [...amigos, ...window.equipeHotel()];
+    const vagas = Math.max(0,Math.min(3,Math.floor((innerWidth-850)/112)));
+    primeiraVaga = Math.max(0,Math.min(primeiraVaga,pessoas.length-vagas));
+    const assinatura = JSON.stringify([pessoas,vagas,primeiraVaga]);
+    if (assinatura === ultimaBarra) return;
+    ultimaBarra = assinatura;
+    const barra = $('#vagas');
+    barra.replaceChildren();
+    if (!vagas) return;
+    const seta = (passo,disabled) => novo('button',{type:'button',disabled,
+        title:passo<0?'Amigos anteriores':'Próximos amigos',onclick:()=>{ primeiraVaga+=passo; atualizarEquipe(); }},passo<0?'◀':'▶');
+    barra.append(seta(-1,!primeiraVaga));
+    for (let i=0;i<vagas;i++){
+        const p = pessoas[primeiraVaga+i], nome = p?.nome || 'Procurar amigos';
+        const vaga = novo('button',{className:'vaga',type:'button',title:nome,onclick:()=>{
+            if (p?.funcao) return parent.abrirMensageiro(p.id);
+            abrirPainel('comunidade');
+            social.abrirComunidade(p ? 'mensagens' : 'amigos',p?.nome);
+        }},novo('span',{},nome));
+        if (p?.figura) figurino.carregar(p.figura).then(()=>vaga.prepend(cabeca(figurino,p.figura))).catch(()=>{});
+        barra.append(vaga);
+    }
+    barra.append(seta(1,primeiraVaga+vagas>=pessoas.length));
+}
 if (!await conta.restaurarSessao()) { social.abrirVistaHotel(); abrirPainel('conta'); }

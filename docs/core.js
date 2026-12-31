@@ -1597,7 +1597,7 @@
   function filaEnfileirar(fila, item){
     var f = (fila || []).slice();
     var it = { id:item.id || uid(), texto:String(item.texto || ''),
-      tipo:item.tipo || 'mensagem', direta:!!item.direta,
+      tipo:item.tipo || 'mensagem', direta:!!item.direta, promptPronto:item.promptPronto, hotel:item.hotel, sala:item.sala,
       forcado:!!item.forcado, criado:item.criado || Date.now() };
     if (it.forcado) f.unshift(it); else f.push(it);
     return { fila:f, item:it, posicao:f.indexOf(it) + 1 };

@@ -134,7 +134,13 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         if (r?.ok) { if (campo.value.startsWith(':')) campo.value = ''; return; }
         avisar((await r?.json().catch(() => null))?.erro || 'O pedido não chegou ao agente. Tente de novo.');
     }
-    campo.oninput = () => { campo.maxLength = AGENTE.test(campo.value) ? 1014 : 120; };
+    campo.oninput = () => {
+        campo.maxLength = AGENTE.test(campo.value) ? 1014 : 120;
+        const prefixo = campo.value.match(/^@([^@]*)$/)?.[1]?.toLowerCase();
+        const nomes = ['todos', ...window.equipeHotel().map(a => a.nome), ...[...destino.options].filter(o => o.value).map(o => o.text)];
+        $('#mencoes').replaceChildren(...(prefixo == null ? [] : [...new Set(nomes)]
+            .filter(n => n.toLowerCase().startsWith(prefixo)).map(n => new Option('', '@'+n+' '))));
+    };
 
     async function falar(tipo) {
         const texto = campo.value.trim();
@@ -164,6 +170,8 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ chave, modo: tipo, texto, para, x: eu.casa[0], y: eu.casa[1] }),
         }).catch(() => null);
+        if (resposta?.ok && origem === conexao && !privado && texto.startsWith('@') && window.equipeHotel().length)
+            parent.mencionarHotel(texto,getSalaAtual().id,eu.nome);
         if (resposta?.ok || origem !== conexao) return;
         if (!campo.value && (!privado || modo.value === tipo && destino.value === para)) campo.value = texto;
         avisar(resposta?.status === 403 ? 'Você está silenciado nesta sala.' : resposta?.status === 429 ? 'Muitas mensagens. Aguarde alguns segundos.' : resposta?.status === 409 ? 'O destinatário saiu da sala.' : 'Não foi possível enviar. Tente novamente.');
