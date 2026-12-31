@@ -218,5 +218,32 @@ async function dadoEMaquina() {
     assert.equal(app.erros, ''); await app.sair();
 }
 
-const [quantas] = await Promise.all([todasAsPecas(), comportamento(), arena(), dadoEMaquina()]);
-console.log(`WIRED do app: ${quantas} peças abertas, salvas ou usadas; arena jogada.`);
+// ---------- Jogos: a mesma janela do site, com placar, conquista e missão; o progresso volta ao servidor só no que mudou
+async function jogos() {
+    for (const f of ['jogos-ui.js', 'motor/jogos.js']) assert.equal(fs.readFileSync(path.join(import.meta.dirname, 'regras', f), 'utf8'), fs.readFileSync(path.join(import.meta.dirname, '../docs/hotel', f), 'utf8'), `${f} igual ao do site`);
+    const app = ligar(), textos = () => app.nos(app.paineis.jogos).map(x => x.x ?? '').join('|');
+    await app.entrar(quarto('partidas', [mobi('bb_gate_g', 4, 4, { idWired: 'portao' }), mobi('bb_patch1', 5, 4, { idWired: 'piso' }), mobi('fball_score_r', 9, 9, { idWired: 'placar' }), mobi('fball_ball', 8, 8, { idWired: 'bola' }), mobi('es_tile', 2, 2, { idWired: 'neve' }), mobi('es_box', 3, 2, { idWired: 'gelo' })]));
+    app.mandar('jogos'); await app.ate('abre a janela', () => textos().includes('Nenhuma partida'));
+    app.passo(4, 4); await app.disse('time Verde', 'avisar');
+    app.clicar('jogos', 'Banzai'); await app.disse('Banzai iniciado', 'avisar');
+    for (let i = 0; i < 3; i++) { app.passo(5, 4); app.passo(6, 4); }
+    await app.ate('piso travado do time verde', () => app.moveis.get('piso').estado === 6);
+    await app.ate('placar na janela', () => /Banzai · \d+s\|.*\|4\|/.test(textos()));
+    app.clicar('jogos', 'Encerrar'); await app.disse('Vencedor: Time Verde (4 pts)', 'avisar'); await app.disse('Campeão', 'avisar');
+    const salvo = (await app.ate('progresso salvo', () => app.veio('perfil', m => m.perfil.conquistasGanhas?.campeao === 1))).perfil;
+    assert(salvo.xp >= 120 && !('grupos' in salvo), 'só o que mudou');
+    app.clicar('jogos', 'Banzai'); await app.ate('piso limpo na outra partida', () => app.moveis.get('piso').estado === 0);
+    app.clicar('jogos', 'Freeze'); await app.disse('Freeze iniciado', 'avisar');
+    app.mandar('usar', { id: 'neve' }); await app.disse('1 bloco(s)', 'avisar');
+    app.clicar('jogos', 'Futebol'); app.mandar('gol', { id: 'bola', cor: 'r' }); await app.disse('trave vermelha (1)', 'avisar');
+    await app.ate('placar da sala e da partida', () => app.veio('usou', m => m.id === 'placar' && m.estado === 1) && /Futebol · \d+s\|.*\|1\|/.test(textos()));
+    app.clicar('jogos', 'Missões'); await app.ate('missão pronta', () => app.nos(app.paineis.jogos).some(x => x.x === 'Resgatar' && !x.disabled));
+    app.clicar('jogos', 'Eventos'); await app.ate('eventos', () => textos().includes('Eventos ativos'));
+    app.clicar('jogos', 'Promover evento aqui'); await app.disse('Título do evento: preencha', 'avisar');
+    app.mandar('avancar', { chave: 'inventada' }); app.mandar('avancar', { chave: 'fotografo' }); await app.disse('Fotógrafo', 'avisar');
+    app.mandar('jogos'); await app.ate('fecha a janela', () => app.paineis.jogos === null);
+    assert.equal(app.erros, ''); await app.sair();
+}
+
+const [quantas] = await Promise.all([todasAsPecas(), comportamento(), arena(), dadoEMaquina(), jogos()]);
+console.log(`WIRED do app: ${quantas} peças abertas, salvas ou usadas; arena e partidas jogadas.`);

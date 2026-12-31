@@ -680,6 +680,38 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         assert.equal((await falar('oi')).status, 403, 'trocar de nome não tira o silêncio');
         assert.equal((await moderar(zeca, 'dessilenciar', 'Outro')).status, 204);
         assert.equal((await falar('voltou')).status, 204);
+        // Convidados: entram sem senha, arrumam e falam com os agentes só enquanto o dono deixa.
+        {
+            const rute = await cadastrar('rute');
+            const convidar = (quem, mais) => chamar(moderacao, pedido({ acao: 'convidar', sala: 's-mod', alvo: 'rute', ...mais }, quem.token));
+            const entrar = () => chamar(salasAcesso, pedido({ acao: 'entrar', sala: 's-mod' }, rute.token));
+            const listada = async quem => (await chamar(salasRede, consulta('/salas', quem.token))).body.salas.some(s => s.id === 's-mod');
+            await salaDe(zeca, 's-mod', { acesso: 'invisivel', moveis: [{ id: 'mv-c', idMobi: 'mv-c', classe: 'throne', x: 2, y: 2, z: 0, dir: 0, estado: 0 }] });
+            assert.equal((await entrar()).status, 403);
+            assert.equal((await convidar(rute, { pode: ['entrar'] })).status, 403, 'ninguém se convida');
+            assert.equal((await convidar(zeca, { pode: ['tudo'] })).status, 400);
+            assert.equal((await convidar(zeca, { pode: ['entrar'] })).status, 204);
+            assert.equal((await entrar()).status, 200);
+            assert(await listada(rute) && !await listada(silvio), 'a sala invisível só aparece para quem foi convidado');
+            const r = await noChat(rute, 's-mod'), d = await noChat(zeca, 's-mod');
+            const mexer = (op, mais) => chamar(salasRede, pedido({ acao: 'movel', chave: r.chave, op, movelId: 'mv-c', ...mais }, rute.token));
+            assert.equal((await mexer('girar', { dir: 2 })).status, 403);
+            assert.equal((await convidar(zeca, { pode: ['entrar', 'arrumar', 'agentes'], dias: 1 })).status, 204);
+            assert(r.lista.some(e => e.moderacao?.pode?.includes('arrumar')), 'o convidado sabe na hora');
+            assert.equal((await mexer('girar', { dir: 2 })).status, 200);
+            assert.equal((await mexer('guardar', {})).status, 403, 'arrumar não é levar embora');
+            assert.equal((await chamar(chat, pedido({ chave: r.chave, modo: 'falar', texto: '@Ana oi' }))).status, 204);
+            assert.deepEqual(d.lista.findLast(e => e.texto === '@Ana oi').convidado, ['entrar', 'arrumar', 'agentes']);
+            assert.equal((await chamar(chat, pedido({ chave: r.chave, agente: 'Ana', texto: 'fingindo' }))).status, 403, 'só o dono fala pelos agentes');
+            assert.equal((await chamar(chat, pedido({ chave: d.chave, agente: 'Ana', texto: 'Oi, Rute' }))).status, 204);
+            assert(r.lista.some(e => e.agente && e.nome === 'Ana'));
+            const { convidadoPode, fechar } = abrirBanco(':memory:'), lista = expira => ({ convidados: { r: { pode: ['entrar'], expira } } });
+            assert(convidadoPode(lista(0), 'r', 'entrar') && !convidadoPode(lista(1), 'r', 'entrar') && !convidadoPode(lista(0), 'r', 'arrumar'), 'o prazo e a permissão valem');
+            fechar();
+            assert.equal((await chamar(moderacao, pedido({ acao: 'desconvidar', sala: 's-mod', alvo: 'rute' }, zeca.token))).status, 204);
+            assert.equal((await entrar()).status, 403, 'sem convite, a porta fecha');
+            await salaDe(zeca, 's-mod'); r.sair(); d.sair();
+        }
         assert.equal((await moderar(zeca, 'banir', 'Vera', 0)).status, 204);
         assert.equal((await chamar(salasAcesso, pedido({ acao: 'entrar', sala: 's-mod' }, vera.token))).status, 403, 'banido não entra');
         assert.equal((await noChat(vera, 's-mod')).status, 403, 'banido não ouve o chat');
@@ -776,6 +808,81 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         const visita = await noChat(vera, 'sala-app');
         assert.equal((await chamar(salasRede, pedido({ acao: 'movel', chave: visita.chave, op: 'recolher_tudo', inventario: true }, vera.token))).status, 403);
         visita.sair(); naWeb.sair(); soNoApp.sair();
+
+        // Mercado no app nativo: anunciar tira, cancelar devolve e comprar entrega; o site continua mexendo no dele
+        const inv = async quem => (await eco(quem, { acao: 'inventario' })).body.inventario;
+        const tronos = async quem => (await inv(quem)).throne?.n ?? 0;
+        await eco(leo, { acao: 'comprar', classe: 'throne', cat: 'chair', entregar: true });
+        const semTer = await eco(vera, { acao: 'anunciar', classe: 'throne', preco: 5, entregar: true });
+        assert.equal(semTer.status, 409);
+        assert.equal((await eco(vera, { acao: 'anunciar', classe: 'constructor', preco: 5, entregar: true })).status, 409);
+        const posta = await eco(leo, { acao: 'anunciar', classe: 'throne', preco: 5, entregar: true });
+        assert.deepEqual([posta.status, posta.body.inventario.throne], [201, undefined]);
+        assert.equal((await eco(leo, { acao: 'anunciar', classe: 'throne', preco: 5, entregar: true })).status, 409, 'o mesmo móvel não é anunciado duas vezes');
+        assert.equal((await eco(leo, { acao: 'cancelar_mercado', id: posta.body.oferta.id, entregar: true })).body.inventario.throne.n, 1);
+        assert.equal((await eco(leo, { acao: 'cancelar_mercado', id: posta.body.oferta.id, entregar: true })).status, 404);
+        const outra = (await eco(leo, { acao: 'anunciar', classe: 'throne', preco: 5, entregar: true })).body.oferta.id;
+        assert.equal((await eco(vera, { acao: 'comprar_mercado', id: outra, entregar: true })).body.inventario.throne.n, 1);
+        assert.equal((await eco(vera, { acao: 'comprar_mercado', id: outra, entregar: true })).status, 404);
+        assert.deepEqual([await tronos(leo), await tronos(vera)], [0, 1]);
+        const doSiteOferta = (await eco(vera, { acao: 'anunciar', classe: 'sofa_do_site', preco: 5 })).body;
+        assert.equal(doSiteOferta.inventario, undefined, 'sem "entregar" o servidor não toca no inventário');
+        assert.equal((await eco(leo, { acao: 'comprar_mercado', id: doSiteOferta.oferta.id })).body.inventario, undefined);
+        assert.equal(await tronos(vera), 1);
+
+        // Troca com o app nativo: o servidor move os dois lados uma vez só
+        {
+            const rede = (quem, corpo) => chamar(trocaRede, pedido({ chave: quem.chave, ...corpo }));
+            const app = await noChat(vera, 'sala-troca', '&app=1&troca=1'), app2 = await noChat(leo, 'sala-troca', '&app=1&troca=1');
+            await eco(leo, { acao: 'comprar', classe: 'rug_troca', cat: 'rug', entregar: true });
+            const abrir = async (de, para) => (await rede(de, { acao: 'iniciar', paraId: para.id })).body.id;
+            const id = await abrir(app, app2);
+            const t = (quem, acao, extra) => rede(quem, { acao, id, ...extra });
+            assert.equal((await t(app2, 'adicionar', { classe: 'throne' })).status, 409, 'não oferta o que não tem');
+            assert.equal((await t(app, 'adicionar', { classe: 'throne' })).status, 200);
+            assert.equal((await t(app, 'adicionar', { classe: 'throne' })).status, 409, 'só tem um');
+            assert.equal((await t(app2, 'adicionar', { classe: 'rug_troca' })).status, 200);
+            assert.equal((await t(app, 'creditos', { valor: 1e9 })).status, 409);
+            // O móvel sai do inventário antes da conclusão: nada muda para ninguém
+            const fora = (await eco(vera, { acao: 'anunciar', classe: 'throne', preco: 5, entregar: true })).body.oferta.id;
+            for (const acao of ['aceitar', 'confirmar']) await t(app, acao), await t(app2, acao);
+            assert.deepEqual([(await inv(leo)).rug_troca.n, await tronos(leo)], [1, 0]);
+            await eco(vera, { acao: 'cancelar_mercado', id: fora, entregar: true });
+            const creditos = async quem => (await eco(quem, { acao: 'sincronizar' })).body.carteira.creditos;
+            const [dela, dele] = [await creditos(vera), await creditos(leo)];
+            assert.equal((await t(app, 'creditos', { valor: 3 })).status, 200);
+            for (const acao of ['aceitar', 'confirmar']) await t(app, acao), await t(app2, acao);
+            assert.equal((await t(app, 'confirmar')).status, 404, 'a troca concluída acabou');
+            assert.deepEqual([await tronos(vera), await tronos(leo), (await inv(vera)).rug_troca.n, (await inv(leo)).rug_troca], [0, 1, 1, undefined]);
+
+            assert.deepEqual([await creditos(vera), await creditos(leo)], [dela - 3, dele + 3]);
+
+            // App com site: o servidor move os dois, e a aba que participa não é avisada duas vezes
+            const web = await noChat(zeca, 'sala-troca'), antigo = await noChat(silvio, 'sala-troca', '&app=1');
+            assert.equal((await rede(app2, { acao: 'iniciar', paraId: antigo.id })).status, 404, 'app sem troca fica de fora');
+            await eco(zeca, { acao: 'comprar', classe: 'mesa_troca', cat: 'table', entregar: true });
+            const misto = await abrir(app2, web), m = (quem, acao, extra) => rede(quem, { acao, id: misto, ...extra });
+            await m(app2, 'adicionar', { classe: 'throne' }); await m(web, 'adicionar', { classe: 'mesa_troca' });
+            const avisos = () => web.lista.filter(x => x.contaMudou).length, antesDaTroca = avisos();
+            for (const acao of ['aceitar', 'confirmar']) await m(app2, acao), await m(web, acao);
+            assert.equal(avisos(), antesDaTroca);
+            assert.deepEqual([await tronos(zeca) >= 1, (await inv(leo)).mesa_troca.n, (await inv(zeca)).mesa_troca], [true, 1, undefined]);
+
+            // Sair da sala desfaz a troca do app
+            const solta = await abrir(app, app2); app.sair();
+            assert.equal((await rede(app2, { acao: 'aceitar', id: solta })).status, 404);
+            app2.sair(); web.sair(); antigo.sair();
+        }
+
+        // Fotos do álbum do app: salvar só elas não apaga o resto da conta
+        {
+            const ver = async () => (await chamar(conta, consulta('/conta', leo.token))).body.estado, antes = await ver();
+            const fotos = [{ img: 'data:image/jpeg;base64,AA==', legenda: 'oi', filtro: 'pb', hora: 1 }];
+            assert.equal((await chamar(conta, pedido({ acao: 'salvar', estado: { fotos } }, leo.token))).status, 200);
+            const depois = await ver();
+            assert.deepEqual(depois.fotos, fotos);
+            assert.deepEqual([depois.inventario, depois.lema, depois.figura, depois.nome], [antes.inventario, antes.lema, antes.figura, antes.nome]);
+        }
 
         // Eventos
         const promover = quem => chamar(eventosSala, pedido({ acao: 'promover', salaId: 's-mod', salaNome: 'Festa', titulo: 'Show', dono: 'x' }, quem.token));
