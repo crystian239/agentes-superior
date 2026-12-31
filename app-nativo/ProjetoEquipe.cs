@@ -59,6 +59,7 @@ sealed class ProjetoEquipe(string pasta, string pedido, List<AgenteSala> equipe)
         var revisor = equipe.Where(a => a != Gerente).OrderByDescending(a => Regex.IsMatch(a.Cargo, "revis|teste|qa", RegexOptions.IgnoreCase)).First();
         string time = JsonSerializer.Serialize(equipe.Select(a => new { a.Apelido, a.Cargo }));
         string baseProjeto = Arquivos.Count == 0 ? "" : "\nVersão anterior para ajustar: " + JsonSerializer.Serialize(Arquivos);
+        var donos = new Dictionary<string, AgenteSala>(StringComparer.OrdinalIgnoreCase);
         // Um deslize de formato não derruba o projeto: quem errou recebe o motivo e tenta mais uma vez.
         async Task<JsonElement> Perguntar(AgenteSala a, string etapa, string instrucao, Action<JsonElement>? conferir = null)
         {
@@ -75,7 +76,9 @@ sealed class ProjetoEquipe(string pasta, string pedido, List<AgenteSala> equipe)
                     if (fala.Length == 0) throw new InvalidDataException($"@{a.Apelido} não explicou a etapa {etapa}: faltou o texto em \"fala\". Veio: {(bruta.Length > 300 ? bruta[..300] + "…" : bruta)}");
                     conferir?.Invoke(r);
                     Registrar(etapa, $"@{a.Apelido}: {fala}");
-                    falar(a, fala.Length > 300 ? fala[..300] + "…" : fala);
+                    if (etapa is "Implementação" or "Correção" && donos.Keys.Any(Navegador.Html))
+                        falar(a, "Enviei as alterações para teste no navegador.");
+                    else falar(a, fala.Length > 300 ? fala[..300] + "…" : fala);
                     return r;
                 }
                 catch (Exception e) when (tentativa == 1 && (e is JsonException or InvalidDataException))
@@ -93,7 +96,6 @@ sealed class ProjetoEquipe(string pasta, string pedido, List<AgenteSala> equipe)
             return $"@{a.Apelido}: {r.Texto("fala")}";
         }));
         string ambiente = "", teste = "";
-        var donos = new Dictionary<string, AgenteSala>(StringComparer.OrdinalIgnoreCase);
         var tarefas = new Dictionary<AgenteSala, string[]>();
         void ConferirPlano(JsonElement plano)
         {
@@ -117,7 +119,7 @@ sealed class ProjetoEquipe(string pasta, string pedido, List<AgenteSala> equipe)
             Retorne JSON com fala, ambiente ("node" ou "python"), contrato (string com detalhes de integração) e tarefas (array de objetos com agente, objetivo, arquivos).
             agente é o apelido sem @. Uma tarefa por participante designado, pelo menos dois. arquivos é uma lista de caminhos relativos usando letras ASCII, dígitos, _, -, ponto e /. Sem caminhos ocultos.
             Use Node 24 com test.mjs usando node:test e assert ou Python 3.13 com test_projeto.py usando unittest. Testes offline, sem instalação de dependências e sem gravação fora de /tmp. Para sites prefira HTML, CSS e JS, teste a lógica e a integração da página. Se não puder atender, retorne fala e bloqueio explicando o motivo.
-            """ + "\nProposta: " + abertura.Texto("fala") + "\n" + string.Join('\n', propostas) + baseProjeto, ConferirPlano);
+            """ + "\n" + Navegador.Instrucoes + "\nProposta: " + abertura.Texto("fala") + "\n" + string.Join('\n', propostas) + baseProjeto, ConferirPlano);
         if (plano.Texto("bloqueio") is { Length: > 0 } motivo) throw new InvalidDataException(motivo);
         foreach (var tarefa in plano.Lista("tarefas"))
         {
@@ -155,6 +157,13 @@ sealed class ProjetoEquipe(string pasta, string pedido, List<AgenteSala> equipe)
             }
             Registrar("Testando", $"versao-{rodada}, {ambiente}, {teste}");
             var (passou, log) = await TestesProjeto.ExecutarAsync(versao, ambiente, ct);
+            foreach (string pagina in Arquivos.Keys.Where(Navegador.Html))
+            {
+                Registrar("Testando no navegador", pagina);
+                var (ok, resultado) = await Navegador.TestarAsync(versao, pagina, ct);
+                passou &= ok;
+                log += "\n" + resultado;
+            }
             Registrar(passou ? "Testes passaram" : "Testes falharam", log);
             string dados = $"Plano: {contrato}\nArquivos: {JsonSerializer.Serialize(Arquivos)}\nTestes passaram: {passou}\n{log}";
             var revisao = await Perguntar(revisor, "Revisão", """

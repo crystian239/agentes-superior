@@ -10,5 +10,8 @@
     "app-teste": "node app-nativo/teste-wired.mjs && node app-nativo/gerar-dados.mjs app-nativo/obj/casos.json && dotnet app-nativo/bin/Release/net10.0-windows/win-x64/HotelAurora.dll --conferir app-nativo/obj/casos.json cache/dados/moveis.json",
     "baixar-tudo": "node servidor.mjs --baixar-tudo",
     "test": "node teste.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
   }
 }

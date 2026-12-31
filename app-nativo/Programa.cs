@@ -859,6 +859,16 @@ static class Programa
 
                 string promptQuarto = mem.MontarContextoPrompt(agA, "Ana", "faz uma sala", sessaoRetomada: true, quarto: "MAPA-DO-QUARTO");
                 Verdade("prompt.quarto", promptQuarto.Contains("MAPA-DO-QUARTO") && promptQuarto.EndsWith("faz uma sala"));
+                var leve = new AgenteSala { Id = agA.Id, Provedor = "codex", Raciocinio = "low" };
+                string curto = mem.MontarContextoPrompt(leve, "Ana", "me lembra o cofre", agora: diaHoje);
+                Verdade("prompt.baixo", curto.Contains("[Neste turno]") && curto.Contains("4291") && curto.Contains("café sem açúcar") && curto.EndsWith("me lembra o cofre"));
+                leve.Raciocinio = "";
+                Verdade("prompt.compacto_menor", curto.Length < mem.MontarContextoPrompt(leve, "Ana", "me lembra o cofre", agora: diaHoje).Length);
+                string pauta = mem.MontarContextoPrompt(leve, "Ana", "[Reunião] Kanban");
+                Verdade("prompt.reuniao_sem_execucao", pauta.Contains("Apenas discuta") && !pauta.Contains("[NAVEGADOR:"));
+                leve.Provedor = "ollama";
+                string local = mem.MontarContextoPrompt(leve, "Ana", "teste o site");
+                Verdade("prompt.local", local.Contains("[Neste turno]") && !local.Contains("busque na web") && !local.Contains("[NAVEGADOR:"));
 
                 // Construção: executa enquanto houver bloco e devolve só a última fala.
                 static JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
@@ -870,6 +880,12 @@ static class Programa
                         _ => Task.FromResult(Json(new { fala = "", retorno = $"RESULTADO{++blocos}" })), () => sessao).GetAwaiter().GetResult();
                     Igual($"construir.fim_{sessao}", "Pronto.", fim); Igual($"construir.blocos_{sessao}", 2, blocos);
                     Igual($"construir.conversa_{sessao}", !sessao, pedidos[2].Contains("INICIO") && pedidos[2].Contains("RESULTADO1") && pedidos[2].Contains("RESULTADO2"));
+                    pedidos.Clear();
+                    ExecutorAgente.ColaborarAsync("Mapa antigo",
+                        p => { pedidos.Add(p); return Task.FromResult(pedidos.Count == 1 ? "@carla coloque o banco" : "Conferido"); },
+                        fala => Task.FromResult<string?>(fala.Contains("@carla") ? "Carla terminou" : null),
+                        () => sessao, construir: _ => Task.FromResult(Json(new { contexto = "Banco em 7,5" }))).GetAwaiter().GetResult();
+                    Verdade($"colaborar.mapa_atual_{sessao}", pedidos.Count == 2 && pedidos[1].Contains("Banco em 7,5"));
                 }
                 Igual("construir.balao", "Vou lá.", ExecutorAgente.SemBloco("Vou lá.\n```json\n[QUARTO]\n[{}]\n[/QUARTO]\n```"));
                 // Prometeu e não mandou o bloco: é cobrado uma vez só. Pergunta e conversa comum não são.
@@ -899,6 +915,12 @@ static class Programa
                 Verdade("memoria.organizar_vazia", !mem.TrocarMemoria(agA.Id, antes, "[MEMORIA NOVA]\n[/MEMORIA NOVA]") && mem.LerArquivo(agA.Id, "MEMORY.md") == antes);
                 Verdade("memoria.organizar_troca", mem.TrocarMemoria(agA.Id, antes, novaMemoria) && mem.LinhasMemoria(agA.Id).Count == 1 && mem.LerArquivo(agA.Id, "MEMORY.anterior.md") == antes);
                 Igual("memoria.contador", 1, mem.SomarPedidos(agA.Id, 3) + mem.SomarPedidos(agA.Id, -5) - 2);
+
+                mem.AplicarMarcas(agA.Id, mem.LinhasMemoria(agA.Id), "[MEMORIA: Aprendizado sobre títulos do site: usar azul]");
+                mem.AplicarMarcas(agA.Id, mem.LinhasMemoria(agA.Id), "[MEMORIA: Aprendizado sobre títulos do site: usar verde]");
+                mem.AplicarMarcas(agA.Id, mem.LinhasMemoria(agA.Id), "[ESQUECER 2]\n[MEMORIA: Aprendizado sobre títulos do site: usar vermelho]", pedidoDeColega: true);
+                Verdade("memoria.aprendizado_atualizado", mem.LinhasMemoria(agA.Id).Count == 2 &&
+                    mem.MontarContextoPrompt(agA, "Ana", "faz outro título").Contains("2. Aprendizado sobre títulos do site: usar verde"));
 
                 mem.ExcluirAgente(agA.Id);
                 Verdade("memoria.excluido_nao_volta", mem.SomarPedidos(agA.Id, 1) == 0 && mem.ListarDaSala("sala-a").All(a => a.Id != agA.Id));

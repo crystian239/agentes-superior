@@ -46,6 +46,8 @@ Source: "..\agentes.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\banco.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\construir.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\muse.mjs"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\navegador.mjs"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\node_modules\playwright-core\*"; DestDir: "{app}\node_modules\playwright-core"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "regras\*"; DestDir: "{app}\app-nativo\regras"; Flags: ignoreversion recursesubdirs createallsubdirs

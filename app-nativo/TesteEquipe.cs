@@ -16,6 +16,27 @@ static class TesteEquipe
                 Console.WriteLine("ok: " + nome);
             }
             var mem = new MemoriaAgente(temp.FullName);
+            var site = temp.CreateSubdirectory("kanban");
+            string html = Path.Combine(site.FullName, "index.html");
+            File.WriteAllText(Path.Combine(site.FullName, "navegador.json"), """[["clicar","button"],["texto","button","Feito"],["recarregar"],["texto","button","Feito"]]""");
+            int turnos = 0;
+            string retorno = await Navegador.ConferirAsync(site.FullName, "Faça o botão funcionar", entrada =>
+            {
+                if (++turnos == 1)
+                {
+                    File.WriteAllText(html, "<button>Iniciar</button>");
+                    return Task.FromResult("Pronto");
+                }
+                if (turnos == 2)
+                {
+                    Exigir(entrada.Contains("FALHOU") && entrada.Contains("Captura:"), "a falha no Edge volta ao agente");
+                    File.WriteAllText(html, """<button onclick="localStorage.f='Feito';this.innerText='Feito'">Iniciar</button><script>if(localStorage.f)document.querySelector('button').innerText=localStorage.f</script>""");
+                    return Task.FromResult("[NAVEGADOR: index.html]");
+                }
+                Exigir(entrada.Contains("PASSOU") && entrada.Contains("OK recarregar"), "correção testada no Edge");
+                return Task.FromResult("Conferido");
+            }, () => true, null, CancellationToken.None);
+            Exigir(turnos == 3 && retorno == "Conferido", "só a resposta após reteste é entregue");
             Exigir(mem.CaminhoVinculo("u", "a") != mem.CaminhoVinculo("u", "b") &&
                 mem.CaminhoVinculo("u", "a") != mem.CaminhoVinculo("v", "a"), "vínculos separados por conta e quarto");
             Exigir(ProjetoEquipe.EhPedido("@todos projeto algo") && ProjetoEquipe.EhPedido("@todos construam um site") &&

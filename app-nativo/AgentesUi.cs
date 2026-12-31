@@ -899,8 +899,6 @@ public partial class Janela
                     : "";
                 respostas.Add(string.IsNullOrWhiteSpace(r) ? $"[{colega.Nome} não respondeu]" : $"[{colega.Nome} disse]\n{r}{(caminho.Count == 0 ? "" : $"\n[Como {colega.Nome} fez, só para leitura]\n{string.Join('\n', caminho)}")}{blocoQuadroAtualizado}");
             }
-            // O colega pode ter mexido no quarto: quem chamou precisa ver como ficou, e não a foto de antes.
-            if (await FotografarAsync(ag, ctsTurno.Token)) respostas.Add($"[Foto atualizada em {ArquivoFoto(ag)}. Se um colega mexeu no quarto, abra e confira.]");
             return string.Join("\n\n", respostas);
         }
 
