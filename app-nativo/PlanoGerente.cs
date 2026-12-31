@@ -126,13 +126,14 @@ static class PlanoGerente
         sb.AppendLine("[Plano antes de executar]");
         if (pareceGrande)
             sb.AppendLine("[Sinal de pedido grande] Este pedido parece amplo ou multi-etapa; avalie propor um plano em [PLANO]...[/PLANO] para o chefe revisar e aprovar antes de começar.");
-        sb.AppendLine("Quando perceber que o pedido é grande, envolve várias etapas, reforma ampla ou alto impacto, não execute nem delegue ainda: proponha primeiro um plano curto para o chefe revisar e aprovar.");
+        sb.AppendLine("Quando perceber que o pedido é grande, envolve várias etapas, reforma ampla ou alto impacto, não execute nem delegue ainda: proponha primeiro um plano completo e detalhado para o chefe revisar e aprovar.");
+        sb.AppendLine("Em cada etapa, explique claramente COMO implementar: arquivos ou módulos afetados, abordagem técnica, ordem de execução, dependências entre etapas e o que exatamente será entregue. Preencha também o critério de validação (como testar/conferir) e os riscos concretos.");
         sb.AppendLine(comEquipe
             ? "Ao propor um plano, não chame colegas com @, não use [QUARTO] e não altere arquivos neste turno."
             : "Ao propor um plano, não use [QUARTO] e não altere arquivos neste turno.");
         sb.AppendLine("Use exatamente este bloco JSON (ele será aberto em uma janela de revisão para o chefe aprovar, editar, pedir ajustes ou rejeitar):");
         sb.AppendLine("[PLANO]");
-        sb.AppendLine("{\"titulo\":\"Resumo curto\",\"resumo\":\"Objetivo geral\",\"etapas\":[{\"titulo\":\"Etapa 1\",\"descricao\":\"O que fazer\",\"responsavel\":\"apelido\",\"criterio\":\"Como validar\"}],\"riscos\":[\"Risco ou ponto de atenção\"]}");
+        sb.AppendLine("{\"titulo\":\"Resumo objetivo\",\"resumo\":\"Objetivo geral, arquitetura e estratégia de implementação\",\"etapas\":[{\"titulo\":\"Etapa 1\",\"descricao\":\"Como implementar: arquivos/módulos, lógica, mudanças e dependências\",\"responsavel\":\"apelido\",\"criterio\":\"Como testar e validar que ficou pronto\"}],\"riscos\":[\"Risco ou ponto de atenção concreto\"]}");
         sb.AppendLine("[/PLANO]");
         sb.AppendLine("Na fala visível fora do bloco, avise em uma frase curta que o plano está pronto para revisão. Para pedidos simples ou pequenos, responda e execute normalmente sem bloco [PLANO].");
         return sb.ToString().TrimEnd();

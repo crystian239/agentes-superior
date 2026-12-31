@@ -988,15 +988,15 @@ public partial class Janela
         Anotar(salaId, $"{nome} (trabalhando)", texto, passo: true);
     }
 
-    // Mostra apenas o pensamento atual, curto, sobre a cabeça (o histórico completo fica na conversa).
+    // Mostra o raciocínio atual sobre a cabeça, quebrado em balões quando longo (o histórico completo fica na conversa).
     static void LinhaDeRaciocinio(Boneco? quem, string texto)
     {
         if (quem is null) return;
         string limpo = Regex.Replace(texto, @"\s+", " ").Trim();
-        if (limpo.Length > 96)
+        if (limpo.Length > 420)
         {
-            int corte = limpo.LastIndexOf(' ', 92);
-            limpo = limpo[..(corte > 50 ? corte : 92)].TrimEnd(',', ';', ':', ' ') + "…";
+            int corte = limpo.LastIndexOf(' ', 415);
+            limpo = limpo[..(corte > 200 ? corte : 415)].TrimEnd(',', ';', ':', ' ') + "…";
         }
         quem.Recado = limpo;
     }

@@ -857,26 +857,7 @@ public partial class Janela : Window
             {
                 var corBorda = new SolidColorBrush(Color.FromRgb(0x2a, 0x3e, 0x48));
                 var corFundo = new SolidColorBrush(Color.FromRgb(0xf7, 0xfa, 0xfc));
-                var textoBloco = new TextBlock
-                {
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x1f, 0x2f, 0x37)),
-                    FontSize = 10.5,
-                    LineHeight = 14,
-                    TextWrapping = TextWrapping.Wrap,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxWidth = 220,
-                    MaxHeight = 44,
-                };
-                var bolha = new Border
-                {
-                    Background = corFundo,
-                    BorderBrush = corBorda,
-                    BorderThickness = new(1.5),
-                    CornerRadius = new(12),
-                    Padding = new(10, 4, 10, 4),
-                    Child = textoBloco,
-                    Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 5, ShadowDepth = 1, Opacity = 0.22 },
-                };
+                var painelBolhas = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
                 var bolinhaMaior = new System.Windows.Shapes.Ellipse
                 {
                     Width = 6,
@@ -900,17 +881,51 @@ public partial class Janela : Window
                 var conjunto = new StackPanel
                 {
                     IsHitTestVisible = false,
-                    Children = { bolha, bolinhaMaior, bolinhaMenor },
+                    Children = { painelBolhas, bolinhaMaior, bolinhaMenor },
                 };
                 estados[b] = e = conjunto;
                 Nomes.Children.Add(e);
             }
-            var tb = (TextBlock)((Border)((StackPanel)e).Children[0]).Child;
+            var painel = (StackPanel)((StackPanel)e).Children[0];
             bool curto = b.Recado is null;
-            tb.FontStyle = curto ? FontStyles.Italic : FontStyles.Normal;
-            tb.FontWeight = curto ? FontWeights.SemiBold : FontWeights.Normal;
             string texto = b.Recado ?? $"{b.Estado}{reticencias}";
-            if (tb.Text != texto) { tb.Text = texto; e.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); }
+            string chave = (curto ? "1|" : "0|") + texto;
+            if (painel.Tag as string != chave)
+            {
+                painel.Tag = chave;
+                painel.Children.Clear();
+                var corBorda = new SolidColorBrush(Color.FromRgb(0x2a, 0x3e, 0x48));
+                var corFundo = new SolidColorBrush(Color.FromRgb(0xf7, 0xfa, 0xfc));
+                var corTexto = new SolidColorBrush(Color.FromRgb(0x1f, 0x2f, 0x37));
+                var partes = curto ? [texto] : QuebrarEmBaloes(texto, 96);
+                foreach (var parte in partes)
+                {
+                    var tb = new TextBlock
+                    {
+                        Text = parte,
+                        Foreground = corTexto,
+                        FontSize = 10.5,
+                        LineHeight = 14,
+                        FontStyle = curto ? FontStyles.Italic : FontStyles.Normal,
+                        FontWeight = curto ? FontWeights.SemiBold : FontWeights.Normal,
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxWidth = 240,
+                    };
+                    painel.Children.Add(new Border
+                    {
+                        Background = corFundo,
+                        BorderBrush = corBorda,
+                        BorderThickness = new(1.5),
+                        CornerRadius = new(12),
+                        Padding = new(10, 4, 10, 4),
+                        Margin = new(0, 0, 0, 2),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Child = tb,
+                        Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 5, ShadowDepth = 1, Opacity = 0.22 },
+                    });
+                }
+                e.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            }
             double w = e.ActualWidth > 0 ? e.ActualWidth : e.DesiredSize.Width;
             double h = e.ActualHeight > 0 ? e.ActualHeight : e.DesiredSize.Height;
             var (x, y) = Cabeca(b);
@@ -918,6 +933,21 @@ public partial class Janela : Window
             Canvas.SetLeft(e, Math.Round(x - w / 2));
             Canvas.SetTop(e, Math.Round(topo));
         }
+    }
+
+    static List<string> QuebrarEmBaloes(string texto, int maxPorBalao)
+    {
+        var resultado = new List<string>();
+        string resto = texto.Trim();
+        while (resto.Length > maxPorBalao && resultado.Count < 4)
+        {
+            int corte = resto.LastIndexOf(' ', maxPorBalao);
+            if (corte < maxPorBalao / 2) corte = maxPorBalao;
+            resultado.Add(resto[..corte].Trim());
+            resto = resto[corte..].Trim();
+        }
+        if (resto.Length > 0) resultado.Add(resto);
+        return resultado;
     }
 
     // ---------- Miudezas
