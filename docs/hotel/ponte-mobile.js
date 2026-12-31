@@ -481,6 +481,13 @@
           })) delete c.presenca[k];
         });
         if (c.aoPresenca) c.aoPresenca();
+      } else if ((m.event === 'phx_close' || m.event === 'phx_error') &&
+          m.ref === c.pedido) {
+        // Derrubado do canal (limite do Supabase): volta sozinho.
+        setTimeout(function () {
+          if (wsPronto && canais[m.topic] === c && c.pedido === m.ref)
+            entrarCanal(m.topic);
+        }, 3000);
       } else if (m.event === 'broadcast' && c.aoEvento) {
         c.aoEvento(m.payload.event, m.payload.payload || {});
       }
@@ -497,7 +504,8 @@
         payload: {}, ref: String(++wsRef) }));
   }, 25000);
   function entrarCanal(topico) {
-    wsEnviar({ topic: topico, event: 'phx_join', ref: String(++wsRef),
+    canais[topico].pedido = String(++wsRef);
+    wsEnviar({ topic: topico, event: 'phx_join', ref: canais[topico].pedido,
       payload: { config: { broadcast: { self: false },
         presence: { key: meuId } } } });
     // Ao reconectar, quem ja estava na sala volta a aparecer.
@@ -531,6 +539,20 @@
     // Sem conexao, entrarCanal publica assim que ela voltar.
     if (wsPronto) wsEnviar({ topic: topico, event: 'presence', ref: String(++wsRef),
       payload: { type: 'presence', event: 'track', payload: dados } });
+  }
+
+  // O Supabase derruba quem publica a presenca mais de 5 vezes em 30s:
+  // ela so vai ao entrar. Dai em diante o boneco segue como "avatar".
+  function difundirAvatar(av) {
+    difundir(topicoSala, 'avatar', { deId: meuId,
+      avatar: Object.assign({ id: meuId, nome: meuNome() }, av) });
+  }
+  // Como a pessoa fica para quem chega depois: ja no destino, sem gesto.
+  function parado(av) {
+    var r = Object.assign({}, av), d = r.destino;
+    delete r.destino; delete r.gesto; delete r.id; delete r.nome;
+    if (Array.isArray(d)) { r.x = d[0]; r.y = d[1]; }
+    return r;
   }
 
   var salaAtual = null, topicoSala = null, fonteChat = null;
@@ -598,7 +620,18 @@
         de: d.deId, para: d.para ? meuNome() : undefined,
         x: d.x, y: d.y });
     } else if (evento === 'agentes-quarto') aplicarRemotoAgentes(d);
-    else if (evento === 'avatar') entregar({ avatar: d.avatar });
+    else if (evento === 'avatar') {
+      // A presenca so guarda a entrada: atualiza a copia daqui.
+      var c = canais[topicoSala], quem = c && c.presenca[d.deId];
+      if (quem && d.avatar) {
+        quem.avatar = Object.assign(quem.avatar || {}, parado(d.avatar));
+        if (d.avatar.nome && d.avatar.nome !== quem.nome) {
+          quem.nome = d.avatar.nome;
+          aoPresencaSala();
+        }
+      }
+      entregar({ avatar: d.avatar });
+    }
     else if (evento === 'salaEvento') entregar({ salaEvento: d.ev });
     else if (evento === 'interacao') entregar({ interacao: d });
     else if (evento === 'wiredSync') entregar({ wiredSync: d });
@@ -610,6 +643,9 @@
   }
   function aoPresencaSala() {
     var c = canais[topicoSala]; if (!c) return;
+    var chegou = Object.keys(c.presenca).some(function (id) {
+      return id !== meuId && !pessoasSala[id];
+    });
     pessoasSala = {};
     Object.keys(c.presenca).forEach(function (id) {
       var p = c.presenca[id];
@@ -617,6 +653,8 @@
         avatar: p.avatar || {} };
     });
     listaPessoas();
+    // Quem chegou leu so a minha entrada: conta onde estou agora.
+    if (chegou && c.marca) difundirAvatar(c.marca.avatar);
   }
 
   // EventSource do jogo vira entrada na sala online.
@@ -1571,11 +1609,10 @@
         if (Array.isArray(corpo.destino)) av.destino = corpo.destino;
         pessoasSala[meuId] = av;
         if (topicoSala) {
-          difundir(topicoSala, 'avatar',
-            { deId: meuId, avatar: Object.assign({ id: meuId,
-              nome: meuNome() }, av) });
-          marcarPresenca(topicoSala,
-            { nome: meuNome(), avatar: av, sala: salaAtual });
+          difundirAvatar(av);
+          // Guardada para publicar de novo so se a conexao cair.
+          canais[topicoSala].marca =
+            { nome: meuNome(), avatar: parado(av), sala: salaAtual };
         }
       }
       return respostaJson({ ok: true });
