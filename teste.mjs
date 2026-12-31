@@ -1336,8 +1336,7 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
     }
     ligarPonte({ ...env, PONTE_DIRETO: '0' }, rapida);
 
-    // Entrar: um vê o outro com nome e roupa. Quarto particular não vai para o site.
-    const particular = await noChat(ana, 'quarto-da-ana'); await calma(); assert.equal(abertas, 0); particular.sair();
+    // Entrar: um vê o outro com nome e roupa. Todos os quartos entram na ponte P2P.
     const a = await noChat(ana, 'pub-recepcao', '&figura=hd-180-2&x=1&y=1&app=1');
     await ate(() => naSala().join() === 'ana', 'ana aparece no site');
     const cris = await noSite('h-cris', 'Cris');
@@ -1421,10 +1420,20 @@ assert.notEqual(arquivoLocal('roupas/shirt_f_x.nitro', '/1/a').toLowerCase(), ar
         await mexer(d, { x: 1, y: 1, destino: [4, 4] }); await dizer(d, { texto: 'direto daqui' });
         await ate(() => direto.some(m => m.payload.texto === 'direto daqui') && direto.some(m => m.payload.avatar?.destino?.join() === '4,4'), 'o site recebe direto');
         const mandar = (event, payload) => canal.sendMessage(JSON.stringify({ event, payload }));
-        // Por aqui só entra andar e falar, sempre em nome de quem está ligado
+        // Sussurro, interação, DM e amizade via P2P (zero Supabase)
+        assert.equal((await dizer(d, { modo: 'sussurrar', texto: 'segredo p2p', para: doSite(d)[0].id })).status, 204);
+        assert.equal((await chamar(interacao, pedido({ chave: d.chave, tipo: 'acenar', para: doSite(d)[0].id }))).status, 204);
+        assert.equal((await chamar(mensagens, pedido({ para: 'Dani (site)', texto: 'dm p2p' }, ana.token))).status, 200);
+        assert.equal((await chamar(amizade, pedido({ acao: 'pedir', para: 'Dani (site)' }, ana.token))).status, 204);
+        await ate(() => direto.some(m => m.event === 'fala' && m.payload.modo === 'sussurrar' && m.payload.texto === 'segredo p2p')
+            && direto.some(m => m.event === 'interacao' && m.payload.tipo === 'acenar')
+            && direto.some(m => m.event === 'dm' && m.payload.texto === 'dm p2p')
+            && direto.some(m => m.event === 'amizade' && m.payload.acao === 'pedir'), 'sussurro, interação, DM e amizade via P2P');
+        // Por aqui só entra o que é permitido, sempre em nome de quem está ligado
         d.lista.length = 0; canal.sendMessage('{torto'); canal.sendMessage('null'); mandar('moderacao', { acao: 'banir' }); mandar('fala', { deId, modo: 'falar', texto: 'sou a ana?' }); mandar('avatar', { avatar: { destino: [5, 5] } });
-        await ate(() => d.lista.some(m => m.avatar), 'o hotel recebe direto');
-        assert.deepEqual(falas(d), ['Dani (site): sou a ana?']); assert.equal(d.lista.length, 2); assert.equal(noSupabase(), inicio, 'nada passou pelo Supabase');
+        mandar('dm', { para: 'ana', texto: 'oi ana dm' }); mandar('amizade', { acao: 'pedir', para: 'ana' });
+        await ate(() => d.lista.some(m => m.avatar) && d.lista.some(m => m.dm) && d.lista.some(m => m.amizade), 'o hotel recebe direto');
+        assert.deepEqual(falas(d), ['Dani (site): sou a ana?']); assert.equal(noSupabase(), inicio, 'nada passou pelo Supabase');
         // Quem exagera perde a ligação direta e não cai no fallback do Supabase
         for (let i = 0; i < 100 && canal.isOpen(); i++) mandar('avatar', { avatar: { x: 1, y: 1 } });
         await ate(() => !canal.isOpen(), 'exagero desliga'); await calma();

@@ -356,7 +356,16 @@ export const ligarPonte = (env, opcoes) => {
         ler() { try { return JSON.parse(fs.readFileSync(fora, 'utf8')); } catch { return []; } },
         gravar(x) { try { fs.mkdirSync(pasta, { recursive: true }); fs.writeFileSync(fora, JSON.stringify(x)); } catch (e) { console.warn(`Agentes dos outros: ${e.message}`); } },
     };
-    ponte = criarPonte(env, { conexoes, presentes, enviar, atualizarLista, falaValida, flood, agentesFora, agentesDaSala: sala => lerAgentes(pasta, sala) }, opcoes);
+    ponte = criarPonte(env, {
+        conexoes, presentes, enviar, atualizarLista, falaValida, flood, agentesFora,
+        agentesDaSala: sala => lerAgentes(pasta, sala),
+        estadoSala: sala => {
+            const reg = db?.obterSala?.(sala);
+            if (!reg?.dados) return null;
+            const { senha, ...semSenha } = reg.dados;
+            return semSenha;
+        },
+    }, opcoes);
 };
 const SO_CONVERSA = { erro: 'Essa pessoa está no site: por enquanto só dá para falar ou gritar na sala.' };
 const doSite = (...quem) => [...conexoes.values()].some(c => c.remoto && quem.some(q => q === c.id || normalizarNome(q) === normalizarNome(c.nome)));
@@ -421,9 +430,15 @@ export async function chat(req, res) {
     if (!['falar', 'gritar', 'sussurrar'].includes(modo) || !falaValida(texto)) return fim(400);
     const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
     if (modo === 'sussurrar' ? !alvo || alvo === c : para != null) return fim(409);
-    if (alvo?.remoto) return jsonResp(res, 400, SO_CONVERSA);   // 409 apareceria como "o destinatário saiu da sala"
-    if (flood(c, texto)) return fim(429);
     const pos = typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? { x, y } : {};
+    if (alvo?.remoto) {
+        if (modo === 'sussurrar' && ponte?.sussurrar(c, alvo.id, { texto: texto.trim(), ...pos })) {
+            enviar(c, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo.nome, ...pos });
+            return fim(204);
+        }
+        return jsonResp(res, 400, SO_CONVERSA);
+    }
+    if (flood(c, texto)) return fim(429);
     const pode = alvo ? [] : podeDoConvidado(c.sala, c.contaId);
     for (const a of alvo ? [c, alvo] : sala) enviar(a, { modo, texto: texto.trim(), de: c.id, nome: c.nome, para: alvo?.nome, ...pos, ...(pode.length && ehDono(c.sala, a.contaId) && { convidado: pode }) });
     if (!alvo) ponte?.falar(c, { modo, texto: texto.trim(), ...pos });
@@ -615,7 +630,14 @@ export async function interacao(req, res) {
     if (!['respeitar', 'passar_item', 'acenar', 'beijar'].includes(tipo)) return jsonResp(res, 400);
     const sala = presentes(c.sala), alvo = sala.find(a => a.id === para);
     if (!alvo || alvo === c) return jsonResp(res, 409);
-    if (alvo.remoto) return jsonResp(res, 409, SO_CONVERSA);
+    if (alvo.remoto) {
+        const dados = { tipo, ...(item != null && { item: Number(item) || 0 }) };
+        if (ponte?.interacao(c, alvo.id, dados)) {
+            for (const a of sala) enviar(a, { interacao: { tipo, deId: c.id, deNome: c.nome, paraId: alvo.id, paraNome: alvo.nome, ...(item != null && { item: Number(item) || 0 }) } });
+            return jsonResp(res, 204);
+        }
+        return jsonResp(res, 409, SO_CONVERSA);
+    }
     const payload = { interacao: { tipo, deId: c.id, deNome: c.nome, paraId: alvo.id, paraNome: alvo.nome, ...(item != null && { item: Number(item) || 0 }) } };
     for (const a of sala) enviar(a, payload);
     return jsonResp(res, 204);
@@ -702,7 +724,14 @@ export async function mensagens(req, res) {
     if (!corpo) return;
     const { para, texto } = corpo;
     if (!para || typeof texto !== 'string' || !texto.trim() || texto.length > 200) return jsonResp(res, 400);
-    if (doSite(para)) return jsonResp(res, 409, SO_CONVERSA);
+    if (doSite(para)) {
+        const limpo = texto.trim();
+        if (ponte?.dm(dela.nome, para, limpo)) {
+            const dm = { de: dela.nome, para, texto: limpo, hora: Date.now(), p2p: true };
+            return jsonResp(res, 200, { entregue: 1, dm });
+        }
+        return jsonResp(res, 409, SO_CONVERSA);
+    }
     const alvo = idPeloNome(para), destino = alvo && db.perfilDe(alvo);
     if (!destino) return jsonResp(res, 404, { erro: 'Não há ninguém com esse nome no hotel.' });
     const dm = { de: dela.nome, para: destino.nome, texto: texto.trim(), hora: Date.now() };
@@ -795,7 +824,11 @@ export async function amizade(req, res) {
     let { acao } = corpo;
     const { para } = corpo;
     if (!['pedir', 'aceitar', 'recusar', 'remover', 'lido'].includes(acao) || !para) return jsonResp(res, 400);
-    if (doSite(para)) return jsonResp(res, 409, SO_CONVERSA);
+    if (doSite(para)) {
+        if (['pedir', 'aceitar', 'recusar', 'remover'].includes(acao) && ponte?.amizade(dela.nome, para, acao))
+            return jsonResp(res, 204);
+        return jsonResp(res, 409, SO_CONVERSA);
+    }
     const alvo = idPeloNome(para), outro = alvo && db.perfilDe(alvo);
     if (!outro) return jsonResp(res, 404, { erro: 'Não há ninguém com esse nome no hotel.' });
     if (alvo === dela.id) return jsonResp(res, 400);

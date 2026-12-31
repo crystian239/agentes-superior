@@ -582,7 +582,7 @@
         var m; try { m = JSON.parse(e.data); } catch (x) { return; }
         if (diretos[marca] !== este || !m || !m.payload ||
             String(m.payload.deId).indexOf(marca) !== 0) return;
-        if (['avatar', 'fala', 'agentes', 'agentes-quarto'].indexOf(m.event) >= 0)
+        if (['avatar', 'fala', 'interacao', 'dm', 'amizade', 'sala-estado', 'sala-movel', 'agentes', 'agentes-quarto'].indexOf(m.event) >= 0)
           aoEventoSala(m.event, m.payload);
       };
     };
@@ -691,6 +691,16 @@
     }
     else if (evento === 'salaEvento') entregar({ salaEvento: d.ev });
     else if (evento === 'interacao') entregar({ interacao: d });
+    else if (evento === 'dm') entregar({ dm: d });
+    else if (evento === 'amizade') entregar({ amizade: d });
+    else if (evento === 'sala-estado' && d.sala) {
+      try {
+        salasRedeCache[d.sala.id] = d.sala;
+        localStorage.setItem('hotel-superior-salas-rede', JSON.stringify(salasRedeCache));
+      } catch (e) {}
+      entregar({ p2pSala: { evento: 'sala-estado', sala: d.sala } });
+    }
+    else if (evento === 'sala-movel') entregar({ p2pSala: { evento: 'sala-movel', movel: d.movel } });
     else if (evento === 'wiredSync') entregar({ wiredSync: d });
     else if (evento === 'troca') {
       if (d.a.id === meuId || d.b.id === meuId) {

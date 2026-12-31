@@ -4,10 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { SALAS_PUBLICAS } from './app-nativo/regras/publicas.js';
 import { MAX_LADO } from './app-nativo/regras/motor/planta.js';
 
-const PUBLICAS = new Set(SALAS_PUBLICAS.map(s => s.id));
+const SALA_VALIDA = /^[\w-]{1,64}$/;
 const CAMPOS = ['x', 'y', 'z', 'dir', 'base', 'gesto', 'figura', 'lema', 'danca', 'noChao', 'dormindo', 'handitem', 'efeitoId', 'destino'];
 const MAX_REMOTOS = 30;   // por sala, abaixo das 50 vagas: ninguém do site tranca a porta para as contas daqui
 const MAX_PASSOS = 20;    // atualizações do boneco por segundo, por pessoa
@@ -92,7 +91,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
         elo.ws.send(JSON.stringify({ topic, event, payload, ref: String(++ref) }));
         return String(ref);
     }
-    // Só transmite passos, falas e agentes pelos canais P2P WebRTC abertos (sem fallback pelo Supabase).
+    // Só transmite pelos canais P2P WebRTC abertos (sem fallback pelo Supabase).
     function difundir(elo, event, payload) {
         if (!elo.dentro) return;
         const { sala } = elo.c, presenca = ouvinte(sala)?.presenca;
@@ -100,6 +99,19 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
         if (!canais?.length) return;
         const texto = JSON.stringify({ event, payload });
         for (const c of canais) try { c.sendMessage(texto); } catch { /* canal fechou agora */ }
+    }
+    function mandarParaFantasma(f, event, payload) {
+        if (!f?.canal?.isOpen()) return false;
+        try { f.canal.sendMessage(JSON.stringify({ event, payload })); return true; } catch { return false; }
+    }
+    function acharFantasma(quem) {
+        const alvo = String(quem || '').toLowerCase();
+        for (const [sala, daSala] of fantasmas) {
+            for (const [id, f] of daSala) {
+                if (f.id === quem || id === quem || f.nome.toLowerCase() === alvo) return { sala, id, f };
+            }
+        }
+        return null;
     }
     const publico = a => Object.fromEntries(CAMPOS.filter(k => a[k] !== undefined).map(k => [k, a[k]]));
 
@@ -180,6 +192,8 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
                     const texto = JSON.stringify({ event: 'avatar', payload: { deId: atual.id, avatar: { id: atual.id, nome: atual.c.nome, ...publico({ ...atual.c.avatar, gesto: null, destino: atual.destino }) } } });
                     try { canal.sendMessage(texto); } catch { /* fechou agora */ }
                     contarAgentes(atual, false);
+                    const estado = hotel.estadoSala?.(sala);
+                    if (estado) mandarParaFantasma(f, 'sala-estado', { deId: atual.id, sala: estado });
                 }
             });
             canal.onClosed(() => { if (f.pc === pc) desligar(f); });
@@ -191,7 +205,8 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
                 if (recentes.push(agora) > MAX_DIRETO) return desligar(f);
                 try {
                     const { event, payload } = JSON.parse(texto);
-                    if (['avatar', 'fala', 'agentes', 'agentes-quarto'].includes(event)) ouvir(sala, event, { ...payload, deId: id });   // por aqui ninguém fala por outro
+                    if (['avatar', 'fala', 'interacao', 'dm', 'amizade', 'sala-estado', 'sala-movel', 'agentes', 'agentes-quarto'].includes(event))
+                        ouvir(sala, event, { ...payload, deId: id });   // por aqui ninguém fala por outro
                 } catch { /* mensagem torta */ }
             });
         } catch (e) { console.warn(`Ligação direta: ${e.message}`); desligar(f); }
@@ -314,9 +329,35 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
             todos({ avatar: { id: f.id, nome, ...novo } });
             if (nome !== f.nome) { f.nome = nome; hotel.atualizarLista(sala); }
         } else if (evento === 'fala') {
-            const { modo, texto, x, y } = d;
-            if (d.para != null || !['falar', 'gritar'].includes(modo) || !hotel.falaValida(texto) || hotel.flood(f, texto)) return;
+            const { modo, texto, x, y, para } = d;
+            if (!['falar', 'gritar', 'sussurrar'].includes(modo) || !hotel.falaValida(texto) || hotel.flood(f, texto)) return;
+            if (modo === 'sussurrar') {
+                const alvo = hotel.presentes(sala).find(p => !p.remoto && (p.id === para || p.nome.toLowerCase() === String(para || '').toLowerCase()));
+                if (alvo) hotel.enviar(alvo, { modo, texto: texto.trim(), de: f.id, nome: f.nome, para: alvo.nome, ...(casa([x, y]) && { x, y }) });
+                return;
+            }
+            if (para != null) return;
             todos({ modo, texto: texto.trim(), de: f.id, nome: f.nome, ...(casa([x, y]) && { x, y }) });
+        } else if (evento === 'interacao') {
+            const { tipo, paraId, item } = d;
+            if (!['respeitar', 'passar_item', 'acenar', 'beijar'].includes(tipo)) return;
+            const alvo = hotel.presentes(sala).find(p => !p.remoto && p.id === paraId);
+            if (!alvo) return;
+            todos({ interacao: { tipo, deId: f.id, deNome: f.nome, paraId: alvo.id, paraNome: alvo.nome, ...(item != null && { item: Number(item) || 0 }) } });
+        } else if (evento === 'dm') {
+            const texto = typeof d.texto === 'string' ? d.texto.trim().slice(0, 200) : '';
+            if (!texto || hotel.flood(f, texto)) return;
+            const alvo = hotel.presentes(sala).find(p => !p.remoto && (p.id === d.paraId || p.nome.toLowerCase() === String(d.para || '').toLowerCase()));
+            if (!alvo) return;
+            hotel.enviar(alvo, { dm: { de: f.nome, para: alvo.nome, texto, hora: Number(d.hora) || Date.now(), p2p: true } });
+        } else if (evento === 'amizade') {
+            if (!['pedir', 'aceitar', 'recusar', 'remover'].includes(d.acao)) return;
+            const alvo = hotel.presentes(sala).find(p => !p.remoto && (p.id === d.paraId || p.nome.toLowerCase() === String(d.para || '').toLowerCase()));
+            if (!alvo) return;
+            hotel.enviar(alvo, { amizade: { acao: d.acao, de: f.nome, para: alvo.nome, p2p: true } });
+        } else if (evento === 'sala-estado' || evento === 'sala-movel') {
+            if (d.sala && typeof d.sala === 'object') todos({ p2pSala: { evento, de: f.nome, sala: d.sala } });
+            else if (evento === 'sala-movel' && d.movel && typeof d.movel === 'object') todos({ p2pSala: { evento, de: f.nome, movel: d.movel } });
         }
     }
 
@@ -325,7 +366,7 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
     const mostrar = (elo, avatar) => difundir(elo, 'avatar', { deId: elo.id, avatar: { id: elo.id, nome: elo.c.nome, ...publico(avatar) } });
     return {
         entrar(c) {
-            if (!PUBLICAS.has(c.sala)) return;
+            if (!SALA_VALIDA.test(c.sala)) return;
             const elo = { c, id: marca + c.id, topico: `realtime:hotel-sala-${c.sala}`, quedas: 0 };
             elos.set(c, elo);
             conectar(elo);
@@ -359,6 +400,30 @@ export function criarPonte(env, hotel, { espera = 1000, batida = 25_000, stun = 
         falar(c, { modo, texto, x, y }) {
             const elo = elos.get(c);
             if (elo) difundir(elo, 'fala', { deId: elo.id, nome: c.nome, modo, texto, x, y });
+        },
+        sussurrar(c, alvoId, { texto, x, y }) {
+            const elo = elos.get(c), achado = acharFantasma(alvoId);
+            return !!(elo && achado && mandarParaFantasma(achado.f, 'fala', { deId: elo.id, nome: c.nome, modo: 'sussurrar', para: achado.id, texto, x, y }));
+        },
+        interacao(c, alvoId, dados) {
+            const elo = elos.get(c), achado = acharFantasma(alvoId);
+            return !!(elo && achado && mandarParaFantasma(achado.f, 'interacao', { deId: elo.id, deNome: c.nome, paraId: achado.id, paraNome: achado.f.nome, ...dados }));
+        },
+        dm(deNome, paraNome, texto) {
+            const achado = acharFantasma(paraNome);
+            if (!achado) return false;
+            const elo = ouvinte(achado.sala);
+            return !!(elo && mandarParaFantasma(achado.f, 'dm', { deId: elo.id, de: deNome, para: achado.f.nome, texto, hora: Date.now() }));
+        },
+        amizade(deNome, paraNome, acao) {
+            const achado = acharFantasma(paraNome);
+            if (!achado) return false;
+            const elo = ouvinte(achado.sala);
+            return !!(elo && mandarParaFantasma(achado.f, 'amizade', { deId: elo.id, de: deNome, para: achado.f.nome, acao }));
+        },
+        salaMovel(sala, movel) {
+            const elo = ouvinte(sala);
+            if (elo) difundir(elo, 'sala-movel', { deId: elo.id, movel });
         },
     };
 }
