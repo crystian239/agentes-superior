@@ -1628,7 +1628,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
      idx417.includes('hotel/icones/logo-aurora.png') &&
      idx417.includes('hotel/icones/barra/sair.png') &&
      !idx417.includes('logo-habbo-ia') && !idx417.includes('Habbo IA') &&
-     idx417.includes('app-v418.js') && app415.includes("versaoApp = '4.18'") &&
+     idx417.includes('app-v419.js') && app415.includes("versaoApp = '4.19'") &&
      fs417.existsSync(__dirname + '/../res/mipmap-xxxhdpi/ic_launcher.png') &&
      fs417.existsSync(__dirname + '/../icon-512.png') &&
      !fs417.existsSync(__dirname + '/../assets/logo-habbo-ia.jpg'),
@@ -1655,6 +1655,22 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
      publicas410.includes('Bilheteria do Cinema') &&
      hotelApp411.includes('Passar na catraca'),
      'v4.18 trailers oficiais na tela do Cinema Aurora; bilheteria intacta');
+
+  // v4.19: trailer tambem na tela cine_screen dentro do jogo,
+  // encaixado no retangulo interno 192x136 inclinado, espelho
+  // mudo sincronizado com o telao; minimizar nao para a sessao.
+  ok(trailers418.includes('tela-cinema-jogo') &&
+     trailers418.includes("m.classe.split('*')[0] === 'cine_screen'") &&
+     trailers418.includes('[-32, -170]') &&
+     trailers418.includes('[-160, -74]') &&
+     trailers418.includes('width:192px;height:136px') &&
+     trailers418.includes('sincronizarJogo') &&
+     trailers418.includes('playerJogo.mute()') &&
+     trailers418.includes('Minimizar o telão') &&
+     trailers418.includes('Abrir telão') &&
+     trailers418.includes('minimizar não para') &&
+     !trailers418.includes('fechadoPeloDono'),
+     'v4.19 trailer na tela do jogo sincronizado; minimizar mantem sessao');
 
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
