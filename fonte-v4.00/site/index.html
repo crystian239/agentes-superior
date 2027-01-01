@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hotel Aurora</title>
+<link rel="icon" href="hotel/icones/barra/sair.png">
+<script>
+/* O navegador guarda cada arquivo por minutos: sem a data da página no endereço, uma publicação misturava página nova com app.js antigo. */
+var versao = '?v=405';
+document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
+</script>
+</head>
+<body>
+<header class="site"><div>
+<img class="px" src="hotel/icones/barra/sair.png" alt="" width="56" height="56"><h1><img class="px" src="hotel/icones/logo-aurora.png" alt="Hotel Aurora" width="174" height="69"></h1>
+<span class="turma" aria-hidden="true"></span>
+<button class="btn-lime" id="entrarHotel" onclick="go('escritorio')">Entrar no hotel</button>
+</div></header>
+<nav class="menu" id="nav" aria-label="Principal"></nav>
+<main class="wrap" id="app"></main>
+<div id="modal"></div>
+<script>
+/* Atualizacao automatica: se a origem dos dados mudar ao trocar para a
+   copia atualizada, restaura contas/dados da copia guardada no aparelho
+   e mantem essa copia em dia. Nada sai do celular. */
+(function(){
+  var LS='agentes-superior-v1', LSB='agentes-superior-backup-v1';
+  function estado(txt){ try{ var d=JSON.parse(txt||'null'); return (d&&d.settings)?d:null; }catch(e){ return null; } }
+  function qtdAgentes(txt){ var d=estado(txt); return d&&Array.isArray(d.agents)?d.agents.length:0; }
+  var melhorCopia=0;
+  try{
+    if(window.Android && Android.lerCopiaDados){
+      var copia = Android.lerCopiaDados();
+      if(copia){
+        var dados = JSON.parse(copia);
+        melhorCopia = Math.max(qtdAgentes(dados[LS]), qtdAgentes(dados[LSB]));
+        if(localStorage.length===0){
+          Object.keys(dados).forEach(function(k){ localStorage.setItem(k, dados[k]); });
+        } else {
+          // Mesmo com dados parciais na origem nova, traz o que falta:
+          // chaves ausentes voltam e agentes da copia entram por uniao
+          // no app.js (que le a copia nativa). Aqui so garante a copia
+          // local rica para a uniao acontecer.
+          Object.keys(dados).forEach(function(k){
+            if(localStorage.getItem(k)===null) localStorage.setItem(k, dados[k]);
+          });
+          if(qtdAgentes(dados[LS]) > qtdAgentes(localStorage.getItem(LSB)))
+            localStorage.setItem(LSB, dados[LS]);
+        }
+      }
+    }
+    melhorCopia = Math.max(melhorCopia, qtdAgentes(localStorage.getItem(LS)),
+      qtdAgentes(localStorage.getItem(LSB)));
+    var ultimo='';
+    setInterval(function(){
+      try{
+        if(!window.Android || !Android.salvarCopiaDados) return;
+        var qtdAtual = qtdAgentes(localStorage.getItem(LS));
+        // Trava v3.70: estado com menos agentes que a melhor copia
+        // conhecida NUNCA sobrescreve a copia guardada no aparelho.
+        // Excecao v3.76: exclusao registrada (ex.: perfil "Oi"
+        // duplicado removido) precisa gravar na copia nativa, senao a
+        // copia antiga traz o duplicado de volta a cada abertura.
+        var estadoAtual = estado(localStorage.getItem(LS));
+        var exclusaoRegistrada = !!(estadoAtual &&
+          Array.isArray(estadoAtual.agentesRemovidos) &&
+          estadoAtual.agentesRemovidos.length);
+        if(qtdAtual < melhorCopia && !exclusaoRegistrada) return;
+        if(exclusaoRegistrada) melhorCopia = qtdAtual;
+        melhorCopia = Math.max(melhorCopia, qtdAtual);
+        var d={}; for(var j=0;j<localStorage.length;j++){var k=localStorage.key(j); d[k]=localStorage.getItem(k);}
+        var txt=JSON.stringify(d);
+        if(txt!==ultimo){ ultimo=txt; Android.salvarCopiaDados(txt); }
+      }catch(e){}
+    }, 4000);
+  }catch(e){}
+})();
+</script>
+<script>
+['config-v361.js', 'core-v410.js', 'convidados-sql-v361.js', 'ponte-web-v410.js', 'equipe-v410.js', 'gerente-v410.js', 'app-v410.js'].forEach(function(f){
+  document.write('<script src="' + f + '"><\/script>');
+});
+</script>
+<script>
+/* Se algum arquivo falhar ao carregar, avisa em vez de tela vazia.
+   Nao apaga nada: contas e dados continuam salvos no aparelho. */
+setTimeout(function(){
+  var app = document.getElementById('app');
+  if (app && !app.innerHTML.trim()) {
+    app.innerHTML = '<div style="padding:28px 18px;text-align:center">'
+      + '<h2>O aplicativo não conseguiu abrir</h2>'
+      + '<p>Seus dados continuam salvos. Não desinstale nem apague os dados.</p>'
+      + '<p>Feche e abra de novo. Se continuar, instale a versão corrigida por cima desta.</p>'
+      + '<button class="btn-lime" onclick="location.reload()">Tentar de novo</button></div>';
+  }
+}, 2500);
+</script>
+</body>
+</html>
