@@ -1363,10 +1363,23 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      ponte405.includes('classeMovelFalada') &&
      ponte405.includes('Pedido registrado como tarefa na Sala') &&
      ponte405.includes('window.equipeHotel = function') &&
-     chat405.includes("typeof parent.comandoEquipe === 'function'") &&
+     chat405.includes("funcaoPai('comandoEquipe')") &&
      app400.includes("ev.origin === 'https://hotel.local'") &&
      app400.includes("screen !== 'escritorio'"),
      'v4.05 Lobby/comando: presenca antiga nasce offline, @nome executa, hotel.local aceito');
+  // v4.06: botao Enviar do chat do Hotel (relato 01/01 02:24).
+  // No APK o pai e de outra origem e ler parent.comandoEquipe
+  // lancava SecurityError: a fala morria e o texto ficava no campo.
+  const index406 = fs3.readFileSync(
+    __dirname + '/../assets/hotel/index.html', 'utf8');
+  ok(chat405.includes('const funcaoPai') &&
+     chat405.includes('catch { return null; }') &&
+     !chat405.includes('parent.comandoEquipe(') &&
+     !chat405.includes('parent.mencionarHotel(') &&
+     chat405.includes("e.key === 'Enter' && !e.shiftKey") &&
+     index406.includes('id="enviar-fala"') &&
+     index406.includes('type="submit"'),
+     'v4.06 Enviar: guarda de origem, Enter envia, botao Enviar no formulario');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
