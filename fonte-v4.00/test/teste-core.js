@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.11'") &&
+  ok(app3.includes("versaoApp = '4.12'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1467,7 +1467,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
        status:'processando',
        visto_em:new Date(agora408 - 10 * 60000).toISOString() },
        agora408) === null &&
-     app400.includes("versaoApp = '4.11'") &&
+     app400.includes("versaoApp = '4.12'") &&
      app400.includes('hotelAguardandoGerente = true') &&
      app400.includes('respostaGerenteHotel(m, S.tasks)') &&
      app400.includes('presencaGerenteHotel(r, Date.now())') &&
@@ -1521,7 +1521,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      dedup409.agents.filter(a => a.name === 'Ana').length === 2 &&
      ponte409.includes('limparBonecosRepetidos') &&
      ponte409.includes('chaveNomeAg') &&
-     app400.includes("versaoApp = '4.11'"),
+     app400.includes("versaoApp = '4.12'"),
      'v4.09 repetidos: identidade canonica, um boneco por agente, ' +
      'funcao diferente nao mistura');
   // v4.10: Cinema Aurora, sala publica nova do Hotel (pedido do dono).
@@ -1551,8 +1551,19 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      hotelApp411.includes('Bilhete simulado') &&
      hotelApp411.includes('estado.bilheteCinema') &&
      hotelApp411.includes('estado.filmeCinema') &&
-     hotelApp411.includes("salaAtualObj?.id === 'pub-cinema'"),
+     hotelApp411.includes("salaAtualObj?.id === 'pub-bilheteria'"),
      'v4.11 bilheteria Cinema: balcao, fila, cartazes e bilhete simulado');
+  // v4.12 correcao do dono: bilheteria em comodo separado e grande,
+  // so bilheteria dentro, passagem livre para o Cinema, aprovados
+  // do Cinema intactos (so o teleporte entra no corredor).
+  ok(publicas410.includes("id: 'pub-bilheteria'") &&
+     publicas410.includes('Bilheteria do Cinema') &&
+     (publicas410.match(/cine_teleport1/g) || []).length === 2 &&
+     (publicas410.match(/par: 411/g) || []).length === 2 &&
+     hotelApp411.includes("salaAtualObj?.id === 'pub-bilheteria'") &&
+     hotelApp411.includes('destinoTeleporte') &&
+     hotelApp411.includes('Passagem livre para:'),
+     'v4.12 bilheteria separada: comodo proprio, passagem livre Cinema');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
