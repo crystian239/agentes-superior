@@ -1628,7 +1628,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
      idx417.includes('hotel/icones/logo-aurora.png') &&
      idx417.includes('hotel/icones/barra/sair.png') &&
      !idx417.includes('logo-habbo-ia') && !idx417.includes('Habbo IA') &&
-     idx417.includes('app-v419.js') && app415.includes("versaoApp = '4.19'") &&
+     idx417.includes('app-v421.js') && app415.includes("versaoApp = '4.21'") &&
      fs417.existsSync(__dirname + '/../res/mipmap-xxxhdpi/ic_launcher.png') &&
      fs417.existsSync(__dirname + '/../icon-512.png') &&
      !fs417.existsSync(__dirname + '/../assets/logo-habbo-ia.jpg'),
@@ -1672,6 +1672,37 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
      !trailers418.includes('fechadoPeloDono'),
      'v4.19 trailer na tela do jogo sincronizado; minimizar mantem sessao');
 
+  // v4.20: PC/site atualiza sozinho e personagem desenha.
+  const fs420=require('fs');
+  ok(idx417.includes('versao.json') && idx417.includes('atualizacao automatica do site/PC') &&
+     hotelIdx418.includes('publicas.js?v=421') && hotelIdx418.includes('importmap') &&
+     app415.includes("hotel/index.html') + '?v=421'") &&
+     fs420.existsSync(__dirname+'/../site/hotel/desenhos/roupas/hh_human_body@38955.nitro') &&
+     fs420.existsSync(__dirname+'/../site/hotel/desenhos/furni/cine_screen@56746.nitro') &&
+     fs420.existsSync(__dirname+'/../site/versao.json'),
+     'v4.20 site/PC sem cache velho; salas novas e personagem desenham');
+  // v4.21: Sala de Cinema Virtual legitima (videos Blender demo,
+  // mock configuravel CATALOG_API_URL), cards/busca, sessao tela
+  // cheia iframe, sair limpa about:blank, postMessage/trocar video,
+  // integrada Bilheteria/Cinema sem quebrar trailers. Sem DarkFlix.
+  const cv421 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/cinema-virtual.js', 'utf8');
+  ok(hotelIdx418.includes('cinema-virtual.js?v=421') &&
+     cv421.includes('CATALOG_API_URL') && cv421.includes('PLAYER_URL_PADRAO') &&
+     ['Big Buck Bunny','Sintel','Tears of Steel'].every(t => cv421.includes(t)) &&
+     cv421.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/') &&
+     cv421.includes('Buscar filme pelo título') && cv421.includes('⭐ ') &&
+     cv421.includes('allow="autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen"') &&
+     cv421.includes('referrerpolicy="no-referrer-when-downgrade"') &&
+     cv421.includes('allowfullscreen') &&
+     cv421.includes("iframe.src = 'about:blank'") &&
+     cv421.includes('Sair da Sessão') &&
+     cv421.includes("event.data.source !== 'cinema-virtual'") &&
+     cv421.includes("{ action: 'play', id: item.id, type:") &&
+     cv421.includes("nome === 'Bilheteria do Cinema'") &&
+     cv421.includes('pausarTrailers') && cv421.includes('minimizar não para') &&
+     !/darkflix/i.test(cv421) && !/darkflix/i.test(hotelIdx418),
+     'v4.21 Sala de Cinema Virtual Blender; cards/busca/sessao/postMessage; sem DarkFlix');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
