@@ -1619,10 +1619,43 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
      ponte415.includes('window.__hotelPapel = d.papel') &&
      ponte415.includes("'publica-dono'"),
      'v4.15 dono gira/move/guarda nas salas publicas; convidado sem permissao nao');
-  const idx416 = require('fs').readFileSync(__dirname + '/../assets/index.html', 'utf8');
-  ok(idx416.includes('logo-habbo-ia.jpg') && idx416.includes('favicon.png') &&
-     idx416.includes('app-v416.js') && app415.includes("versaoApp = '4.16'"),
-     'v4.16 logo HABBO IA no cabecalho, favicon e versao');
+  // v4.17 correcao do dono: logo HABBO IA e SO o icone do APK;
+  // cabecalho interno/site/favicon/titulo voltam ao anterior
+  // (Hotel Aurora + H do jogo), sem desfazer o icone nativo.
+  const idx417 = require('fs').readFileSync(__dirname + '/../assets/index.html', 'utf8');
+  const fs417 = require('fs');
+  ok(idx417.includes('<title>Hotel Aurora</title>') &&
+     idx417.includes('hotel/icones/logo-aurora.png') &&
+     idx417.includes('hotel/icones/barra/sair.png') &&
+     !idx417.includes('logo-habbo-ia') && !idx417.includes('Habbo IA') &&
+     idx417.includes('app-v418.js') && app415.includes("versaoApp = '4.18'") &&
+     fs417.existsSync(__dirname + '/../res/mipmap-xxxhdpi/ic_launcher.png') &&
+     fs417.existsSync(__dirname + '/../icon-512.png') &&
+     !fs417.existsSync(__dirname + '/../assets/logo-habbo-ia.jpg'),
+     'v4.17 logo HABBO IA so icone APK; cabecalho/site/favicon/titulo anteriores');
+  // v4.18: sistema antigo de trailers na tela do Cinema Aurora
+  // (pedido do dono): 19 trailers oficiais, categorias, botao
+  // grande tocar com som, um atras do outro, pausa ao sair e
+  // bilheteria/catracas intactas.
+  const trailers418 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/trailers-cinema.js', 'utf8');
+  const hotelIdx418 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/index.html', 'utf8');
+  const ids418 = [...trailers418.matchAll(/\{ id: '([A-Za-z0-9_-]{11})', titulo:/g)].map(m => m[1]);
+  ok(hotelIdx418.includes('trailers-cinema.js') &&
+     ids418.length === 19 && new Set(ids418).size === 19 &&
+     trailers418.includes('Tocar trailer com som') &&
+     trailers418.includes('youtube.com/iframe_api') &&
+     trailers418.includes('youtube-nocookie.com/embed/') &&
+     trailers418.includes("nome === 'Cinema Aurora'") &&
+     trailers418.includes('um atrás do outro') &&
+     trailers418.includes('som não vaza') &&
+     ['Marvel','DC','Avatar','Terror','Aventura','Era do Gelo','Misturado']
+       .every(n => trailers418.includes("nome: '" + n + "'")) &&
+     publicas410.includes('Bilheteria do Cinema') &&
+     hotelApp411.includes('Passar na catraca'),
+     'v4.18 trailers oficiais na tela do Cinema Aurora; bilheteria intacta');
+
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
