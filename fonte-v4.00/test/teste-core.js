@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.07'") &&
+  ok(app3.includes("versaoApp = '4.08'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1427,6 +1427,52 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
      app407.includes('enfileirarParaAgente(a, { texto:textoPedido') &&
      app407.includes('hotel-comando-equipe'),
      'v4.07 duplicados viram um so, historico preservado, chat responde no balao');
+  // v4.08: Gerente responde no Hotel via Sala, sem chave (print
+  // 01/01 03:02: "falta a chave do provedor"). Pedido aguarda, a
+  // presenca real vira balao e a resposta dele na Sala volta ao
+  // boneco; outro agente sem chave nao entra nesse caminho.
+  const agora408 = Date.now();
+  const tarefas408 = [
+    { id:'t408', hotelPedidoId:'ped408', hotelAguardandoGerente:true,
+      created:agora408 - 120000 },
+    { id:'t408b', hotelPedidoId:'ped408b', hotelAguardandoGerente:true,
+      created:agora408 - 60000 }];
+  const volta408 = C.respostaGerenteHotel(
+    { from:'agent', agentId:'muse-principal',
+      agentName:'Muse Principal', role:'Gerente',
+      text:'Oi! Estou aqui no hotel. [hotel-agente:ped408b]',
+      time:agora408 }, tarefas408);
+  const volta408semMarca = C.respostaGerenteHotel(
+    { from:'agent', agentId:'muse-principal',
+      agentName:'Muse Principal', text:'Recebido, ja vou ver.',
+      time:agora408 }, tarefas408);
+  ok(C.ehGerenteSala({ id:'muse-principal' }) &&
+     C.ehGerenteSala({ name:'Muse Principal', role:'Gerente' }) &&
+     !C.ehGerenteSala({ id:'programador', name:'Programador',
+       role:'Programador' }) &&
+     volta408.tarefa.id === 't408b' &&
+     volta408.texto === 'Oi! Estou aqui no hotel.' &&
+     volta408semMarca.tarefa.id === 't408' &&
+     C.respostaGerenteHotel({ from:'agent', agentId:'programador',
+       agentName:'Programador', role:'Programador', text:'oi',
+       time:agora408 }, tarefas408) === null &&
+     C.respostaGerenteHotel({ from:'system',
+       text:'Hotel Aurora · pedido [hotel-agente:ped408]',
+       time:agora408 }, tarefas408) === null &&
+     C.presencaGerenteHotel({ agente_id:'muse-principal',
+       status:'processando', atividade:'processando',
+       visto_em:new Date(agora408).toISOString() }, agora408)
+       .includes('processando') &&
+     C.presencaGerenteHotel({ agente_id:'muse-principal',
+       status:'processando',
+       visto_em:new Date(agora408 - 10 * 60000).toISOString() },
+       agora408) === null &&
+     app400.includes("versaoApp = '4.08'") &&
+     app400.includes('hotelAguardandoGerente = true') &&
+     app400.includes('respostaGerenteHotel(m, S.tasks)') &&
+     app400.includes('presencaGerenteHotel(r, Date.now())') &&
+     app400.includes('respondo aqui no hotel assim que minha verificação ler'),
+     'v4.08 Gerente responde no Hotel via Sala sem chave, presenca real no balao');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
