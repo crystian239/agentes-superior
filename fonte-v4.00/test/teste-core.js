@@ -1628,7 +1628,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      idx417.includes('hotel/icones/logo-aurora.png') &&
      idx417.includes('hotel/icones/barra/sair.png') &&
      !idx417.includes('logo-habbo-ia') && !idx417.includes('Habbo IA') &&
-     idx417.includes('app-v424.js') && app415.includes("versaoApp = '4.24'") &&
+     idx417.includes('app-v425.js') && app415.includes("versaoApp = '4.25'") &&
      fs417.existsSync(__dirname + '/../res/mipmap-xxxhdpi/ic_launcher.png') &&
      fs417.existsSync(__dirname + '/../icon-512.png') &&
      !fs417.existsSync(__dirname + '/../assets/logo-habbo-ia.jpg'),
@@ -1675,8 +1675,8 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
   // v4.20: PC/site atualiza sozinho e personagem desenha.
   const fs420=require('fs');
   ok(idx417.includes('versao.json') && idx417.includes('atualizacao automatica do site/PC') &&
-     hotelIdx418.includes('publicas.js?v=424') && hotelIdx418.includes('importmap') &&
-     app415.includes("hotel/index.html') + '?v=424'") &&
+     hotelIdx418.includes('publicas.js?v=425') && hotelIdx418.includes('importmap') &&
+     app415.includes("hotel/index.html') + '?v=425'") &&
      fs420.existsSync(__dirname+'/../site/hotel/desenhos/roupas/hh_human_body@38955.nitro') &&
      fs420.existsSync(__dirname+'/../site/hotel/desenhos/furni/cine_screen@56746.nitro') &&
      fs420.existsSync(__dirname+'/../site/versao.json'),
@@ -1687,7 +1687,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
   // integrada Bilheteria/Cinema sem quebrar trailers. Sem DarkFlix.
   const cv421 = require('fs').readFileSync(
     __dirname + '/../assets/hotel/cinema-virtual.js', 'utf8');
-  ok(hotelIdx418.includes('cinema-virtual.js?v=424') &&
+  ok(hotelIdx418.includes('cinema-virtual.js?v=425') &&
      cv421.includes('CATALOG_API_URL') && cv421.includes('PLAYER_URL_PADRAO') &&
      ['Big Buck Bunny','Sintel','Tears of Steel'].every(t => cv421.includes(t)) &&
      cv421.includes('archive.org/download/') && !cv421.includes('gtv-videos-bucket') &&
@@ -1717,6 +1717,9 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      cv421.includes('archive.org/download/Tears-of-Steel/tears_of_steel_720p.mp4') &&
      cv421.includes('camadaTrailers(false)') && cv421.includes('principalPausado'),
      'v4.24 Cinema Virtual reacende tela jogo Bilheteria->Cinema; URLs demo vivas');
+  ok(cv421.includes('Assistir â€” Sala de Cinema Virtual') &&
+     cv421.includes('cinema-virtual-telao') && cv421.includes('botaoNoTelao'),
+     'v4.25 botao Assistir visivel flutuante e dentro do telao site/app');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
