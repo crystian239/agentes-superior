@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.00'") &&
+  ok(app3.includes("versaoApp = '4.05'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1296,7 +1296,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
         visto_em:new Date(agora403 - 31 * 60000).toISOString() }
     }, agora403);
   ok(hotel403.map(a => a.nome).join(',') ===
-       'Programador,Gerente,Testador' &&
+       'Programador,Gerente,Testador,Velho' &&
      C.agentesParaHotel(C.seedAgents(), [], {}, agora403).length === 0 &&
      app400.includes('presencaParaHotel()') &&
      ponte399.includes('hotel-agentes-chamados-v403') &&
@@ -1336,6 +1336,37 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      hotel404.map(a => a.nome).join(',') ===
        'Gerente,Programador,Testador',
      'v4.04 Gerente=Muse Principal: um cadastro, historico preservado, todos no Lobby');
+  // v4.05: presenca registrada ha mais de 30 min continua boneco
+  // (online=false), pedido falado executa e pai aceita hotel.local.
+  const hotel405 = C.agentesParaHotel([
+    { id:'programador', name:'Programador', role:'Programador',
+      status:'ativo', example:false, cadastrado:true }], [], {
+      'muse-principal': { autor_nome:'Gerente', funcao:'Gerente',
+        status:'ativo',
+        visto_em:new Date(agora403 - 2 * 3600e3).toISOString() },
+      testador: { autor_nome:'Testador', funcao:'Testador',
+        status:'ativo',
+        visto_em:new Date(agora403 - 2 * 3600e3).toISOString() },
+      visual: { autor_nome:'Visual', funcao:'Visual',
+        status:'offline',
+        visto_em:new Date(agora403).toISOString() }
+    }, agora403);
+  const ponte405 = fs3.readFileSync(
+    __dirname + '/../assets/hotel/ponte-mobile.js', 'utf8');
+  const chat405 = fs3.readFileSync(
+    __dirname + '/../assets/hotel/chat.js', 'utf8');
+  ok(hotel405.map(a => a.nome).join(',') ===
+       'Programador,Gerente,Testador' &&
+     hotel405[0].online === true &&
+     hotel405[1].online === false && hotel405[2].online === false &&
+     ponte405.includes('function executarPedidoNatural') &&
+     ponte405.includes('classeMovelFalada') &&
+     ponte405.includes('Pedido registrado como tarefa na Sala') &&
+     ponte405.includes('window.equipeHotel = function') &&
+     chat405.includes("typeof parent.comandoEquipe === 'function'") &&
+     app400.includes("ev.origin === 'https://hotel.local'") &&
+     app400.includes("screen !== 'escritorio'"),
+     'v4.05 Lobby/comando: presenca antiga nasce offline, @nome executa, hotel.local aceito');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
