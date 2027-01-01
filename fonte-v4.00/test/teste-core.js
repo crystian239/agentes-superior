@@ -188,7 +188,7 @@ ok(conta.includes('note.setMaxLines(3)') && conta.includes('View.GONE'),
 ok(conta.includes('LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f'),
    'pagina da conta ocupa todo o espaco restante abaixo da barra');
 ok(slots.includes('adjustResize') && slots.includes('versionCode="115"') && slots.includes('versionName="3.93"'),
-   'teclado nao esconde o campo (adjustResize) e versao nativa 3.93/115 no manifesto');
+   'teclado nao esconde o campo (adjustResize) e versao nativa 4.16/138 no manifesto');
 
 
 // ---- v1.5: sala segura no aplicativo e no SQL ----
@@ -1619,6 +1619,10 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      ponte415.includes('window.__hotelPapel = d.papel') &&
      ponte415.includes("'publica-dono'"),
      'v4.15 dono gira/move/guarda nas salas publicas; convidado sem permissao nao');
+  const idx416 = require('fs').readFileSync(__dirname + '/../assets/index.html', 'utf8');
+  ok(idx416.includes('logo-habbo-ia.jpg') && idx416.includes('favicon.png') &&
+     idx416.includes('app-v416.js') && app415.includes("versaoApp = '4.16'"),
+     'v4.16 logo HABBO IA no cabecalho, favicon e versao');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
