@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.10'") &&
+  ok(app3.includes("versaoApp = '4.11'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1467,7 +1467,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
        status:'processando',
        visto_em:new Date(agora408 - 10 * 60000).toISOString() },
        agora408) === null &&
-     app400.includes("versaoApp = '4.10'") &&
+     app400.includes("versaoApp = '4.11'") &&
      app400.includes('hotelAguardandoGerente = true') &&
      app400.includes('respostaGerenteHotel(m, S.tasks)') &&
      app400.includes('presencaGerenteHotel(r, Date.now())') &&
@@ -1521,7 +1521,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      dedup409.agents.filter(a => a.name === 'Ana').length === 2 &&
      ponte409.includes('limparBonecosRepetidos') &&
      ponte409.includes('chaveNomeAg') &&
-     app400.includes("versaoApp = '4.10'"),
+     app400.includes("versaoApp = '4.11'"),
      'v4.09 repetidos: identidade canonica, um boneco por agente, ' +
      'funcao diferente nao mistura');
   // v4.10: Cinema Aurora, sala publica nova do Hotel (pedido do dono).
@@ -1535,6 +1535,24 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      publicas410.includes('cine_projector') &&
      publicas410.includes('cine_popcorn'),
      'v4.10 Cinema Aurora: tela grande, cortina, fileiras, corredor, projetor e pipoca');
+  // v4.11: bilheteria na entrada da sala de exibicao, sem mover o
+  // aprovado: segunda cabine, balcao com vidro, fila de cordas,
+  // cartazes oficiais na parede e bilhete simulado sem cobranca.
+  const hotelApp411 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/app.js', 'utf8');
+  ok((publicas410.match(/cine_ticket_booth/g) || []).length >= 2 &&
+     publicas410.includes('exe_bardesk') &&
+     (publicas410.match(/rope_divider/g) || []).length >= 5 &&
+     publicas410.includes('cine_pstr_1') &&
+     publicas410.includes('cine_pstr_16') &&
+     publicas410.includes('cine_light1') &&
+     publicas410.includes("lado: 'e'") &&
+     hotelApp411.includes('Pegar bilhete') &&
+     hotelApp411.includes('Bilhete simulado') &&
+     hotelApp411.includes('estado.bilheteCinema') &&
+     hotelApp411.includes('estado.filmeCinema') &&
+     hotelApp411.includes("salaAtualObj?.id === 'pub-cinema'"),
+     'v4.11 bilheteria Cinema: balcao, fila, cartazes e bilhete simulado');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
