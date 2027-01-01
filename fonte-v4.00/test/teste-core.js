@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.13'") &&
+  ok(app3.includes("versaoApp = '4.14'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1467,7 +1467,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
        status:'processando',
        visto_em:new Date(agora408 - 10 * 60000).toISOString() },
        agora408) === null &&
-     app400.includes("versaoApp = '4.13'") &&
+     app400.includes("versaoApp = '4.14'") &&
      app400.includes('hotelAguardandoGerente = true') &&
      app400.includes('respostaGerenteHotel(m, S.tasks)') &&
      app400.includes('presencaGerenteHotel(r, Date.now())') &&
@@ -1521,7 +1521,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      dedup409.agents.filter(a => a.name === 'Ana').length === 2 &&
      ponte409.includes('limparBonecosRepetidos') &&
      ponte409.includes('chaveNomeAg') &&
-     app400.includes("versaoApp = '4.13'"),
+     app400.includes("versaoApp = '4.14'"),
      'v4.09 repetidos: identidade canonica, um boneco por agente, ' +
      'funcao diferente nao mistura');
   // v4.10: Cinema Aurora, sala publica nova do Hotel (pedido do dono).
@@ -1591,6 +1591,14 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      hotelApp411.includes('Bilhete conferido') &&
      hotelApp411.includes('conferidoEm'),
      'v4.13 bilheteria ampliada: VIP, NPCs e catraca conferindo bilhete');
+  const sala414 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/motor/sala.js', 'utf8');
+  ok(sala414.includes('bilheteria_grande') &&
+     publicas410.includes("planta: 'bilheteria_grande'") &&
+     publicas410.includes('25x20 casas') &&
+     (publicas410.match(/cine_ticket_booth/g) || []).length >= 7 &&
+     (publicas410.match(/exe_bardesk/g) || []).length >= 2,
+     'v4.14 bilheteria bem maior: planta 25x20, fila larga e VIP espacosa');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
