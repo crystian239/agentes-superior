@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial ‚Äî s√
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.12'") &&
+  ok(app3.includes("versaoApp = '4.13'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1467,7 +1467,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial ‚Äî s√
        status:'processando',
        visto_em:new Date(agora408 - 10 * 60000).toISOString() },
        agora408) === null &&
-     app400.includes("versaoApp = '4.12'") &&
+     app400.includes("versaoApp = '4.13'") &&
      app400.includes('hotelAguardandoGerente = true') &&
      app400.includes('respostaGerenteHotel(m, S.tasks)') &&
      app400.includes('presencaGerenteHotel(r, Date.now())') &&
@@ -1521,7 +1521,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial ‚Äî s√
      dedup409.agents.filter(a => a.name === 'Ana').length === 2 &&
      ponte409.includes('limparBonecosRepetidos') &&
      ponte409.includes('chaveNomeAg') &&
-     app400.includes("versaoApp = '4.12'"),
+     app400.includes("versaoApp = '4.13'"),
      'v4.09 repetidos: identidade canonica, um boneco por agente, ' +
      'funcao diferente nao mistura');
   // v4.10: Cinema Aurora, sala publica nova do Hotel (pedido do dono).
@@ -1564,6 +1564,33 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial ‚Äî s√
      hotelApp411.includes('destinoTeleporte') &&
      hotelApp411.includes('Passagem livre para:'),
      'v4.12 bilheteria separada: comodo proprio, passagem livre Cinema');
+  // v4.13: bilheteria ampliada (pedido do dono): mais detalhes,
+  // parte VIP maior e detalhada, NPCs atendentes vendendo o
+  // bilhete simulado sem cobranca, passagem Cinema e aprovados
+  // do Cinema intactos.
+  const comp413 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/companheiros-ui.js', 'utf8');
+  ok(publicas410.includes("funcao: 'bilheteria'") &&
+     publicas410.includes("nome: 'Marina'") &&
+     publicas410.includes("nome: 'Rafael'") &&
+     publicas410.includes("nome: 'L√∫cia'") &&
+     publicas410.includes('diamond_throne') &&
+     publicas410.includes('exe_sofa') &&
+     publicas410.includes('vip_gate') &&
+     publicas410.includes('boutique_vipsign') &&
+     (publicas410.match(/cine_pstr_/g) || []).length >= 9 &&
+     hotelApp411.includes("a.funcao === 'bilheteria'") &&
+     hotelApp411.includes('atendendoAte') &&
+     comp413.includes("sala.id === 'pub-bilheteria'") &&
+     comp413.includes('npc-') &&
+     publicas410.includes("nome: 'Marcos'") &&
+     publicas410.includes("funcao: 'catraca'") &&
+     (publicas410.match(/vip_gate/g) || []).length >= 3 &&
+     hotelApp411.includes('Passar na catraca') &&
+     hotelApp411.includes('Sem bilhete n√£o passa na catraca') &&
+     hotelApp411.includes('Bilhete conferido') &&
+     hotelApp411.includes('conferidoEm'),
+     'v4.13 bilheteria ampliada: VIP, NPCs e catraca conferindo bilhete');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
