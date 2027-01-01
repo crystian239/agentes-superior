@@ -7,7 +7,7 @@
 <link rel="icon" href="hotel/icones/barra/sair.png">
 <script>
 /* O navegador guarda cada arquivo por minutos: sem a data da página no endereço, uma publicação misturava página nova com app.js antigo. */
-var versao = '?v=' + (Date.parse(document.lastModified) || '');
+var versao = '?v=401';
 document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
 </script>
 </head>
@@ -78,8 +78,8 @@ document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
 })();
 </script>
 <script>
-['config.js', 'core.js', 'convidados-sql.js', 'ponte-web.js', 'equipe.js', 'gerente.js', 'app.js'].forEach(function(f){
-  document.write('<script src="' + f + versao + '"><\/script>');
+['config-v361.js', 'core-v401.js', 'convidados-sql-v361.js', 'ponte-web-v401.js', 'equipe-v401.js', 'gerente-v401.js', 'app-v401.js'].forEach(function(f){
+  document.write('<script src="' + f + '"><\/script>');
 });
 </script>
 <script>

@@ -551,12 +551,18 @@
   // Só transmite passos, falas e agentes pelos canais P2P WebRTC abertos (sem fallback pelo Supabase).
   function difundirNaSala(evento, dados) {
     var texto = JSON.stringify({ event: evento, payload: dados });
+    var enviouDireto = false;
     Object.keys(diretos).forEach(function (k) {
       var d = diretos[k];
       if (d && d.canal && d.canal.readyState === 'open') {
-        try { d.canal.send(texto); } catch (e) {}
+        try { d.canal.send(texto); enviouDireto = true; } catch (e) {}
       }
     });
+    // Adaptacao de ambiente (celular/site sem .exe na sala): sem canal
+    // direto aberto, fala/avatar/agentes seguem pelo Supabase, senao dois
+    // celulares na mesma sala nao se veem nem se ouvem.
+    if (!enviouDireto && topicoSala && salaGastaCota())
+      difundir(topicoSala, evento, dados);
   }
   function desligarDireto(marca) {
     var d = diretos[marca];
