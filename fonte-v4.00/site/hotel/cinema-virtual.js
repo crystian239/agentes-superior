@@ -1,4 +1,4 @@
-﻿/* Sala de Cinema Virtual do Cinema Aurora / Bilheteria.
+/* Sala de Cinema Virtual do Cinema Aurora / Bilheteria.
    Catálogo de vídeos de demonstração gratuitos e open-source
    (Blender Foundation), com cards na bilheteria, busca por
    título e sessão em tela cheia num iframe.
@@ -10,7 +10,9 @@
    player: {cinema_url_clean}, {id} e {type} são trocados
    pelos dados do item escolhido.
    Minimizar a sessão não para o vídeo: ele segue tocando, espelhado e sincronizado na tela cine_screen dentro do jogo (igual aos trailers), e o
-   botão "Abrir sessão" traz a tela de volta. Sair da sessão
+   botão "Abrir telão" traz o mesmo vídeo de volta. Tudo que
+   for escolhido aqui passa DENTRO do telão (o mesmo painel do
+   botão Assistir), nunca numa tela separada. Sair da sessão
    limpa o iframe (about:blank) e fecha o player. Sair do
    Cinema/Bilheteria também encerra, para o som não vazar. */
 (function () {
@@ -47,6 +49,12 @@
   var catalogoAberto = false;
   var ultimoEvento = '';     // último postMessage do player
   var salaAtual = '';        // 'Cinema Aurora' | 'Bilheteria do Cinema' | ''
+  var noTelao = false;       // vídeo da sessão dentro do telão
+  window.__salaCinemaVirtualEstado = { ativa: false, minimizada: false };
+  function sincronizarFlag() {
+    window.__salaCinemaVirtualEstado.ativa = sessaoAberta;
+    window.__salaCinemaVirtualEstado.minimizada = sessaoMinimizada;
+  }
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -113,6 +121,11 @@
     'background:#1d6b2a;border:2px solid #a6f750;border-radius:999px;padding:9px 16px;' +
     'box-shadow:0 8px 24px rgba(0,0,0,.55)}' +
     '#sessao-cinema-abrir[hidden]{display:none}' +
+    '#telao-cinema .quadro video,#telao-cinema .quadro iframe.cv-player{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}' +
+    '#cv-telao-controles{display:flex;gap:4px;padding:5px 6px 6px}' +
+    '#cv-telao-controles[hidden]{display:none}' +
+    '#cv-telao-controles button{flex:1}' +
+    '#cv-telao-controles .sair{background:#7a1f1f;border-color:#ffb3a8;color:#fff}' +
     '@media (max-height:500px){#cinema-virtual-abrir{bottom:60px}' +
     '#cinema-virtual .cv-grade{grid-template-columns:repeat(auto-fill,minmax(118px,1fr))}' +
     '#cinema-virtual .cv-card img{aspect-ratio:16/10}}';
@@ -331,9 +344,78 @@
   function pausarTrailers() {
     var pausar = document.querySelector('[data-telao="pausar-tocar"]');
     if (pausar && pausar.textContent.indexOf('Pausar') >= 0) pausar.click();
-    var minimizar = document.querySelector('[data-telao="fechar"]');
-    var telao = document.getElementById('telao-cinema');
-    if (minimizar && telao && !telao.hidden) minimizar.click();
+    // Não minimiza: o próprio telão passa a mostrar a sessão.
+  }
+  function telaoEl() { return document.getElementById('telao-cinema'); }
+  function controlesVirtual() {
+    var caixa = telaoEl();
+    if (!caixa) return null;
+    var c = document.getElementById('cv-telao-controles');
+    if (!c) {
+      c = document.createElement('div');
+      c.id = 'cv-telao-controles';
+      c.innerHTML =
+        '<button type="button" data-cv="trocar">🔀 Trocar vídeo</button>' +
+        '<button type="button" data-cv="minimizar">– Minimizar</button>' +
+        '<button type="button" data-cv="sair" class="sair">Sair da Sessão</button>';
+      c.addEventListener('click', acaoSessao);
+      caixa.appendChild(c);
+    }
+    return c;
+  }
+  /* Tudo que é colocado na Sala de Cinema Virtual passa no
+     telão: o player entra no quadro do telão, os controles de
+     trailer somem e o botão Abrir telão segue este vídeo. */
+  function mostrarNoTelao(item) {
+    var caixa = telaoEl();
+    if (!caixa) return false;
+    var quadro = caixa.querySelector('.quadro');
+    if (!quadro) return false;
+    noTelao = true;
+    ['#telao-player', '#telao-tocar'].forEach(function (sel) {
+      var el = caixa.querySelector(sel);
+      if (el) el.style.display = 'none';
+    });
+    ['.categorias', '.controles', '.rodape'].forEach(function (sel) {
+      var el = caixa.querySelector(sel);
+      if (el) el.style.display = 'none';
+    });
+    var btnAssistir = document.getElementById('cinema-virtual-telao');
+    if (btnAssistir) btnAssistir.style.display = 'none';
+    var nome = caixa.querySelector('.topo .nome');
+    if (nome) nome.textContent = '▶ Passando agora: ' + item.title +
+      (item.year ? ' (' + item.year + ')' : '');
+    var v = videoPrincipal(), iframe = player();
+    iframe.classList.add('cv-player');
+    quadro.appendChild(v);
+    quadro.appendChild(iframe);
+    var c = controlesVirtual();
+    if (c) c.hidden = false;
+    var abrirTrailer = document.getElementById('telao-abrir');
+    if (abrirTrailer) abrirTrailer.hidden = true;
+    caixa.hidden = sessaoMinimizada;
+    return true;
+  }
+  function restaurarTelao() {
+    var caixa = telaoEl();
+    noTelao = false;
+    var v = videoPrincipal(), iframe = player();
+    if (v) sessao.appendChild(v);
+    if (iframe) sessao.appendChild(iframe);
+    if (!caixa) return;
+    ['#telao-player', '#telao-tocar'].forEach(function (sel) {
+      var el = caixa.querySelector(sel);
+      if (el) el.style.display = '';
+    });
+    ['.categorias', '.controles', '.rodape'].forEach(function (sel) {
+      var el = caixa.querySelector(sel);
+      if (el) el.style.display = '';
+    });
+    var btnAssistir = document.getElementById('cinema-virtual-telao');
+    if (btnAssistir) btnAssistir.style.display = '';
+    var c = document.getElementById('cv-telao-controles');
+    if (c) c.hidden = true;
+    caixa.hidden = salaAtual !== 'Cinema Aurora';
   }
   function assistir(item) {
     if (!item) return;
@@ -347,8 +429,10 @@
     fecharCatalogo();
     sessao.querySelector('.cv-nome').textContent =
       'Passando agora: ' + item.title + (item.year ? ' (' + item.year + ')' : '');
-    sessao.hidden = false;
+    sessao.hidden = true; // quem mostra é o telão
     reabrirBtn.hidden = true;
+    sincronizarFlag();
+    mostrarNoTelao(item);
     var iframe = player();
     /* Troca de vídeo sem recarregar a página: avisa o player
        por postMessage e aponta o iframe para o novo vídeo. */
@@ -386,14 +470,26 @@
     atual = null;
     sessao.hidden = true;
     reabrirBtn.hidden = true;
+    sincronizarFlag();
+    restaurarTelao();
   }
   function minimizarSessao() {
     if (!sessaoAberta) return;
     sessaoMinimizada = true; // minimizar não para: o vídeo segue tocando
     sessao.hidden = true;
+    var caixa = telaoEl();
+    if (caixa) caixa.hidden = true;
     reabrirBtn.hidden = false;
-    reabrirBtn.textContent = '🎬 Abrir sessão' +
+    reabrirBtn.textContent = '🎬 Abrir telão' +
       (atual ? ': ' + atual.title : '');
+    sincronizarFlag();
+  }
+  function acaoSessao(ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-cv]') : null;
+    if (!b) return;
+    if (b.dataset.cv === 'sair') sairDaSessao();
+    else if (b.dataset.cv === 'minimizar') minimizarSessao();
+    else if (b.dataset.cv === 'trocar') abrirCatalogo();
   }
 
   /* Eventos do player (ready/loaded/error) via postMessage. */
@@ -416,8 +512,19 @@
   reabrirBtn.addEventListener('click', function () {
     sessaoMinimizada = false;
     reabrirBtn.hidden = true;
-    sessao.hidden = false;
+    sessao.hidden = true;
+    var caixa = telaoEl();
+    if (caixa && atual) { mostrarNoTelao(atual); caixa.hidden = false; }
+    sincronizarFlag();
   });
+  // O "–" do telão, durante a sessão, minimiza a sessão (não o trailer).
+  document.addEventListener('click', function (ev) {
+    if (!sessaoAberta) return;
+    var b = ev.target.closest ? ev.target.closest('[data-telao="fechar"]') : null;
+    if (!b) return;
+    ev.stopPropagation(); ev.preventDefault();
+    minimizarSessao();
+  }, true);
   catalogo.querySelector('.cv-busca').addEventListener('input', function () {
     var termo = this.value.trim();
     if (!termo) {
@@ -440,13 +547,7 @@
     var item = pool.find(function (i) { return String(i.id) === card.dataset.cvFilme; });
     assistir(item);
   });
-  sessao.addEventListener('click', function (ev) {
-    var b = ev.target.closest ? ev.target.closest('[data-cv]') : null;
-    if (!b) return;
-    if (b.dataset.cv === 'sair') sairDaSessao();
-    else if (b.dataset.cv === 'minimizar') minimizarSessao();
-    else if (b.dataset.cv === 'trocar') abrirCatalogo();
-  });
+  sessao.addEventListener('click', acaoSessao);
 
   /* ---------- só na Bilheteria e no Cinema Aurora ---------- */
   function botaoNoTelao() {
@@ -474,8 +575,10 @@
     salaAtual = nome;
     if (dentro) {
       abrirBtn.hidden = sessaoAberta;
-      if (sessaoAberta && nome === 'Cinema Aurora') {
-        ligarEspelhoJogo(); sincronizarJogo();
+      if (sessaoAberta && atual) {
+        mostrarNoTelao(atual); // telão segue a sessão entre os cômodos
+        reabrirBtn.hidden = !sessaoMinimizada;
+        if (nome === 'Cinema Aurora') { ligarEspelhoJogo(); sincronizarJogo(); }
       }
     } else {
       abrirBtn.hidden = true;
@@ -508,6 +611,11 @@
                iframeAllow: iframe ? iframe.getAttribute('allow') : '',
                ultimoEvento: ultimoEvento,
                botaoVisivel: !abrirBtn.hidden,
+               noTelao: noTelao,
+               telaoVisivel: !!(telaoEl() && !telaoEl().hidden),
+               abrirTexto: reabrirBtn.textContent,
+               videoNoTelao: !!(videoPrincipal() &&
+                 videoPrincipal().closest && videoPrincipal().closest('#telao-cinema')),
                videoSrc: videoPrincipal() ? videoPrincipal().src : '',
                tempo: videoPrincipal() ? videoPrincipal().currentTime : 0,
                principalPausado: videoPrincipal() ? videoPrincipal().paused : true,
@@ -526,4 +634,3 @@
     minimizar: minimizarSessao
   };
 })();
-
