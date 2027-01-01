@@ -1599,6 +1599,26 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
      (publicas410.match(/cine_ticket_booth/g) || []).length >= 7 &&
      (publicas410.match(/exe_bardesk/g) || []).length >= 2,
      'v4.14 bilheteria bem maior: planta 25x20, fila larga e VIP espacosa');
+  // v4.15: girar/mover/guardar bloqueados nas salas publicas.
+  // Causa: ehDonoSala excluia publica. Dono (papel vindo do app
+  // pai) edita; convidado so com "editar a cidade"; sem papel e
+  // quarto de outra pessoa continuam bloqueados, com o motivo
+  // no cartao. Edicao publica persiste (conta + rede).
+  const app415 = require('fs').readFileSync(
+    __dirname + '/../assets/app.js', 'utf8');
+  const ponte415 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/ponte-mobile.js', 'utf8');
+  ok(hotelApp411.includes('podeEditarMoveis') &&
+     hotelApp411.includes('podeEditarPublicas') &&
+     hotelApp411.includes('publicasEditadas') &&
+     hotelApp411.includes('aplicarPublicasEditadas') &&
+     hotelApp411.includes('estão bloqueados aqui: espaço público só o dono') &&
+     hotelApp411.includes('Item de parede não gira') &&
+     app415.includes('podeEditarPublicas:!guestSession') &&
+     app415.includes("C.guestCan(guestSessionGuest(), 'editar_cidade')") &&
+     ponte415.includes('window.__hotelPapel = d.papel') &&
+     ponte415.includes("'publica-dono'"),
+     'v4.15 dono gira/move/guarda nas salas publicas; convidado sem permissao nao');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
