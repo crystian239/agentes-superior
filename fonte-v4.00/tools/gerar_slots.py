@@ -24,8 +24,8 @@ for plat in PLATFORMS:
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.crystian.agentessuperior"
-    android:versionCode="115"
-    android:versionName="3.93">
+    android:versionCode="138"
+    android:versionName="4.16">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
