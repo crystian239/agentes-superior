@@ -1277,6 +1277,65 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      !ponte399.includes("id: 'muse', nome: 'Muse Principal'") &&
      !ponte399.includes("agentePorId('muse')"),
      'v4.00 app/hotel: cadastro alimenta quarto, vazio mostra cadastrar, sem 6 fixos');
+  // v4.03: presenca ativa da Sala vira boneco mesmo sem participante
+  // seguro listado; reproduz Lobby so com Programador.
+  const agora403 = Date.now();
+  const hotel403 = C.agentesParaHotel([
+    ...C.seedAgents(),
+    { id:'programador', name:'Programador', role:'Programador',
+      status:'ativo', example:false, cadastrado:true, origem:'cadastro' }],
+    [], {
+      'muse-principal': { autor_nome:'Gerente', funcao:'Gerente',
+        status:'ativo', visto_em:new Date(agora403).toISOString() },
+      testador: { autor_nome:'Testador', funcao:'Testador',
+        status:'trabalhando', visto_em:new Date(agora403).toISOString() },
+      programador: { autor_nome:'Programador', funcao:'Programador',
+        status:'ativo', visto_em:new Date(agora403).toISOString() },
+      dono: { status:'ativo', visto_em:new Date(agora403).toISOString() },
+      velho: { autor_nome:'Velho', status:'ativo',
+        visto_em:new Date(agora403 - 31 * 60000).toISOString() }
+    }, agora403);
+  ok(hotel403.map(a => a.nome).join(',') ===
+       'Programador,Gerente,Testador' &&
+     C.agentesParaHotel(C.seedAgents(), [], {}, agora403).length === 0 &&
+     app400.includes('presencaParaHotel()') &&
+     ponte399.includes('hotel-agentes-chamados-v403') &&
+     ponte399.includes('ciclosCadastro'),
+     'v4.03 presenca Sala: Gerente/Testador nascem, sem duplicar Programador, sem fixos');
+  const dados404 = {
+    agents:[
+      { id:'gerente-local', name:'Gerente', role:'Gerente',
+        status:'ativo', example:false, cadastrado:true,
+        color:'#A6F750', fila:[{ id:'f1' }] },
+      { id:'muse-principal', name:'Muse Principal', role:'Gerente',
+        status:'ativo', example:false, cadastrado:true },
+      { id:'programador', name:'Programador', role:'Programador',
+        status:'ativo', example:false, cadastrado:true },
+      { id:'testador', name:'Testador', role:'Testador',
+        status:'ativo', example:false, cadastrado:true }],
+    messages:[{ agentId:'gerente-local', text:'oi' },
+      { agentId:'muse-principal', text:'ola' }],
+    tasks:[{ agentId:'gerente-local', title:'t' }],
+    board:[{ agentId:'gerente-local', title:'m' }],
+    presence:{ 'gerente-local':{ agente_id:'gerente-local',
+        status:'ativo', visto_em:new Date(agora403).toISOString() } },
+    participantes:[{ agente_id:'gerente-local', nome:'Gerente',
+        funcao:'Gerente', papel:'gerente', ativa:true },
+      { agente_id:'muse-principal', nome:'Muse Principal',
+        funcao:'Gerente', papel:'gerente', ativa:true }] };
+  const uni404 = C.unificarIdentidadeGerente(dados404);
+  const hotel404 = C.agentesParaHotel(dados404.agents,
+    dados404.participantes, dados404.presence, agora403);
+  ok(uni404.mudou && dados404.agents.length === 3 &&
+     dados404.agents[0].id === 'muse-principal' &&
+     dados404.agents[0].aliases.includes('Muse Principal') &&
+     dados404.messages.every(m => m.agentId === 'muse-principal') &&
+     dados404.tasks[0].agentId === 'muse-principal' &&
+     dados404.board[0].agentId === 'muse-principal' &&
+     dados404.participantes.length === 1 &&
+     hotel404.map(a => a.nome).join(',') ===
+       'Gerente,Programador,Testador',
+     'v4.04 Gerente=Muse Principal: um cadastro, historico preservado, todos no Lobby');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
