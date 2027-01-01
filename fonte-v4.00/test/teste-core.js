@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.05'") &&
+  ok(app3.includes("versaoApp = '4.07'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1030,7 +1030,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      fs3.readFileSync(__dirname + '/../assets/core.js', 'utf8')
        .includes('anthropic-dangerous-direct-browser-access'),
      'v3.97 app: Kanban, mensageiro, reuniao, hotel @nome, recuperacao, provedores');
-  ok(ponte3.includes("enviarPedidoAgente('@'") &&
+  ok(ponte3.includes("enviarPedidoAgente(ehTodos") &&
      ponte3.includes('hotel_comprar_catalogo') &&
      ponte3.includes('hotel_resgatar_credito') &&
      ponte3.includes('hotel_gerar_recuperacao') &&
@@ -1380,6 +1380,53 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial â€” sÃ
      index406.includes('id="enviar-fala"') &&
      index406.includes('type="submit"'),
      'v4.06 Enviar: guarda de origem, Enter envia, botao Enviar no formulario');
+  // v4.07: duplicados em geral + chat do Hotel responde no balao
+  // (relato 01/01 02:40: agentes duplicados, msg sem resposta).
+  const dados407 = {
+    agents:[
+      { id:'abc123', name:'Programador', role:'Programador',
+        status:'ativo', example:false, cadastrado:true,
+        fila:[{ id:'f1', texto:'a' }] },
+      { id:'programador', name:'Programador', role:'Programador',
+        status:'ativo', example:false, cadastrado:true,
+        fila:[{ id:'f2', texto:'b' }] },
+      { id:'ana1', name:'Ana', role:'Visual', status:'ativo',
+        example:false, cadastrado:true },
+      { id:'ana2', name:'Ana', role:'Revisor', status:'ativo',
+        example:false, cadastrado:true }],
+    messages:[{ agentId:'abc123', text:'oi' }],
+    tasks:[{ agentId:'abc123', title:'t' }],
+    board:[{ agentId:'abc123', title:'m' }],
+    diario:[{ agentId:'abc123', texto:'d' }],
+    presence:{ abc123:{ agente_id:'abc123', status:'ativo',
+      visto_em:new Date(agora403).toISOString() } },
+    participantes:[{ agente_id:'abc123', nome:'Programador',
+        funcao:'Programador', ativa:true },
+      { agente_id:'programador', nome:'Programador',
+        funcao:'Programador', ativa:true }] };
+  const dedup407 = C.deduplicarIdentidadesAgentes(dados407);
+  const hotel407 = C.agentesParaHotel(dados407.agents,
+    dados407.participantes, dados407.presence, agora403);
+  const ponte407 = ponte405, app407 = app400;
+  ok(dedup407.mudou && dados407.agents.length === 3 &&
+     dados407.agents[0].id === 'programador' &&
+     dados407.agents[0].fila.length === 2 &&
+     dados407.agents[0].identidadesAntigas.includes('abc123') &&
+     dados407.messages[0].agentId === 'programador' &&
+     dados407.tasks[0].agentId === 'programador' &&
+     dados407.board[0].agentId === 'programador' &&
+     dados407.diario[0].agentId === 'programador' &&
+     dados407.participantes.length === 1 &&
+     hotel407.filter(a => a.nome === 'Programador').length === 1 &&
+     ponte407.includes('vistosNome') &&
+     ponte407.includes('nomesMeus') &&
+     ponte407.includes("tipo: 'hotel-agente-resposta'") === false &&
+     ponte407.includes("d.tipo === 'hotel-agente-resposta'") &&
+     ponte407.includes('conversaSala') &&
+     app407.includes('enviarBalaoHotel') &&
+     app407.includes('enfileirarParaAgente(a, { texto:textoPedido') &&
+     app407.includes('hotel-comando-equipe'),
+     'v4.07 duplicados viram um so, historico preservado, chat responde no balao');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
