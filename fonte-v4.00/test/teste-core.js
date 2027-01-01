@@ -1021,7 +1021,7 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
   // v3.98: o espelho site/app.js nao foi tocado nesta entrega
   // (escopo: assets/app.js + assets/core.js); sincronizar o espelho
   // e passo separado de quem publica.
-  ok(app3.includes("versaoApp = '4.08'") &&
+  ok(app3.includes("versaoApp = '4.09'") &&
      app3.includes('function viewMensageiro()') &&
      app3.includes('function viewReuniao()') &&
      app3.includes('kanbanSoltar') &&
@@ -1467,12 +1467,63 @@ ok(appjs.includes('museCanvaHtml') && appjs.includes('Abrir Canva oficial — s�
        status:'processando',
        visto_em:new Date(agora408 - 10 * 60000).toISOString() },
        agora408) === null &&
-     app400.includes("versaoApp = '4.08'") &&
+     app400.includes("versaoApp = '4.09'") &&
      app400.includes('hotelAguardandoGerente = true') &&
      app400.includes('respostaGerenteHotel(m, S.tasks)') &&
      app400.includes('presencaGerenteHotel(r, Date.now())') &&
      app400.includes('respondo aqui no hotel assim que minha verificação ler'),
      'v4.08 Gerente responde no Hotel via Sala sem chave, presenca real no balao');
+  // v4.09: hotel cheio de agentes repetidos (relato 01/01 03:19).
+  // Estado duplicado de proposito: cadastro com grafia numerada,
+  // presenca sem nome (nome virava o id "testador-2"), presenca
+  // [BOT]/(off), Gerente x Muse Principal. Antes: 6+ bonecos.
+  // Depois: um por identidade, historico preservado.
+  const agentes409 = [
+    { id:'a1', name:'Programador', role:'Programador', cadastrado:true },
+    { id:'programador', name:'Programador 2', role:'Programador',
+      cadastrado:true },
+    { id:'gerente-x', name:'Gerente', role:'Gerente', cadastrado:true },
+    { id:'muse-principal', name:'Muse Principal', role:'Gerente',
+      cadastrado:true },
+    { id:'t1', name:'Testador', role:'Testador', cadastrado:true },
+    { id:'v1', name:'Visual', role:'Visual', cadastrado:true },
+    { id:'ana-v', name:'Ana', role:'Visual', cadastrado:true },
+    { id:'ana-r', name:'Ana', role:'Revisor', cadastrado:true }];
+  const presenca409 = {
+    'programador-2':{ agente_id:'programador-2',
+      autor_nome:'[BOT] Programador', funcao:'Programador',
+      status:'ativo', visto_em:Date.now() },
+    'testador-2':{ agente_id:'testador-2', status:'ativo',
+      visto_em:Date.now() },
+    'gerente':{ agente_id:'gerente', autor_nome:'Gerente',
+      funcao:'Gerente', status:'ativo', visto_em:Date.now() },
+    'visual-9':{ agente_id:'visual-9', autor_nome:'Visual (off)',
+      funcao:'Design', status:'ativo', visto_em:Date.now() } };
+  const hotel409 = C.agentesParaHotel(agentes409,
+    [{ agente_id:'revisor', nome:'Revisor', funcao:'Revisor',
+       ativa:true }], presenca409);
+  const dedup409 = C.deduplicarIdentidadesAgentes({
+    agents:JSON.parse(JSON.stringify(agentes409)),
+    messages:[{ agentId:'programador', text:'oi' }],
+    tasks:[], board:[], presence:{}, participantes:[] });
+  const ponte409 = require('fs').readFileSync(
+    __dirname + '/../assets/hotel/ponte-mobile.js', 'utf8');
+  ok(C.chaveNomeAgente('[BOT] Programador') === 'programador' &&
+     C.chaveNomeAgente('programador-2') === 'programador' &&
+     C.chaveNomeAgente('Muse Principal') ===
+       C.chaveNomeAgente('Gerente') &&
+     C.nomePresencaAgente({ agente_id:'testador-2' }, agentes409, [])
+       === 'Testador' &&
+     hotel409.length === 6 &&
+     hotel409.filter(a => a.nome === 'Programador').length === 1 &&
+     !hotel409.some(a => /testador-2|\[BOT\]|\(off\)/.test(a.nome)) &&
+     dedup409.mudou && dedup409.agents.length === 6 &&
+     dedup409.agents.filter(a => a.name === 'Ana').length === 2 &&
+     ponte409.includes('limparBonecosRepetidos') &&
+     ponte409.includes('chaveNomeAg') &&
+     app400.includes("versaoApp = '4.09'"),
+     'v4.09 repetidos: identidade canonica, um boneco por agente, ' +
+     'funcao diferente nao mistura');
 })();
 console.log(falhas === 0 ? '\nTODOS OS TESTES PASSARAM'
   : '\n' + falhas + ' TESTE(S) FALHARAM');
